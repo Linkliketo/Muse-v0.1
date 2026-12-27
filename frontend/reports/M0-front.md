@@ -14,7 +14,7 @@
 | 启动/构建说明 | `frontend/README.md` | 环境、命令、Mock 开关、演示账号/通行票、路由、目录结构、契约对齐、移动端约束、冒烟测试 |
 | 交付报告 | `frontend/reports/M0-front.md` | 本文件 |
 | 冒烟测试脚本 | `frontend/scripts/m0_smoke.py` | Python Playwright 全流程自测（Mock 模式 + 390×844 竖屏断言） |
-| 截图 | `frontend/reports/screenshots/01..18-*.jpg` | 桌面/移动端关键页面与流程截图 18 张 |
+| 截图 | `frontend/reports/screenshots/01..18-*.jpg` | 桌面/移动端关键页面与流程截图 18 张（本地生成；根 `.gitignore` 忽略 `*.jpg`，未入库，可由 `scripts/m0_smoke.py` 复现） |
 | 环境变量样例 | `frontend/.env.example` | `VITE_USE_MOCK=true`（M0 默认） |
 
 `frontend/.gitignore` 已排除 `node_modules/`、`dist/`、`.env*`、`.git-lock`、`coverage/`；未提交依赖、构建产物或任何密钥。
@@ -150,7 +150,9 @@ python "C:/Users/lings/.pi/agent/skills/webapp-testing/scripts/with_server.py" \
 8. 管理员：普通用户访问 `/admin/models` 显示「需要管理员权限」；退出后管理员登录；将 Mirror 状态改为 `trial`、access_type 改为 `free`，确认弹窗与成功提示/行内徽标更新。
 9. 移动端 390×844：首页无横向溢出；Studio 无横向溢出、无整页滚动、舞台高度 228.75px / 844px ≈ 27.1%（≤40%）、下拉输入字号 `16px`、麦克风热区 ≥44×44。
 
-### 5.4 截图清单（`frontend/reports/screenshots/`）
+### 5.4 截图清单（`frontend/reports/screenshots/`，本地生成，未入库）
+
+> 根目录 `.gitignore` 包含 `*.jpg`，因此截图只在工作区保留供审查查看，不进入 git；运行 `scripts/m0_smoke.py` 可完整复现。
 
 `01-home-desktop-light.jpg`、`02-home-desktop-en.jpg`、`03-home-desktop-dark.jpg`、`04-studio-desktop-idle.jpg`、`05-studio-desktop-conversation.jpg`、`06-studio-turn-mp4.jpg`、`07-personas-list.jpg`、`08-personas-created.jpg`、`09-consent-challenge.jpg`、`10-consent-success.jpg`、`11-redeem-preview.jpg`、`12-redeem-success.jpg`、`13-account.jpg`、`14-settings-appearance-dark.jpg`、`15-admin-models.jpg`、`16-admin-models-updated.jpg`、`17-home-mobile-light.jpg`、`18-studio-mobile.jpg`。
 
