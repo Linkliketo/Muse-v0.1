@@ -1,11 +1,18 @@
 """Shared fixtures for Muse-PR cross-module E2E tests (live backend).
 
-Run (backend venv has httpx/pytest):
-    backend/.venv/Scripts/python.exe -m pytest tests/e2e -q
+Run (backend venv has httpx/pytest/pymysql):
+    backend/.venv/Scripts/python.exe -m pytest tests/e2e -q -o addopts=""
 
 Target (env overridable):
     MUSE_E2E_BASE_URL   default http://127.0.0.1:8000
     MUSE_E2E_ASR_URL    default http://127.0.0.1:18091 (consent ASR readiness check)
+    MUSE_E2E_ADMIN_EMAIL / MUSE_E2E_ADMIN_PASSWORD
+        admin credentials for /api/v1/admin/* tests; falls back to repo root .env
+        BOOTSTRAP_ADMIN_EMAIL / BOOTSTRAP_ADMIN_PASSWORD (never printed / committed).
+    MUSE_E2E_DATABASE_URL
+        optional read/write test verification DSN; falls back to repo root .env
+        BACKEND_DATABASE_URL (only used for test users' rows, audit_logs checks and
+        quota/expiry fixtures; never printed).
 
 These tests never modify `article/` or business source; uploads go through the
 backend API only (stored outside the repo by STORAGE_ROOT/UPLOAD_DIR).
@@ -13,17 +20,22 @@ backend API only (stored outside the repo by STORAGE_ROOT/UPLOAD_DIR).
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import struct
 import subprocess
 import tempfile
+import urllib.parse
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterator
 
 import httpx
 import pytest
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ROOT_ENV_PATH = REPO_ROOT / ".env"
 BASE_URL = os.environ.get("MUSE_E2E_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 API = BASE_URL + "/api/v1"
 ASR_URL = os.environ.get("MUSE_E2E_ASR_URL", "http://127.0.0.1:18091").rstrip("/")
@@ -33,6 +45,20 @@ PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
 PASSWORD = "E2ePassw0rd123"
+
+
+def load_root_env() -> dict[str, str]:
+    """Parse repo-root .env as UTF-8 (values stay in memory; never printed)."""
+    values: dict[str, str] = {}
+    if not ROOT_ENV_PATH.is_file():
+        return values
+    for raw_line in ROOT_ENV_PATH.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
 
 
 def silent_wav_bytes() -> bytes:
@@ -98,11 +124,11 @@ def http() -> httpx.Client:
         yield client
 
 
-def _register(client: httpx.Client, tag: str) -> E2eUser:
+def register_user(client: httpx.Client, tag: str, password: str = PASSWORD) -> E2eUser:
     email = f"pr-e2e-{uuid.uuid4().hex[:12]}-{tag}@example.com"
     response = client.post(
         "/auth/register",
-        json={"email": email, "password": PASSWORD, "nickname": f"e2e-{tag}"},
+        json={"email": email, "password": password, "nickname": f"e2e-{tag}"},
     )
     if response.status_code == 429:
         pytest.skip("register rate limit reached for this IP; wait a minute and rerun")
@@ -111,17 +137,83 @@ def _register(client: httpx.Client, tag: str) -> E2eUser:
     assert data["token_type"] == "bearer"
     assert data["access_token_expires_in_seconds"] > 0
     assert data["refresh_token_expires_in_seconds"] > 0
-    return E2eUser(email=email, password=PASSWORD, token=data["access_token"], id=data["user"]["id"])
+    return E2eUser(email=email, password=password, token=data["access_token"], id=data["user"]["id"])
 
 
 @pytest.fixture(scope="session")
 def user_a(http: httpx.Client) -> E2eUser:
-    return _register(http, "a")
+    return register_user(http, "a")
 
 
 @pytest.fixture(scope="session")
 def user_b(http: httpx.Client) -> E2eUser:
-    return _register(http, "b")
+    return register_user(http, "b")
+
+
+@pytest.fixture(scope="session")
+def admin_user(http: httpx.Client) -> E2eUser:
+    env = load_root_env()
+    email = (
+        os.environ.get("MUSE_E2E_ADMIN_EMAIL")
+        or env.get("BOOTSTRAP_ADMIN_EMAIL")
+        or ""
+    ).strip()
+    password = (
+        os.environ.get("MUSE_E2E_ADMIN_PASSWORD")
+        or env.get("BOOTSTRAP_ADMIN_PASSWORD")
+        or ""
+    )
+    if not email or not password:
+        pytest.skip("admin credentials not provided (MUSE_E2E_ADMIN_* or root .env BOOTSTRAP_ADMIN_*)")
+    response = http.post("/auth/login", json={"email": email, "password": password})
+    if response.status_code == 429:
+        pytest.skip("login rate limit reached for admin account; wait a minute and rerun")
+    if response.status_code != 200:
+        pytest.skip(f"admin login failed with HTTP {response.status_code}")
+    data = response.json()["data"]
+    assert data["user"]["role"] == "admin"
+    return E2eUser(
+        email=data["user"]["email"],
+        password=password,
+        token=data["access_token"],
+        id=data["user"]["id"],
+    )
+
+
+@contextlib.contextmanager
+def db_cursor() -> Iterator[object]:
+    """Best-effort DB cursor for e2e verification fixtures (test-scoped rows only).
+
+    Requires pymysql (present in backend venv as aiomysql dependency) and a DSN
+    from MUSE_E2E_DATABASE_URL or repo root .env BACKEND_DATABASE_URL.
+    """
+    try:
+        import pymysql
+        import pymysql.cursors
+    except ImportError:  # pragma: no cover
+        pytest.skip("pymysql not available in test interpreter (use backend/.venv)")
+    env = load_root_env()
+    raw_url = os.environ.get("MUSE_E2E_DATABASE_URL") or env.get("BACKEND_DATABASE_URL") or ""
+    if not raw_url:
+        pytest.skip("no database DSN available for e2e DB verification")
+    url = raw_url.replace("mysql+aiomysql://", "mysql://", 1).replace("mysql+asyncmy://", "mysql://", 1)
+    parts = urllib.parse.urlsplit(url)
+    params = dict(
+        host=parts.hostname or "127.0.0.1",
+        port=parts.port or 3306,
+        user=urllib.parse.unquote(parts.username or ""),
+        password=urllib.parse.unquote(parts.password or ""),
+        database=parts.path.lstrip("/"),
+        charset="utf8mb4",
+        autocommit=True,
+        connect_timeout=10,
+    )
+    conn = pymysql.connect(**params)
+    try:
+        with conn.cursor(pymysql.cursors.DictCursor) as cursor:
+            yield cursor
+    finally:
+        conn.close()
 
 
 def create_profile(client: httpx.Client, user: E2eUser, name: str = "E2E 底档") -> dict:
@@ -140,41 +232,40 @@ def create_profile(client: httpx.Client, user: E2eUser, name: str = "E2E 底档"
     return body["data"]
 
 
-@pytest.fixture(scope="session")
-def verified_profile(http: httpx.Client, user_a: E2eUser) -> dict:
-    """Create a persona profile for user A and verify consent through live ASR.
+def make_verified_profile(client: httpx.Client, user: E2eUser, name: str = "E2E 已授权底档") -> dict:
+    """Create a persona profile and verify consent through the live ASR service.
 
-    The challenge phrase is chosen from the template that round-trips reliably
-    through SAPI -> faster-whisper; retries up to 3 challenges if ASR similarity
-    is borderline (real ASR is non-deterministic).
+    Prefers the challenge template that round-trips reliably through
+    SAPI -> faster-whisper; retries up to 3 verifications on borderline ASR.
     """
     asr = httpx.get(f"{ASR_URL}/health/ready", timeout=5, trust_env=False)
     if asr.status_code != 200:
         pytest.skip("consent ASR service on 18091 is not ready")
 
-    profile = create_profile(http, user_a, name="E2E 已授权底档")
+    profile = create_profile(client, user, name=name)
     profile_id = profile["id"]
     last_error = None
     verify_attempts = 0
     for _ in range(20):
-        start = http.post(
-            f"/persona-profiles/{profile_id}/voice-consent/start", headers=user_a.headers
+        start = client.post(
+            f"/persona-profiles/{profile_id}/voice-consent/start", headers=user.headers
         )
+        if start.status_code == 429:
+            pytest.skip("consent start rate limit reached; wait a minute and rerun")
         assert start.status_code == 200, start.text
         challenge = start.json()["data"]
         challenge_id = challenge["challenge_id"]
         challenge_text = challenge["challenge_text"]
         if not challenge_text.startswith("我确认授权"):
-            # Prefer the template with the best ASR recognition margin.
             continue
         verify_attempts += 1
         with tempfile.TemporaryDirectory(prefix="muse_e2e_") as tmp:
             wav_path = Path(tmp) / "challenge.wav"
             if not synthesize_chinese_wav(challenge_text, wav_path):
                 pytest.skip("no Windows Chinese SAPI voice available for consent TTS")
-            verify = http.post(
+            verify = client.post(
                 f"/persona-profiles/{profile_id}/voice-consent/verify",
-                headers=user_a.headers,
+                headers=user.headers,
                 data={"challenge_id": challenge_id},
                 files={"audio_file": ("challenge.wav", wav_path.read_bytes(), "audio/wav")},
             )
@@ -187,3 +278,15 @@ def verified_profile(http: httpx.Client, user_a: E2eUser) -> dict:
         if verify_attempts >= 3:
             break
     pytest.fail(f"consent verification did not pass with live ASR: {last_error}")
+
+
+@pytest.fixture(scope="session")
+def verified_profile(http: httpx.Client, user_a: E2eUser) -> dict:
+    """M1 verified profile for user A (deleted at end of M1 delete test)."""
+    return make_verified_profile(http, user_a, name="E2E 已授权底档")
+
+
+@pytest.fixture(scope="session")
+def m4_verified_profile(http: httpx.Client, user_a: E2eUser) -> dict:
+    """M4 verified profile for user A (separate from the M1 fixture, which gets deleted)."""
+    return make_verified_profile(http, user_a, name="M4 联调底档")
