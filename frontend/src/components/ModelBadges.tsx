@@ -2,14 +2,15 @@ import { useI18n } from '../lib/i18n/I18nContext';
 import type { AccessType, ModelStatus } from '../lib/constants/series';
 import { cn } from '../lib/cn';
 
+// Monochrome badges: status is conveyed by label + dot, never by red/green/amber semantics.
 const STATUS_STYLE: Record<ModelStatus, string> = {
-  draft: 'chip-neutral',
-  internal: 'chip-neutral',
-  canary: 'chip-lavender',
-  trial: 'chip-green',
-  released: 'chip-green',
-  maintenance: 'chip-amber',
-  archived: 'chip-neutral',
+  draft: 'chip-outline',
+  internal: 'chip-outline',
+  canary: 'chip-neutral',
+  trial: 'chip-neutral',
+  released: 'chip-neutral',
+  maintenance: 'chip-outline',
+  archived: 'chip-outline',
 };
 
 export function StatusChip({ status, className }: { status: ModelStatus; className?: string }) {
@@ -39,5 +40,5 @@ export function AccessChip({
     : accessType === 'free'
       ? t('access.free')
       : t('access.passRequired');
-  return <span className={cn('chip', accessType === 'free' ? 'chip-green' : 'chip-lavender', className)}>{label}</span>;
+  return <span className={cn('chip', accessType === 'free' ? 'chip-ink' : 'chip-outline', className)}>{label}</span>;
 }

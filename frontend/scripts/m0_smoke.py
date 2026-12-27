@@ -306,12 +306,17 @@ def main() -> None:
         assert_true("模型管理" in page.locator("main").inner_text(), "admin page heading")
         shot(page, "15-admin-models.png", full_page=True)
 
-        row = page.locator("tr", has_text="Mirror 表情模仿")
+        row = page.locator("tr", has_text="Mirror · Rivus")
         row.locator("select").select_option("trial")
         page.wait_for_selector("text=确认修改模型上下线状态？", timeout=3000)
         page.get_by_role("button", name="确认生效").click()
         page.wait_for_selector("text=已设为 体验开放", timeout=4000)
         assert_true("体验开放" in row.inner_text(), "Mirror status updated to trial")
+
+        row.get_by_role("button", name="Pass 通行票").click()
+        page.wait_for_selector("text=切换为需要通行票？", timeout=3000)
+        page.get_by_role("button", name="确认生效").click()
+        page.wait_for_selector("text=已设为 Pass 通行票", timeout=4000)
 
         row.get_by_role("button", name="Free 免费").click()
         page.wait_for_selector("text=切换为 Free 免费开放？", timeout=3000)

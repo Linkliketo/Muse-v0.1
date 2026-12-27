@@ -3,27 +3,36 @@ import type {
   AccountSummary,
   AdminModel,
   AdminModelPatch,
+  AdminPassGenerationResponse,
+  AdminPassListQuery,
   AuthResponse,
   AuthUser,
   CreatePersonaInput,
   CreateSessionRequest,
-  Entitlement,
+  EntitlementSummary,
   LoginRequest,
   ModelVersion,
+  PassApplicableModel,
+  PassBatch,
+  PassBatchCreateRequest,
+  PassListItem,
+  PassListResponse,
   PassPreview,
-  PassRedeemResult,
   PersonaProfile,
+  RedeemResult,
   RegisterRequest,
   RequiredAction,
-  TokenPair,
+  SeriesSubscribeResponse,
   SessionResource,
+  TokenPair,
   TurnMp4Result,
   VoiceConsentChallenge,
   VoiceConsentVerifyResult,
 } from '../api/types';
 import { loadStoredSession } from '../auth/session';
-import { SERIES_SLUGS } from '../constants/series';
+import { SERIES, SERIES_SLUGS, isSeriesSlug } from '../constants/series';
 import { createMockReplyWavBlob } from '../media/pcm';
+import { generatePassPlain, maskPassCode } from '../pass';
 import {
   MOCK_PASSES,
   MOCK_STORAGE_KEY,
@@ -52,6 +61,8 @@ function loadState(): MockState {
       entitlementOwners: parsed.entitlementOwners ?? base.entitlementOwners,
       redemptions: parsed.redemptions ?? {},
       idempotency: parsed.idempotency ?? {},
+      passBatches: parsed.passBatches ?? base.passBatches,
+      passes: parsed.passes ?? base.passes,
       sessions: parsed.sessions ?? [],
       subscriptions: parsed.subscriptions ?? [],
     };
@@ -290,6 +301,8 @@ function toModelSummary(model: AdminModel, state: MockState): ModelVersion {
     provider_type: model.provider_type,
     adapter_type: model.adapter_type,
     render_mode: model.render_mode,
+    is_ai_generated: model.is_ai_generated,
+    non_commercial_notice: model.non_commercial_notice,
     ...access,
   };
 }
@@ -382,14 +395,19 @@ export const mockApi = {
   },
 
   series: {
-    async subscribe(slug: string, email: string): Promise<{ subscribed: boolean }> {
+    async subscribe(slug: string, email: string, locale?: 'zh-CN' | 'en-US'): Promise<SeriesSubscribeResponse> {
       await delay(260);
       const state = loadState();
-      if (!state.subscriptions.some((item) => item.series_slug === slug && item.email === email)) {
+      if (!isSeriesSlug(slug)) {
+        throw new ApiError(404, 'RESOURCE_NOT_FOUND', isZh() ? '系列不存在。' : 'Series not found.');
+      }
+      const resolvedLocale = locale ?? currentLocale();
+      const existing = state.subscriptions.find((item) => item.series_slug === slug && item.email === email);
+      if (!existing) {
         state.subscriptions.push({ series_slug: slug, email, created_at: new Date().toISOString() });
         saveState(state);
       }
-      return { subscribed: true };
+      return { series_slug: slug, email, locale: resolvedLocale, is_subscribed: true };
     },
   },
 
@@ -572,6 +590,10 @@ export const mockApi = {
         ws_path: input.delivery_type === 'realtime_stream' ? `/ws/v1/sessions/${id}` : null,
         locale,
         created_at: createdAt,
+        is_ai_generated: true,
+        non_commercial_notice: isZh()
+          ? '非商业科研预览（Non-commercial research preview）'
+          : 'Non-commercial research preview (非商业科研预览)',
       };
     },
 
@@ -606,6 +628,10 @@ export const mockApi = {
         audio_url: url,
         video_mp4_url: 'mock://muse-stage',
         duration_ms: 4200,
+        is_ai_generated: true,
+        non_commercial_notice: isZh()
+          ? '非商业科研预览（Non-commercial research preview）'
+          : 'Non-commercial research preview (非商业科研预览)',
       };
     },
   },
@@ -620,31 +646,33 @@ export const mockApi = {
       assertPassUsable(state, user.id, def);
       return {
         ticket_type: def.ticket_type,
-        scope_type: def.scope_type,
-        allowed_targets: [...def.allowed_targets],
         duration_hours: def.duration_hours,
         is_unlimited_quota: def.is_unlimited_quota,
         max_concurrency: def.max_concurrency,
         quota_config: { ...def.quota_config },
+        scope_type: def.scope_type,
+        allowed_targets: [...def.allowed_targets],
+        applicable_models: buildApplicableModels(state, def.scope_type, def.allowed_targets),
       };
     },
 
-    async redeem(passPlain: string, idempotencyKey: string): Promise<PassRedeemResult> {
+    async redeem(passPlain: string, idempotencyKey: string): Promise<RedeemResult> {
       await delay(480);
       const state = loadState();
       const { user } = requireUser(state);
       const idemKey = `${user.id}:${idempotencyKey}`;
-      const existingResult = state.idempotency[idemKey]?.result as PassRedeemResult | undefined;
-      if (existingResult) return existingResult;
+      const existingResult = state.idempotency[idemKey]?.result as RedeemResult | undefined;
+      if (existingResult) return { ...existingResult, is_replayed: true };
 
       const def = findPass(passPlain);
       if (!def) throw new ApiError(404, 'PASS_NOT_FOUND', isZh() ? '通行票无效。' : 'Invalid Pass.');
       assertPassUsable(state, user.id, def);
 
       const now = new Date();
-      const entitlement: Entitlement = {
+      const entitlement: EntitlementSummary = {
         id: uid(),
         ticket_type: def.ticket_type,
+        status: 'active',
         scope_type: def.scope_type,
         allowed_targets: [...def.allowed_targets],
         is_unlimited_quota: def.is_unlimited_quota,
@@ -652,8 +680,7 @@ export const mockApi = {
         quota_config: { ...def.quota_config },
         starts_at: now.toISOString(),
         expires_at: new Date(now.getTime() + def.duration_hours * 3600 * 1000).toISOString(),
-        status: 'active',
-        source_mask: `${def.pass_plain.slice(0, 8)}****-****-${def.pass_plain.slice(-4)}`,
+        source_masked_pass: maskPassCode(def.pass_plain),
       };
       state.entitlements.push(entitlement);
       state.entitlementOwners[entitlement.id] = user.id;
@@ -662,15 +689,7 @@ export const mockApi = {
         entitlement_id: entitlement.id,
         redeemed_at: now.toISOString(),
       };
-      const result: PassRedeemResult = {
-        entitlement_id: entitlement.id,
-        ticket_type: entitlement.ticket_type,
-        starts_at: entitlement.starts_at,
-        expires_at: entitlement.expires_at,
-        is_unlimited_quota: entitlement.is_unlimited_quota,
-        allowed_targets: entitlement.allowed_targets,
-        scope_type: entitlement.scope_type,
-      };
+      const result: RedeemResult = { entitlement, is_replayed: false };
       state.idempotency[idemKey] = { result };
       saveState(state);
       return result;
@@ -682,40 +701,32 @@ export const mockApi = {
       await delay(220);
       const state = loadState();
       const { user } = requireUser(state);
-      const entitlements = state.entitlements.filter(
-        (item) => state.entitlementOwners[item.id] === user.id,
-      );
-      const hasUnlimited = entitlements.some(
-        (item) =>
-          item.status === 'active' &&
-          item.is_unlimited_quota &&
-          new Date(item.expires_at).getTime() > Date.now(),
-      );
-      const zh = isZh();
       const now = Date.now();
+      const entitlements: EntitlementSummary[] = state.entitlements
+        .filter((item) => state.entitlementOwners[item.id] === user.id)
+        .map((item) => ({
+          ...item,
+          status:
+            item.status === 'active' && new Date(item.expires_at).getTime() <= now ? 'expired' : item.status,
+        }));
+      const hasUnlimited = entitlements.some(
+        (item) => item.status === 'active' && item.is_unlimited_quota && new Date(item.expires_at).getTime() > now,
+      );
+      const models = sortModels(
+        state.models
+          .filter(publicStatusVisible)
+          .map((model) => toModelSummary(model, state)),
+      );
       return {
         user: toAuthUser(user),
+        role: user.role,
         entitlements,
-        today_turns_used: entitlements.length > 0 ? 3 : 0,
-        today_turns_limit: hasUnlimited ? null : 20,
-        today_video_seconds_used: entitlements.length > 0 ? 42 : 0,
-        today_video_seconds_limit: hasUnlimited ? null : 300,
-        conversations: [
-          {
-            id: '00000000-0000-4000-8000-000000000401',
-            title: zh ? '第一次和「望月」聊天' : 'First chat with "Wangyue"',
-            model_name: 'Muse Voice-Direct',
-            updated_at: new Date(now - 36 * 3600 * 1000).toISOString(),
-            turns: 6,
-          },
-          {
-            id: '00000000-0000-4000-8000-000000000402',
-            title: zh ? '关于今天的心情' : 'About how I feel today',
-            model_name: 'Muse Voice-Direct',
-            updated_at: new Date(now - 3 * 24 * 3600 * 1000).toISOString(),
-            turns: 4,
-          },
-        ],
+        usage_today: {
+          usage_date: new Date().toISOString().slice(0, 10),
+          turns_used: entitlements.length > 0 ? 3 : 0,
+          video_seconds_used: hasUnlimited ? 42 : entitlements.length > 0 ? 42 : 0,
+        },
+        models,
       };
     },
   },
@@ -726,6 +737,15 @@ export const mockApi = {
       const state = loadState();
       requireAdmin(state);
       return sortModels(state.models.map((model) => toAdminModel(model, state)));
+    },
+
+    async getModel(id: string): Promise<AdminModel> {
+      await delay(160);
+      const state = loadState();
+      requireAdmin(state);
+      const model = state.models.find((item) => item.id === id);
+      if (!model) throw new ApiError(404, 'MODEL_NOT_FOUND', isZh() ? '模型不存在。' : 'Model not found.');
+      return toAdminModel(model, state);
     },
 
     async patchModel(id: string, patch: AdminModelPatch): Promise<AdminModel> {
@@ -747,8 +767,236 @@ export const mockApi = {
       saveState(state);
       return toAdminModel(model, state);
     },
+
+    // Contract v0.2.0: GET/POST /admin/passes, GET /admin/passes/batches.
+    async listPasses(query: AdminPassListQuery = {}): Promise<PassListResponse> {
+      await delay(200);
+      const state = loadState();
+      requireAdmin(state);
+      let items = [...state.passes].sort((a, b) => b.created_at.localeCompare(a.created_at));
+      if (query.batch_id) items = items.filter((item) => item.batch_id === query.batch_id);
+      if (query.ticket_type) items = items.filter((item) => item.ticket_type === query.ticket_type);
+      if (query.status) items = items.filter((item) => item.status === query.status);
+      const total = items.length;
+      const offset = Math.max(0, query.offset ?? 0);
+      const limit = Math.min(200, Math.max(1, query.limit ?? 50));
+      return { items: items.slice(offset, offset + limit), total };
+    },
+
+    async listPassBatches(): Promise<PassBatch[]> {
+      await delay(200);
+      const state = loadState();
+      requireAdmin(state);
+      return [...state.passBatches].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    },
+
+    async createPassBatch(input: PassBatchCreateRequest): Promise<AdminPassGenerationResponse> {
+      await delay(380);
+      const state = loadState();
+      const admin = requireAdmin(state);
+      const normalized = validatePassBatchInput(input);
+
+      const batchId = uid();
+      const now = new Date().toISOString();
+      const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+      const batch: PassBatch = {
+        id: batchId,
+        batch_name: normalized.batch_name,
+        note: normalized.note,
+        ticket_type: normalized.ticket_type,
+        scope_type: normalized.scope_type,
+        allowed_targets: normalized.allowed_targets,
+        duration_hours: normalized.duration_hours,
+        is_unlimited_quota: normalized.is_unlimited_quota,
+        max_concurrency: normalized.max_concurrency,
+        quota_config: normalized.quota_config,
+        is_canary_allowed: normalized.is_canary_allowed,
+        quantity: normalized.quantity,
+        activated_count: 0,
+        redeem_deadline_at: normalized.redeem_deadline_at,
+        created_by: admin.id,
+        created_at: now,
+      };
+
+      const generated: AdminPassGenerationResponse['passes'] = [];
+      const listItems: PassListItem[] = [];
+      for (let index = 0; index < normalized.quantity; index += 1) {
+        const plain = generatePassPlain();
+        const id = uid();
+        const masked = maskPassCode(plain);
+        generated.push({
+          id,
+          pass_plain: plain,
+          masked_pass: masked,
+          invite_url: `${origin}/redeem?pass=${plain}`,
+          status: 'active',
+        });
+        listItems.push({
+          id,
+          batch_id: batchId,
+          masked_pass: masked,
+          ticket_type: normalized.ticket_type,
+          status: 'active',
+          max_activations: normalized.max_activations,
+          activated_count: 0,
+          duration_hours: normalized.duration_hours,
+          scope_type: normalized.scope_type,
+          allowed_targets: normalized.allowed_targets,
+          is_unlimited_quota: normalized.is_unlimited_quota,
+          max_concurrency: normalized.max_concurrency,
+          redeem_deadline_at: normalized.redeem_deadline_at,
+          created_at: now,
+        });
+      }
+      state.passBatches.push(batch);
+      state.passes.push(...listItems);
+      saveState(state);
+      return { batch, passes: generated };
+    },
   },
 };
+
+interface NormalizedPassBatchInput {
+  batch_name: string;
+  note: string | null;
+  ticket_type: 'tide_pass' | 'swell_pass';
+  scope_type: 'restricted' | 'unrestricted';
+  allowed_targets: string[];
+  quantity: number;
+  max_activations: number;
+  duration_hours: number;
+  redeem_deadline_at: string | null;
+  is_unlimited_quota: boolean;
+  max_concurrency: number;
+  quota_config: PassBatch['quota_config'];
+  is_canary_allowed: boolean;
+}
+
+function validatePassBatchInput(input: PassBatchCreateRequest): NormalizedPassBatchInput {
+  const fail = (message: string): never => {
+    throw new ApiError(422, 'VALIDATION_ERROR', message);
+  };
+  const batchName = (input.batch_name ?? '').trim();
+  if (!batchName || batchName.length > 100) {
+    fail(isZh() ? '请填写批次名称（1–100 字）。' : 'Enter a batch name (1–100 characters).');
+  }
+  const note = input.note ? input.note.trim() : null;
+  if (note && note.length > 500) fail(isZh() ? '内部备注不能超过 500 字。' : 'Internal note must be at most 500 characters.');
+  if (input.ticket_type !== 'tide_pass' && input.ticket_type !== 'swell_pass') {
+    fail(isZh() ? '票种不合法。' : 'Invalid ticket type.');
+  }
+  const isTide = input.ticket_type === 'tide_pass';
+  if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 5000) {
+    fail(isZh() ? '生成数量需为 1–5000 的整数。' : 'Quantity must be an integer between 1 and 5000.');
+  }
+  const maxActivations = input.max_activations ?? 1;
+  if (!Number.isInteger(maxActivations) || maxActivations < 1 || maxActivations > 100) {
+    fail(isZh() ? '每张可激活人数需为 1–100 的整数。' : 'Max activations must be an integer between 1 and 100.');
+  }
+  const duration = input.duration_hours ?? (isTide ? null : 168);
+  if (duration === null || !Number.isInteger(duration) || duration < 1 || duration > 8760) {
+    fail(isZh() ? '有效时长必填，范围 1–8760 小时，不允许永久。' : 'Duration is required: 1–8760 hours, no permanent option.');
+  }
+  let deadline: string | null = null;
+  if (input.redeem_deadline_at) {
+    const parsed = new Date(input.redeem_deadline_at);
+    if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+      fail(isZh() ? '兑换截止时间必须晚于当前时间。' : 'The redemption deadline must be in the future.');
+    }
+    deadline = parsed.toISOString();
+  }
+  if (input.scope_type !== 'restricted' && input.scope_type !== 'unrestricted') {
+    fail(isZh() ? '授权范围不合法。' : 'Invalid scope type.');
+  }
+  const rawTargets = input.allowed_targets ?? [];
+  if (input.scope_type === 'restricted') {
+    if (rawTargets.length === 0) {
+      fail(isZh() ? '有模型限制时至少选择一个授权目标。' : 'Select at least one target when scope is restricted.');
+    }
+  } else if (rawTargets.length > 0) {
+    fail(isZh() ? '无模型限制时授权目标必须为空。' : 'Unrestricted scope requires empty allowed targets.');
+  }
+  for (const target of rawTargets) {
+    if (!/^(series|model):[a-z0-9][a-z0-9._-]*$/.test(target)) {
+      fail(isZh() ? '授权目标格式不合法。' : 'Invalid allowed target.');
+    }
+  }
+  const maxConcurrency = input.max_concurrency ?? (isTide ? 3 : 1);
+  if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 10) {
+    fail(isZh() ? '并发上限需为 1–10 的整数。' : 'Max concurrency must be an integer between 1 and 10.');
+  }
+  const isUnlimited = input.is_unlimited_quota ?? isTide;
+  const quotaConfig = input.quota_config ?? null;
+  if (quotaConfig) {
+    for (const value of Object.values(quotaConfig)) {
+      if (typeof value === 'number' && (!Number.isInteger(value) || value < 0)) {
+        fail(isZh() ? '额度配置必须是非负整数。' : 'Quota values must be non-negative integers.');
+      }
+    }
+  }
+  return {
+    batch_name: batchName,
+    note,
+    ticket_type: input.ticket_type,
+    scope_type: input.scope_type,
+    allowed_targets: input.scope_type === 'restricted' ? [...rawTargets] : [],
+    quantity: input.quantity,
+    max_activations: maxActivations,
+    duration_hours: duration as number,
+    redeem_deadline_at: deadline,
+    is_unlimited_quota: isUnlimited,
+    max_concurrency: maxConcurrency,
+    quota_config: quotaConfig,
+    is_canary_allowed: input.is_canary_allowed ?? false,
+  };
+}
+
+function buildApplicableModels(
+  state: MockState,
+  scopeType: 'restricted' | 'unrestricted',
+  targets: string[],
+): PassApplicableModel[] {
+  const publicModels = state.models.filter(publicStatusVisible);
+  if (scopeType === 'unrestricted') {
+    return publicModels.map((model) => ({
+      target: `model:${model.model_key}`,
+      series_slug: model.series_slug,
+      model_key: model.model_key,
+      name_zh: model.display_name_zh,
+      name_en: model.display_name_en,
+    }));
+  }
+  const result: PassApplicableModel[] = [];
+  for (const target of targets) {
+    if (target.startsWith('model:')) {
+      const key = target.slice('model:'.length);
+      const model = publicModels.find((item) => item.model_key === key);
+      if (model) {
+        result.push({
+          target,
+          series_slug: model.series_slug,
+          model_key: model.model_key,
+          name_zh: model.display_name_zh,
+          name_en: model.display_name_en,
+        });
+      } else {
+        result.push({ target, series_slug: null, model_key: key, name_zh: key, name_en: key });
+      }
+    } else if (target.startsWith('series:')) {
+      const slug = target.slice('series:'.length);
+      const model = publicModels.find((item) => item.series_slug === slug);
+      const seriesName = isSeriesSlug(slug) ? SERIES[slug].name : slug;
+      result.push({
+        target,
+        series_slug: slug,
+        model_key: model?.model_key ?? null,
+        name_zh: model ? model.display_name_zh : `${seriesName} 系列`,
+        name_en: model ? model.display_name_en : `${seriesName} series`,
+      });
+    }
+  }
+  return result;
+}
 
 /** Test helper: reset the mock store and transient maps. */
 export function resetMockRuntime(): void {

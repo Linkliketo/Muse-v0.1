@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api/endpoints';
 import { isApiError } from '../api/errors';
+import { canAccessAdmin } from './permissions';
 import type { AuthUser, LoginRequest, RegisterRequest } from '../api/types';
 import {
   AUTH_CHANGED_EVENT,
@@ -110,7 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: session?.user ?? null,
       token: session?.accessToken ?? null,
       isAuthenticated: !!session,
-      isAdmin: session?.user.role === 'admin',
+      isAdmin: canAccessAdmin(session?.user.role),
       login,
       register,
       logout,

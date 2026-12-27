@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Check, ChevronRight, Monitor, Moon, Sun } from 'lucide-react';
+import { Check, ChevronRight, LogOut, Monitor, Moon, Sun } from 'lucide-react';
 import { USE_MOCK } from '../lib/api/endpoints';
 import { useAuth } from '../lib/auth/AuthContext';
 import { userDisplayName } from '../lib/auth/display';
@@ -56,7 +56,7 @@ function loadPrefs(): ConversationPrefs {
 export function SettingsPage() {
   const { t, locale, setLocale } = useI18n();
   const { theme, setTheme, glow, setGlow } = useTheme();
-  const { user, isAuthenticated, updateUser } = useAuth();
+  const { user, isAuthenticated, updateUser, logout } = useAuth();
   const { tab: tabParam } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
   const tab: SettingsTab = TABS.some((item) => item.id === tabParam) ? (tabParam as SettingsTab) : 'appearance';
@@ -104,6 +104,11 @@ export function SettingsPage() {
     setActionNotice(t('settings.resetDone'));
   };
 
+  const handleLogout = () => {
+    logout();
+    window.location.assign('/');
+  };
+
   const tabs = useMemo(
     () =>
       TABS.map((item) => (
@@ -133,12 +138,12 @@ export function SettingsPage() {
         </div>
         <div className="flex items-center gap-2">
           {saved ? (
-            <span className="chip chip-green animate-fade-in">
+            <span className="chip chip-neutral animate-fade-in">
               <Check aria-hidden="true" size={13} strokeWidth={2} />
               {t('common.saved')}
             </span>
           ) : null}
-          {USE_MOCK ? <span className="chip chip-lavender">{t('common.mockBadge')}</span> : null}
+          {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
         </div>
       </div>
 
@@ -364,6 +369,17 @@ export function SettingsPage() {
               </ul>
             </section>
           ) : null}
+
+          <section className="card-hairline mt-5 flex flex-col gap-3 rounded-[24px] p-5 sm:flex-row sm:items-center sm:justify-between md:p-6">
+            <div className="min-w-0">
+              <h2 className="text-base font-medium text-fg">{t('settings.sessionTitle')}</h2>
+              <p className="mt-1 text-xs leading-relaxed text-fg-secondary">{t('settings.logoutDesc')}</p>
+            </div>
+            <button type="button" onClick={handleLogout} className="btn btn-secondary btn-sm shrink-0">
+              <LogOut aria-hidden="true" size={14} strokeWidth={1.5} />
+              {t('settings.logout')}
+            </button>
+          </section>
         </div>
       </div>
     </div>

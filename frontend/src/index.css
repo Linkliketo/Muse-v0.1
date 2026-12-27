@@ -28,13 +28,6 @@
   --footer-to: #eae3fc;
   --orb-glow-alpha: 0.22;
 
-  /* 情绪色板（PRD Ch2.4） */
-  --mood-joy: #f2b26a;
-  --mood-calm: #8ec5f5;
-  --mood-affection: #f0a8c8;
-  --mood-focus: #9e8cf0;
-  --mood-sorrow: #8b9bd9;
-  --mood-anxiety: #f29b92;
 
   --app-height: 100dvh;
 }
@@ -110,7 +103,7 @@
   }
 
   ::selection {
-    background: rgba(157, 187, 247, 0.35);
+    background: color-mix(in srgb, var(--text-primary) 16%, transparent);
   }
 
   a {
@@ -252,14 +245,11 @@
 }
 .btn-danger {
   background: transparent;
-  border-color: color-mix(in srgb, #d65b52 45%, transparent);
-  color: #b83f36;
-}
-.dark .btn-danger {
-  color: #f29b92;
+  border-color: var(--btn-secondary-border);
+  color: var(--text-primary);
 }
 .btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, #d65b52 10%, transparent);
+  background: var(--bg-subtle);
 }
 .btn-sm {
   min-height: 40px;
@@ -359,40 +349,19 @@ select.field {
   border: 1px solid var(--border-hairline);
   color: var(--text-secondary);
 }
-.chip-green {
-  background: color-mix(in srgb, #3fae87 14%, transparent);
-  color: #1f7a5c;
+.chip-ink {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
 }
-.dark .chip-green {
-  color: #7cd9b6;
+.chip-muse {
+  background: color-mix(in srgb, #fce5ef 72%, transparent);
+  border: 1px solid color-mix(in srgb, #f2afcb 35%, transparent);
+  color: var(--text-secondary);
 }
-.chip-amber {
-  background: color-mix(in srgb, #d99a3d 15%, transparent);
-  color: #8f5c12;
-}
-.dark .chip-amber {
-  color: #f2c58f;
-}
-.chip-rose {
-  background: color-mix(in srgb, #e0789b 14%, transparent);
-  color: #9a3d62;
-}
-.dark .chip-rose {
-  color: #f2afcb;
-}
-.chip-lavender {
-  background: color-mix(in srgb, #9e8cf0 14%, transparent);
-  color: #5a49a8;
-}
-.dark .chip-lavender {
-  color: #c3b4fb;
-}
-.chip-red {
-  background: color-mix(in srgb, #d65b52 13%, transparent);
-  color: #a83931;
-}
-.dark .chip-red {
-  color: #f29b92;
+.dark .chip-muse {
+  background: color-mix(in srgb, #f2afcb 14%, transparent);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--text-secondary);
 }
 
 .hairline-divider {

@@ -1,11 +1,12 @@
 import type {
-  AccountSummary,
   AdminModel,
   AuthUser,
-  Entitlement,
+  EntitlementSummary,
+  PassBatch,
+  PassListItem,
   QuotaConfig,
 } from '../api/types';
-import type { AccessType, DeliveryType, ModelStatus } from '../constants/series';
+import type { DeliveryType } from '../constants/series';
 
 /** Bumped to v2 for the frozen contract v0.1.0 field alignment. */
 export const MOCK_STORAGE_KEY = 'sentiluna.mock.v2';
@@ -55,9 +56,11 @@ export interface MockPassDefinition {
 export interface MockState {
   users: MockUserRecord[];
   personas: MockPersonaRecord[];
-  entitlements: Entitlement[];
+  entitlements: EntitlementSummary[];
   entitlementOwners: Record<string, string>;
   models: AdminModel[];
+  passBatches: PassBatch[];
+  passes: PassListItem[];
   sessions: MockSessionRecord[];
   redemptions: Record<string, Record<string, { entitlement_id: string; redeemed_at: string }>>;
   idempotency: Record<string, { result: unknown }>;
@@ -149,122 +152,88 @@ export function createPlaceholderPortrait(initial: string, colorA: string, color
 
 export function createInitialModels(): AdminModel[] {
   const now = new Date().toISOString();
-
-  interface ModelSeed {
+  const seriesMeta: Array<{
     id: string;
-    series_slug: string;
-    model_key: string;
-    display_name_zh: string;
-    display_name_en: string;
-    description_zh: string;
-    description_en: string;
-    version_tag: string;
-    status: ModelStatus;
-    access_type: AccessType;
-    is_guest_allowed: boolean;
-    input_modalities: Array<'text' | 'audio' | 'video'>;
-    output_modalities: Array<'text' | 'audio' | 'video'>;
-  }
-
-  const seeds: ModelSeed[] = [
-    {
-      id: '00000000-0000-4000-8000-000000000301',
-      series_slug: 'muse',
-      model_key: 'muse-voice-direct',
-      display_name_zh: 'Muse 语音直通数字人对话',
-      display_name_en: 'Muse Voice-Direct Digital Human',
-      description_zh: '2D 肖像 + 克隆音色语音直通对话（Research Preview）',
-      description_en: '2D portrait + cloned-voice voice-direct conversation (Research Preview)',
-      version_tag: '0.1.0',
-      status: 'trial',
-      access_type: 'free',
-      is_guest_allowed: true,
-      input_modalities: ['audio'],
-      output_modalities: ['audio', 'video'],
-    },
+    slug: string;
+    descriptionZh: string;
+    descriptionEn: string;
+    isMock: boolean;
+  }> = [
     {
       id: '00000000-0000-4000-8000-000000000302',
-      series_slug: 'mirror',
-      model_key: 'mirror-expression',
-      display_name_zh: 'Mirror 表情模仿',
-      display_name_en: 'Mirror Expression',
-      description_zh: '数字虚拟人表情模仿（内部测试中）',
-      description_en: 'Digital avatar expression mirroring (internal testing)',
-      version_tag: '0.1.0',
-      status: 'internal',
-      access_type: 'pass_required',
-      is_guest_allowed: false,
-      input_modalities: ['video'],
-      output_modalities: ['video'],
+      slug: 'mirror',
+      descriptionZh: 'Mirror 系列体验项（模型引擎待接入，当前为 Mock 占位）。',
+      descriptionEn: 'Mirror series preview entry (engine pending; mock placeholder for now).',
+      isMock: true,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000301',
+      slug: 'muse',
+      descriptionZh: '语音直通 2D 数字人体验（MiniCPM-o 4.5 + SoulX-FlashHead Lite）。',
+      descriptionEn: 'Voice-direct 2D digital human experience (MiniCPM-o 4.5 + SoulX-FlashHead Lite).',
+      isMock: false,
     },
     {
       id: '00000000-0000-4000-8000-000000000303',
-      series_slug: 'mind',
-      model_key: 'mind-multimodal',
-      display_name_zh: 'Mind 多模态心智',
-      display_name_en: 'Mind Multimodal',
-      description_zh: '统一视觉、声音与语言的多模态底座（草稿）',
-      description_en: 'A multimodal foundation for vision, voice and language (draft)',
-      version_tag: '0.1.0',
-      status: 'draft',
-      access_type: 'free',
-      is_guest_allowed: true,
-      input_modalities: ['text', 'audio', 'video'],
-      output_modalities: ['text'],
+      slug: 'mind',
+      descriptionZh: 'Mind 系列体验项（模型引擎待接入，当前为 Mock 占位）。',
+      descriptionEn: 'Mind series preview entry (engine pending; mock placeholder for now).',
+      isMock: true,
     },
     {
       id: '00000000-0000-4000-8000-000000000304',
-      series_slug: 'sense',
-      model_key: 'sense-emotion',
-      display_name_zh: 'Sense 情感感知',
-      display_name_en: 'Sense Emotion',
-      description_zh: '侦测语音与文字信号背后的情绪状态（草稿）',
-      description_en: 'Detecting emotional state behind voice and text signals (draft)',
-      version_tag: '0.1.0',
-      status: 'draft',
-      access_type: 'free',
-      is_guest_allowed: true,
-      input_modalities: ['text', 'audio'],
-      output_modalities: ['text'],
+      slug: 'sense',
+      descriptionZh: 'Sense 系列体验项（模型引擎待接入，当前为 Mock 占位）。',
+      descriptionEn: 'Sense series preview entry (engine pending; mock placeholder for now).',
+      isMock: true,
     },
     {
       id: '00000000-0000-4000-8000-000000000305',
-      series_slug: 'world',
-      model_key: 'world-simulation',
-      display_name_zh: 'World 世界模拟',
-      display_name_en: 'World Simulation',
-      description_zh: '推演情绪与交互如何展开（草稿）',
-      description_en: 'Simulating how feelings and interactions unfold (draft)',
-      version_tag: '0.1.0',
-      status: 'draft',
-      access_type: 'pass_required',
-      is_guest_allowed: false,
-      input_modalities: ['text', 'audio', 'video'],
-      output_modalities: ['text', 'video'],
+      slug: 'world',
+      descriptionZh: 'World 系列体验项（模型引擎待接入，当前为 Mock 占位）。',
+      descriptionEn: 'World series preview entry (engine pending; mock placeholder for now).',
+      isMock: true,
     },
   ];
 
-  return seeds.map<AdminModel>((seed) => ({
-    ...seed,
-    is_download_allowed: false,
-    is_mock: true,
-    free_guest_quota: seed.access_type === 'free' ? { daily_turns: 5, daily_video_seconds: 30 } : null,
-    free_user_quota: seed.access_type === 'free' ? { daily_turns: 20, daily_video_seconds: 300 } : null,
-    default_quota_config: seed.series_slug === 'muse' ? { daily_turns: 50, daily_video_seconds: 300, max_concurrency: 1 } : null,
-    interaction_mode: 'voice_direct',
-    delivery_types: seed.series_slug === 'muse' ? ['realtime_stream', 'turn_mp4'] : ['turn_mp4'],
-    output_video_mode: seed.output_modalities.includes('video') ? '2d_video' : null,
-    is_zh_supported: true,
-    provider_type: seed.series_slug === 'muse' ? 'in_house' : 'in_house',
-    adapter_type: 'mock',
-    render_mode: 'video_mp4',
-    can_use_now: seed.access_type === 'free',
-    required_action: seed.access_type === 'free' ? 'none' : 'login',
-    engine_config: null,
-    request_timeout_ms: { asr_ms: 30000, text_ms: 60000, video_ms: 120000 },
-    created_at: now,
-    updated_at: now,
-  }));
+  return seriesMeta.map<AdminModel>((meta) => {
+    const displayName = `${meta.slug.charAt(0).toUpperCase()}${meta.slug.slice(1)} · Rivus`;
+    return {
+      id: meta.id,
+      series_slug: meta.slug,
+      model_key: `${meta.slug}-rivus`,
+      display_name_zh: displayName,
+      display_name_en: displayName,
+      description_zh: meta.descriptionZh,
+      description_en: meta.descriptionEn,
+      version_tag: '0.1.0',
+      status: 'released',
+      access_type: 'free',
+      is_guest_allowed: true,
+      is_download_allowed: false,
+      is_mock: meta.isMock,
+      free_guest_quota: { daily_turns: 5, max_concurrency: 1, daily_video_seconds: 30 },
+      free_user_quota: { daily_turns: 20, max_concurrency: 1, daily_video_seconds: 120 },
+      default_quota_config: { daily_turns: 20, max_concurrency: 1, daily_video_seconds: 120 },
+      interaction_mode: 'voice_direct',
+      delivery_types: ['realtime_stream', 'turn_mp4'],
+      input_modalities: ['audio'],
+      output_modalities: ['text', 'audio', 'video'],
+      output_video_mode: '2d_video',
+      is_zh_supported: true,
+      provider_type: 'in_house',
+      adapter_type: meta.slug === 'muse' ? 'video_mp4' : 'mock',
+      render_mode: 'video_mp4',
+      can_use_now: true,
+      required_action: 'none',
+      is_ai_generated: true,
+      non_commercial_notice: '非商业科研预览（Non-commercial research preview）',
+      engine_config: null,
+      request_timeout_ms: { asr_ms: 30000, text_ms: 60000, video_ms: 120000 },
+      created_at: now,
+      updated_at: now,
+    };
+  });
 }
 
 export function createInitialState(): MockState {
@@ -303,7 +272,7 @@ export function createInitialState(): MockState {
       name: '望月',
       portrait_file_key: 'mock/portraits/wangyue.svg',
       ref_audio_file_key: 'mock/audio/wangyue.wav',
-      portrait_url: createPlaceholderPortrait('月', '#F2AFCB', '#FCE5EF'),
+      portrait_url: createPlaceholderPortrait('月', '#C9D2E3', '#EEF1F8'),
       ref_audio_url: '',
       is_voice_consent_verified: true,
       voice_consent_at: createdAt,
@@ -316,7 +285,7 @@ export function createInitialState(): MockState {
       name: '待授权示例',
       portrait_file_key: 'mock/portraits/pending.svg',
       ref_audio_file_key: 'mock/audio/pending.wav',
-      portrait_url: createPlaceholderPortrait('待', '#B39DEE', '#ECE5FD'),
+      portrait_url: createPlaceholderPortrait('待', '#C9D2E3', '#EEF1F8'),
       ref_audio_url: '',
       is_voice_consent_verified: false,
       voice_consent_at: null,
@@ -329,7 +298,7 @@ export function createInitialState(): MockState {
       name: '星野',
       portrait_file_key: 'mock/portraits/xingye.svg',
       ref_audio_file_key: 'mock/audio/xingye.wav',
-      portrait_url: createPlaceholderPortrait('星', '#9DBBF7', '#E4EEFF'),
+      portrait_url: createPlaceholderPortrait('星', '#C9D2E3', '#EEF1F8'),
       ref_audio_url: '',
       is_voice_consent_verified: true,
       voice_consent_at: createdAt,
@@ -338,11 +307,86 @@ export function createInitialState(): MockState {
     },
   ];
 
+  const seedBatches: PassBatch[] = [
+    {
+      id: '00000000-0000-4000-8000-000000000601',
+      batch_name: '演示潮汐批次',
+      note: null,
+      ticket_type: 'tide_pass',
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      duration_hours: 168,
+      is_unlimited_quota: true,
+      max_concurrency: 3,
+      quota_config: null,
+      is_canary_allowed: false,
+      quantity: 1,
+      activated_count: 1,
+      redeem_deadline_at: null,
+      created_by: '00000000-0000-4000-8000-000000000002',
+      created_at: createdAt,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000602',
+      batch_name: '演示涌浪批次',
+      note: null,
+      ticket_type: 'swell_pass',
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      duration_hours: 72,
+      is_unlimited_quota: false,
+      max_concurrency: 1,
+      quota_config: { daily_turns: 50, daily_video_seconds: 300 },
+      is_canary_allowed: false,
+      quantity: 6,
+      activated_count: 1,
+      redeem_deadline_at: null,
+      created_by: '00000000-0000-4000-8000-000000000002',
+      created_at: new Date(now.getTime() - 86400000).toISOString(),
+    },
+  ];
+
+  const seedPassList: PassListItem[] = [
+    {
+      id: '00000000-0000-4000-8000-000000000501',
+      batch_id: '00000000-0000-4000-8000-000000000601',
+      masked_pass: 'SL-MUSE-****-****-M4RN',
+      ticket_type: 'tide_pass',
+      status: 'used',
+      max_activations: 1,
+      activated_count: 1,
+      duration_hours: 168,
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      is_unlimited_quota: true,
+      max_concurrency: 3,
+      redeem_deadline_at: null,
+      created_at: createdAt,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000502',
+      batch_id: '00000000-0000-4000-8000-000000000602',
+      masked_pass: 'SL-MUSE-****-****-Q8X2',
+      ticket_type: 'swell_pass',
+      status: 'partial',
+      max_activations: 50,
+      activated_count: 1,
+      duration_hours: 72,
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      is_unlimited_quota: false,
+      max_concurrency: 1,
+      redeem_deadline_at: null,
+      created_at: new Date(now.getTime() - 86400000).toISOString(),
+    },
+  ];
+
   // Seed one already-redeemed entitlement so PASS_ALREADY_REDEEMED can be demoed.
-  const entitlements: Entitlement[] = [
+  const entitlements: EntitlementSummary[] = [
     {
       id: '00000000-0000-4000-8000-000000000201',
       ticket_type: 'swell_pass',
+      status: 'active',
       scope_type: 'restricted',
       allowed_targets: ['series:muse'],
       is_unlimited_quota: false,
@@ -350,8 +394,7 @@ export function createInitialState(): MockState {
       quota_config: { daily_turns: 80, daily_video_seconds: 600 },
       starts_at: createdAt,
       expires_at: usedEntitlementExpiry,
-      status: 'active',
-      source_mask: 'SL-MUSE-****-****-M4RN',
+      source_masked_pass: 'SL-MUSE-****-****-M4RN',
     },
   ];
 
@@ -361,6 +404,8 @@ export function createInitialState(): MockState {
     entitlements,
     entitlementOwners: { '00000000-0000-4000-8000-000000000201': '00000000-0000-4000-8000-000000000001' },
     models: createInitialModels(),
+    passBatches: seedBatches,
+    passes: seedPassList,
     sessions: [],
     redemptions: {
       '00000000-0000-4000-8000-000000000001': {
@@ -375,6 +420,3 @@ export function createInitialState(): MockState {
   };
 }
 
-export function ownerOfEntitlement(summary: AccountSummary, id: string): boolean {
-  return summary.entitlements.some((item) => item.id === id);
-}

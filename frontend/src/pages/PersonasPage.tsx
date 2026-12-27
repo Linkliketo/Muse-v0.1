@@ -115,7 +115,7 @@ export function PersonasPage() {
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('personas.subtitle')}</p>
         </div>
         <div className="flex items-center gap-2">
-          {USE_MOCK ? <span className="chip chip-lavender">{t('common.mockBadge')}</span> : null}
+          {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
           <button
             type="button"
             onClick={() => {
@@ -248,8 +248,7 @@ function PersonaCard({
         <div className="relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-2xl border border-hairline bg-subtle">
           <span
             aria-hidden="true"
-            className="absolute inset-0 flex items-center justify-center text-2xl font-medium text-fg-tertiary"
-            style={{ background: 'linear-gradient(140deg, #F2AFCB 0%, #FCE5EF 100%)' }}
+            className="absolute inset-0 flex items-center justify-center bg-subtle text-2xl font-medium text-fg-tertiary"
           >
             {profile.name.slice(0, 1)}
           </span>
@@ -267,12 +266,12 @@ function PersonaCard({
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-base font-medium text-fg">{profile.name}</h3>
             {verified ? (
-              <span className="chip chip-green">
+              <span className="chip chip-ink">
                 <CheckCircle2 aria-hidden="true" size={12} strokeWidth={1.75} />
                 {t('personas.verified')}
               </span>
             ) : (
-              <span className="chip chip-amber">
+              <span className="chip chip-outline">
                 <ShieldAlert aria-hidden="true" size={12} strokeWidth={1.75} />
                 {t('personas.unverified')}
               </span>
@@ -589,7 +588,7 @@ function PersonaForm({
                   {Array.from({ length: 28 }).map((_, index) => (
                     <span
                       key={index}
-                      className={cn('w-1 flex-1 rounded-full bg-[var(--mood-affection)]', recorder.isRecording && 'wave-bar')}
+                      className={cn('w-1 flex-1 rounded-full bg-[var(--text-tertiary)]', recorder.isRecording && 'wave-bar')}
                       style={{
                         height: recorder.isRecording ? `${30 + ((index * 37) % 60)}%` : '22%',
                         animationDelay: `${index * 50}ms`,
@@ -614,7 +613,7 @@ function PersonaForm({
                         'text-xs',
                         knownDurationSeconds >= 3 && knownDurationSeconds <= 15
                           ? 'text-fg-tertiary'
-                          : 'text-[#8f5c12] dark:text-[#f2c58f]',
+                          : 'text-fg-secondary',
                       )}
                     >
                       {knownDurationSeconds >= 3 && knownDurationSeconds <= 15

@@ -5,6 +5,7 @@ import { Alert } from '../components/ui/Alert';
 import { Modal } from '../components/ui/Modal';
 import { Spinner } from '../components/ui/Spinner';
 import { AccessChip, StatusChip } from '../components/ModelBadges';
+import { AdminNav } from '../components/layout/AdminNav';
 import { api, USE_MOCK } from '../lib/api/endpoints';
 import { errorText } from '../lib/api/errorText';
 import type { AdminModel, AdminModelPatch } from '../lib/api/types';
@@ -64,8 +65,12 @@ export function AdminModelsPage() {
     setError(null);
     setNotice(null);
     try {
-      const updated = await api.admin.patchModel(model.id, patch);
-      setModels((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      const updated = await api.admin.patchModel(model.id, { ...patch, reason: patch.reason ?? 'admin models console' });
+      try {
+        setModels(await api.admin.listModels());
+      } catch {
+        setModels((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      }
       setNotice(noticeText);
       setPending(null);
     } catch (err) {
@@ -93,6 +98,10 @@ export function AdminModelsPage() {
   const toggleGuest = (model: AdminModel) => {
     const next = !(model.is_guest_allowed ?? false);
     void applyPatch(model, { is_guest_allowed: next }, t('admin.updatedGuest'));
+  };
+
+  const toggleDownload = (model: AdminModel) => {
+    void applyPatch(model, { is_download_allowed: !model.is_download_allowed }, t('admin.updatedDownload'));
   };
 
   const confirmPending = () => {
@@ -138,8 +147,10 @@ export function AdminModelsPage() {
           <h1 className="mt-1 text-[28px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">{t('admin.navModels')}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('admin.subtitle')}</p>
         </div>
-        {USE_MOCK ? <span className="chip chip-lavender">{t('common.mockBadge')}</span> : null}
+        {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
       </div>
+
+      <AdminNav />
 
       {USE_MOCK ? (
         <Alert variant="info" className="mb-5">
@@ -149,8 +160,8 @@ export function AdminModelsPage() {
 
       <div className="mb-6 grid grid-cols-3 gap-3">
         <StatCard label={t('admin.statsTotal')} value={stats.total} />
-        <StatCard label={t('admin.statsOnline')} value={stats.online} accent="#85D8C1" />
-        <StatCard label={t('admin.statsFree')} value={stats.free} accent="#F2AFCB" />
+        <StatCard label={t('admin.statsOnline')} value={stats.online} />
+        <StatCard label={t('admin.statsFree')} value={stats.free} />
       </div>
 
       {notice ? (
@@ -185,13 +196,14 @@ export function AdminModelsPage() {
           {/* Desktop table */}
           <div className="card-hairline hidden overflow-hidden rounded-[20px] md:block">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[1010px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-hairline text-xs text-fg-tertiary">
                     <th scope="col" className="px-5 py-3 font-medium">{t('admin.tableModel')}</th>
                     <th scope="col" className="px-5 py-3 font-medium">{t('admin.tableSeries')}</th>
                     <th scope="col" className="px-5 py-3 font-medium">{t('admin.tableAccess')}</th>
                     <th scope="col" className="px-5 py-3 font-medium">{t('admin.tableGuest')}</th>
+                    <th scope="col" className="px-5 py-3 font-medium">{t('admin.tableDownload')}</th>
                     <th scope="col" className="px-5 py-3 font-medium">{t('admin.tableStatus')}</th>
                   </tr>
                 </thead>
@@ -203,6 +215,7 @@ export function AdminModelsPage() {
                       busy={busyId === model.id}
                       onAccessChange={requestAccessChange}
                       onToggleGuest={toggleGuest}
+                      onToggleDownload={toggleDownload}
                       onStatusChange={requestStatusChange}
                     />
                   ))}
@@ -220,6 +233,7 @@ export function AdminModelsPage() {
                 busy={busyId === model.id}
                 onAccessChange={requestAccessChange}
                 onToggleGuest={toggleGuest}
+                onToggleDownload={toggleDownload}
                 onStatusChange={requestStatusChange}
               />
             ))}
@@ -299,14 +313,11 @@ export function AdminModelsPage() {
   );
 }
 
-function StatCard({ label, value, accent }: { label: string; value: number; accent?: string }) {
+function StatCard({ label, value }: { label: string; value: number }) {
   return (
     <div className="card-hairline rounded-2xl px-4 py-3">
       <p className="text-xs text-fg-tertiary">{label}</p>
-      <p className="mt-1 flex items-center gap-2 text-2xl font-medium text-fg">
-        {accent ? <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: accent }} /> : null}
-        {value}
-      </p>
+      <p className="mt-1 text-2xl font-medium text-fg">{value}</p>
     </div>
   );
 }
@@ -316,6 +327,7 @@ interface RowProps {
   busy: boolean;
   onAccessChange: (model: AdminModel, next: AccessType) => void;
   onToggleGuest: (model: AdminModel) => void;
+  onToggleDownload: (model: AdminModel) => void;
   onStatusChange: (model: AdminModel, next: ModelStatus) => void;
 }
 
@@ -404,6 +416,43 @@ function GuestSwitch({ model, busy, onToggleGuest }: { model: AdminModel; busy: 
   );
 }
 
+function DownloadSwitch({
+  model,
+  busy,
+  onToggleDownload,
+}: {
+  model: AdminModel;
+  busy: boolean;
+  onToggleDownload: RowProps['onToggleDownload'];
+}) {
+  const { t, locale } = useI18n();
+  const allowed = model.is_download_allowed;
+  const name = localizedModelName(model, locale);
+  return (
+    <div className="flex items-center gap-2.5">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={allowed}
+        aria-label={t('admin.downloadToggleLabel', { name })}
+        disabled={busy}
+        onClick={() => onToggleDownload(model)}
+        className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
+      >
+        <span className={cn('flex h-6 w-11 items-center rounded-full p-0.5 transition-colors', allowed ? 'bg-ink' : 'border border-hairline bg-subtle')}>
+          <span
+            className={cn('block h-5 w-5 rounded-full shadow-sm transition-transform', allowed ? 'translate-x-5' : 'translate-x-0')}
+            style={{ background: allowed ? 'var(--btn-primary-fg)' : 'var(--text-tertiary)' }}
+          />
+        </span>
+      </button>
+      <span className="text-xs text-fg-secondary">
+        {allowed ? t('admin.downloadAllowedLabel') : t('admin.downloadBlockedLabel')}
+      </span>
+    </div>
+  );
+}
+
 function StatusSelect({ model, busy, onStatusChange }: { model: AdminModel; busy: boolean; onStatusChange: RowProps['onStatusChange'] }) {
   const { t, locale } = useI18n();
   const name = localizedModelName(model, locale);
@@ -432,7 +481,7 @@ function StatusSelect({ model, busy, onStatusChange }: { model: AdminModel; busy
   );
 }
 
-function ModelRow({ model, busy, onAccessChange, onToggleGuest, onStatusChange }: RowProps) {
+function ModelRow({ model, busy, onAccessChange, onToggleGuest, onToggleDownload, onStatusChange }: RowProps) {
   const series = isSeriesSlug(model.series_slug) ? SERIES[model.series_slug] : null;
   return (
     <tr className={cn('border-b border-hairline align-top last:border-b-0', busy && 'opacity-60')}>
@@ -454,13 +503,16 @@ function ModelRow({ model, busy, onAccessChange, onToggleGuest, onStatusChange }
         <GuestSwitch model={model} busy={busy} onToggleGuest={onToggleGuest} />
       </td>
       <td className="px-5 py-4">
+        <DownloadSwitch model={model} busy={busy} onToggleDownload={onToggleDownload} />
+      </td>
+      <td className="px-5 py-4">
         <StatusSelect model={model} busy={busy} onStatusChange={onStatusChange} />
       </td>
     </tr>
   );
 }
 
-function ModelCard({ model, busy, onAccessChange, onToggleGuest, onStatusChange }: RowProps) {
+function ModelCard({ model, busy, onAccessChange, onToggleGuest, onToggleDownload, onStatusChange }: RowProps) {
   const { t } = useI18n();
   return (
     <article className={cn('card-hairline rounded-[20px] p-4', busy && 'opacity-60')}>
@@ -473,6 +525,10 @@ function ModelCard({ model, busy, onAccessChange, onToggleGuest, onStatusChange 
         <div className="flex items-center justify-between gap-3">
           <p className="field-label !mb-0">{t('admin.tableGuest')}</p>
           <GuestSwitch model={model} busy={busy} onToggleGuest={onToggleGuest} />
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <p className="field-label !mb-0">{t('admin.tableDownload')}</p>
+          <DownloadSwitch model={model} busy={busy} onToggleDownload={onToggleDownload} />
         </div>
         <div>
           <p className="field-label">{t('admin.tableStatus')}</p>

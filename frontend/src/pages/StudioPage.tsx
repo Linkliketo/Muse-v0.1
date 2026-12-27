@@ -6,7 +6,9 @@ import {
   Captions,
   CaptionsOff,
   Check,
+  Download,
   Hand,
+  Lock,
   History,
   Mic,
   Plus,
@@ -70,7 +72,7 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-const DARK_STAGE_BG = 'radial-gradient(120% 120% at 20% 10%, #2a1f3d 0%, #12152a 46%, #0b0e1a 100%)';
+const DARK_STAGE_BG = 'radial-gradient(120% 120% at 20% 10%, #1c2238 0%, #12152a 46%, #0b0e1a 100%)';
 
 export function StudioPage() {
   useViewportHeight();
@@ -83,6 +85,7 @@ export function StudioPage() {
   const [personasLoading, setPersonasLoading] = useState(true);
   const [personaId, setPersonaId] = useState('');
   const [summary, setSummary] = useState<AccountSummary | null>(null);
+  const [downloadAllowed, setDownloadAllowed] = useState(false);
 
   const [mode, setMode] = useState<DeliveryType>('realtime_stream');
   const [connection, setConnection] = useState<ConnectionState>('idle');
@@ -152,6 +155,14 @@ export function StudioPage() {
   useEffect(() => {
     void loadPersonas();
     let cancelled = false;
+    api.models
+      .list()
+      .then((list) => {
+        if (cancelled) return;
+        const muse = list.find((model) => model.series_slug === 'muse');
+        setDownloadAllowed(!!muse?.is_download_allowed);
+      })
+      .catch(() => undefined);
     // /account/summary is not in frozen openapi v0.1.0 yet (M4 contract extension); only the Mock layer serves it.
     if (USE_MOCK) {
       api.account
@@ -634,20 +645,12 @@ export function StudioPage() {
           ? t('studio.connecting')
           : t('studio.disconnected');
 
-  const quotaText = summary
-    ? summary.today_turns_limit === null
-      ? t('studio.quotaUnlimited')
-      : summary.today_turns_limit === undefined
-        ? '—'
-        : `${summary.today_turns_used} / ${summary.today_turns_limit}`
-    : '—';
+  const quotaText = summary ? String(summary.usage_today.turns_used) : '—';
 
   const statusChip = (() => {
-    if (status === 'listening' || status === 'speaking' || status === 'thinking') return 'chip-rose';
-    if (status === 'interrupted' || status === 'reconnecting') return 'chip-amber';
-    if (status === 'error') return 'chip-red';
-    if (status === 'ready') return 'chip-green';
-    return 'chip-neutral';
+    if (status === 'listening' || status === 'speaking' || status === 'thinking') return 'chip-ink';
+    if (status === 'ready') return 'chip-neutral';
+    return 'chip-outline';
   })();
 
   const activeReplyOngoing = status === 'speaking' || status === 'thinking' || activeReplyIdRef.current !== null;
@@ -726,7 +729,7 @@ export function StudioPage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-fg">{selectedPersona.name}</p>
-                      <span className={cn('chip mt-0.5', selectedPersona.is_voice_consent_verified ? 'chip-green' : 'chip-amber')}>
+                      <span className={cn('chip mt-0.5', selectedPersona.is_voice_consent_verified ? 'chip-neutral' : 'chip-outline')}>
                         {selectedPersona.is_voice_consent_verified ? t('personas.verified') : t('studio.personaUnverified')}
                       </span>
                     </div>
@@ -846,11 +849,7 @@ export function StudioPage() {
             <span
               className={cn(
                 'chip hidden sm:inline-flex',
-                connection === 'ready' || connected
-                  ? 'chip-green'
-                  : connection === 'reconnecting' || connection === 'connecting'
-                    ? 'chip-amber'
-                    : 'chip-neutral',
+                connection === 'ready' || connected ? 'chip-neutral' : 'chip-outline',
               )}
             >
               {connection === 'ready' || connected ? (
@@ -975,7 +974,10 @@ export function StudioPage() {
                 </button>
               </div>
 
-              <p className="mt-2 text-center text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
+              <p className="mt-2 text-center text-[11px] leading-relaxed text-fg-tertiary">
+                {t('studio.nonCommercialFull')}
+                {!downloadAllowed ? ` · ${t('studio.downloadDisabledNote')}` : ''}
+              </p>
 
               {/* Notice strip */}
               {(consentBlocked || personaBlocked || workspaceError || dockNotice || (!USE_MOCK && !modelServiceOnline)) && (
@@ -1118,6 +1120,26 @@ export function StudioPage() {
                     </div>
                   ) : null}
 
+                  {turnResult ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {downloadAllowed && !turnResult.video_mp4_url.startsWith('mock://') ? (
+                        <a
+                          href={withMediaToken(turnResult.video_mp4_url)}
+                          download
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <Download aria-hidden="true" size={14} strokeWidth={1.5} />
+                          {t('studio.downloadVideo')}
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-fg-tertiary">
+                          <Lock aria-hidden="true" size={13} strokeWidth={1.5} />
+                          {t('studio.downloadDisabledNote')}
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
+
                   <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('studio.turnQueueHint')}</p>
                 </section>
               ) : null}
@@ -1192,7 +1214,7 @@ export function StudioPage() {
                       </button>
                     ) : (
                       <span className="hidden items-center gap-1.5 text-xs text-fg-secondary sm:inline-flex">
-                        <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-[#3fae87]" />
+                        <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-fg-secondary" />
                         {t('studio.connected')}
                       </span>
                     )}
@@ -1204,7 +1226,7 @@ export function StudioPage() {
                       aria-label={recorder.isRecording ? t('studio.micStop') : t('studio.micStart')}
                       className={cn(
                         'btn btn-primary h-14 w-14 shrink-0 rounded-full p-0',
-                        recorder.isRecording && 'ring-4 ring-[color-mix(in_srgb,#F2AFCB_45%,transparent)]',
+                        recorder.isRecording && 'ring-2 ring-[var(--text-tertiary)] ring-offset-2 ring-offset-[var(--bg-page-from)]',
                       )}
                     >
                       {recorder.isRecording ? (
@@ -1328,6 +1350,13 @@ export function StudioPage() {
                 </button>
               </div>
 
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-fg-tertiary">{t('studio.downloadPermissionLabel')}</span>
+                <span className="text-fg-secondary">
+                  {downloadAllowed ? t('studio.downloadAllowedNote') : t('studio.downloadDisabledNote')}
+                </span>
+              </div>
+
               <p className="text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
               {USE_MOCK ? (
                 <p className="flex items-start gap-2 rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
@@ -1348,8 +1377,8 @@ function MockStage({ activity, note }: { activity: StudioStatus; note: string })
   const active = activity === 'speaking' || activity === 'listening' || activity === 'thinking';
   return (
     <div className="relative flex h-full w-full items-center justify-center overflow-hidden" style={{ background: DARK_STAGE_BG }}>
-      <div aria-hidden="true" className="absolute -left-12 top-0 h-56 w-56 rounded-full bg-[#F2AFCB] opacity-30 blur-3xl" />
-      <div aria-hidden="true" className="absolute -right-12 bottom-0 h-56 w-56 rounded-full bg-[#B39DEE] opacity-25 blur-3xl" />
+      <div aria-hidden="true" className="absolute -left-12 top-0 h-56 w-56 rounded-full bg-white/10 blur-3xl" />
+      <div aria-hidden="true" className="absolute -right-12 bottom-0 h-56 w-56 rounded-full bg-white/5 blur-3xl" />
       <div className="relative flex flex-col items-center gap-2.5">
         <MoodOrb colorStart={SERIES.muse.colorStart} colorEnd={SERIES.muse.colorEnd} size="clamp(76px, 17vh, 144px)" interactive={false} />
         <div className="flex h-7 items-end gap-1" aria-hidden="true">
@@ -1436,7 +1465,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       >
         <div className={cn('mb-1 flex flex-wrap items-center gap-1.5 text-[11px]', isUser ? 'text-ink-fg/70' : 'text-fg-tertiary')}>
           <span>{isUser ? t('studio.chatUserTurn') : t('studio.chatAssistant')}</span>
-          {message.interrupted ? <span className="chip chip-amber !px-2 !py-0 text-[10px]">{t('studio.chatInterrupted')}</span> : null}
+          {message.interrupted ? <span className="chip chip-outline !px-2 !py-0 text-[10px]">{t('studio.chatInterrupted')}</span> : null}
           {!isUser ? <span className="chip chip-neutral !px-2 !py-0 text-[10px]">{t('common.aiGenerated')}</span> : null}
         </div>
         <p className="whitespace-pre-wrap break-words">{message.text || (message.streaming ? '…' : '')}</p>

@@ -3,6 +3,8 @@ import type {
   AccountSummary,
   AdminModel,
   AdminModelPatch,
+  AdminPassGenerationResponse,
+  AdminPassListQuery,
   AuthResponse,
   AuthUser,
   CreatePersonaInput,
@@ -10,10 +12,15 @@ import type {
   LoginRequest,
   ModelListResponse,
   ModelVersion,
+  PassBatch,
+  PassBatchCreateRequest,
+  PassBatchListResponse,
+  PassListResponse,
   PassPreview,
-  PassRedeemResult,
   PersonaProfile,
+  RedeemResult,
   RegisterRequest,
+  SeriesSubscribeResponse,
   SessionResource,
   TokenPair,
   TurnMp4Result,
@@ -65,11 +72,11 @@ export const api = {
   },
 
   series: {
-    subscribe(slug: string, email: string): Promise<{ subscribed: boolean }> {
-      if (USE_MOCK) return mockApi.series.subscribe(slug, email);
-      return request<{ subscribed: boolean }>(`/series/${encodeURIComponent(slug)}/subscribe`, {
+    subscribe(slug: string, email: string, locale: 'zh-CN' | 'en-US'): Promise<SeriesSubscribeResponse> {
+      if (USE_MOCK) return mockApi.series.subscribe(slug, email, locale);
+      return request<SeriesSubscribeResponse>(`/series/${encodeURIComponent(slug)}/subscribe`, {
         method: 'POST',
-        json: { email },
+        json: { email, locale },
         auth: false,
       });
     },
@@ -131,7 +138,7 @@ export const api = {
   },
 
   passes: {
-    // Pending contracts/openapi.yaml: body key `pass_plain` follows PRD §15.2 naming.
+    // Contract v0.2.0: request body PassPlainRequest { pass_plain }.
     preview(passPlain: string): Promise<PassPreview> {
       if (USE_MOCK) return mockApi.passes.preview(passPlain);
       return request<PassPreview>('/passes/preview', {
@@ -139,9 +146,9 @@ export const api = {
         json: { pass_plain: passPlain },
       });
     },
-    redeem(passPlain: string, idempotencyKey: string): Promise<PassRedeemResult> {
+    redeem(passPlain: string, idempotencyKey: string): Promise<RedeemResult> {
       if (USE_MOCK) return mockApi.passes.redeem(passPlain, idempotencyKey);
-      return request<PassRedeemResult>('/passes/redeem', {
+      return request<RedeemResult>('/passes/redeem', {
         method: 'POST',
         json: { pass_plain: passPlain },
         idempotencyKey,
@@ -167,6 +174,26 @@ export const api = {
       return request<AdminModel>(`/admin/models/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         json: patch,
+      });
+    },
+    getModel(id: string): Promise<AdminModel> {
+      if (USE_MOCK) return mockApi.admin.getModel(id);
+      return request<AdminModel>(`/admin/models/${encodeURIComponent(id)}`);
+    },
+    // Contract v0.2.0: GET /admin/passes (masked only), GET /admin/passes/batches, POST /admin/passes.
+    listPasses(query: AdminPassListQuery = {}): Promise<PassListResponse> {
+      if (USE_MOCK) return mockApi.admin.listPasses(query);
+      return request<PassListResponse>('/admin/passes', { query: { ...query } });
+    },
+    listPassBatches(): Promise<PassBatch[]> {
+      if (USE_MOCK) return mockApi.admin.listPassBatches();
+      return request<PassBatchListResponse>('/admin/passes/batches').then((res) => res.items);
+    },
+    createPassBatch(input: PassBatchCreateRequest): Promise<AdminPassGenerationResponse> {
+      if (USE_MOCK) return mockApi.admin.createPassBatch(input);
+      return request<AdminPassGenerationResponse>('/admin/passes', {
+        method: 'POST',
+        json: input,
       });
     },
   },

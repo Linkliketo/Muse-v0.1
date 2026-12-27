@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, MessageSquareHeart, Plus, RefreshCw, Ticket, UserRound } from 'lucide-react';
+import { Plus, RefreshCw, Ticket, UserRound } from 'lucide-react';
 import { Alert } from '../components/ui/Alert';
 import { Spinner } from '../components/ui/Spinner';
+import { AccessChip, StatusChip } from '../components/ModelBadges';
 import { api, USE_MOCK } from '../lib/api/endpoints';
-import { isApiError } from '../lib/api/errors';
-import type { AccountSummary, Entitlement } from '../lib/api/types';
+import { errorText } from '../lib/api/errorText';
+import type { AccountSummary, EntitlementSummary } from '../lib/api/types';
 import { SERIES, isSeriesSlug } from '../lib/constants/series';
+import { localizedModelName } from '../lib/models';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { userDisplayName, userInitial } from '../lib/auth/display';
 
-const TREND_POINTS = [2, 4, 3, 5, 2, 6, 3];
-
 export function AccountPage() {
-  const { t, formatDate } = useI18n();
+  const { t, locale, formatDate } = useI18n();
   const [summary, setSummary] = useState<AccountSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -24,13 +24,7 @@ export function AccountPage() {
     try {
       setSummary(await api.account.summary());
     } catch (err) {
-      if (isApiError(err) && (err.status === 404 || err.code === 'RESOURCE_NOT_FOUND')) {
-        setError(t('account.pendingContract'));
-      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
-        setError(t('errors.network'));
-      } else {
-        setError(t('errors.generic'));
-      }
+      setError(errorText(err, t));
     } finally {
       setLoading(false);
     }
@@ -69,8 +63,7 @@ export function AccountPage() {
   }
 
   if (!summary) return null;
-  const { user, entitlements } = summary;
-  const now = Date.now();
+  const { user, role, entitlements, usage_today: usage, models } = summary;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8 md:px-6 md:py-12">
@@ -79,7 +72,7 @@ export function AccountPage() {
           <h1 className="text-[28px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">{t('account.title')}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('account.subtitle')}</p>
         </div>
-        {USE_MOCK ? <span className="chip chip-lavender">{t('common.mockBadge')}</span> : null}
+        {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
       </div>
 
       {/* Identity */}
@@ -101,8 +94,9 @@ export function AccountPage() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="chip chip-neutral">
               <UserRound aria-hidden="true" size={13} strokeWidth={1.5} />
-              {user.role === 'admin' ? t('account.roleAdmin') : t('account.roleUser')}
+              {role === 'admin' ? t('account.roleAdmin') : t('account.roleUser')}
             </span>
+            <span className="text-xs text-fg-tertiary">{t('account.memberSince', { date: formatDate(user.created_at) })}</span>
             <Link to="/settings" className="btn btn-secondary btn-sm">
               {t('account.editProfile')}
             </Link>
@@ -118,7 +112,6 @@ export function AccountPage() {
           <div className="flex items-center gap-2">
             <Link to="/muse" className="btn btn-ghost btn-sm hidden sm:inline-flex">
               {t('nav.studio')}
-              <ArrowUpRight aria-hidden="true" size={14} strokeWidth={1.5} />
             </Link>
             <Link to="/redeem" className="btn btn-secondary btn-sm">
               <Plus aria-hidden="true" size={14} strokeWidth={1.5} />
@@ -138,99 +131,52 @@ export function AccountPage() {
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {entitlements.map((item) => (
-              <EntitlementCard key={item.id} item={item} now={now} formatDate={formatDate} />
+              <EntitlementCard key={item.id} item={item} formatDate={formatDate} />
             ))}
           </div>
         )}
       </section>
 
-      <div className="mt-6 grid gap-5 lg:grid-cols-2">
-        {/* Usage */}
+      <div className="mt-6 grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
+        {/* Today usage */}
         <section className="card-hairline rounded-[20px] p-5">
           <h2 className="text-lg font-medium text-fg">{t('account.usage')}</h2>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <UsageMeter
-              label={t('account.todayTurns')}
-              used={summary.today_turns_used}
-              limit={summary.today_turns_limit ?? null}
-              format={(used, limit) =>
-                limit === null ? t('account.usageUnlimited') : t('account.todayUsageOf', { used, limit })
-              }
-            />
-            <UsageMeter
-              label={t('account.todayVideo')}
-              used={summary.today_video_seconds_used}
-              limit={summary.today_video_seconds_limit ?? null}
-              format={(used, limit) =>
-                limit === null
-                  ? t('account.usageUnlimited')
-                  : t('account.todayUsageOf', { used, limit })
-              }
-            />
-          </div>
-          <div className="mt-5">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h3 className="text-sm font-medium text-fg">{t('account.trendTitle')}</h3>
-              <span className="text-[11px] text-fg-tertiary">{t('account.trendNote')}</span>
+          <p className="mt-1 text-xs text-fg-tertiary">{t('account.usageDate', { date: usage.usage_date })}</p>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="rounded-2xl border border-hairline p-4">
+              <p className="text-xs font-medium text-fg-tertiary">{t('account.todayTurns')}</p>
+              <p className="mt-1 text-2xl font-medium text-fg">{usage.turns_used}</p>
             </div>
-            <div className="flex h-24 items-end gap-2 rounded-xl border border-hairline px-3 pb-3 pt-2">
-              {TREND_POINTS.map((value, index) => (
-                <div key={index} className="flex flex-1 flex-col items-center justify-end gap-1">
-                  <div
-                    className="w-full max-w-5 rounded-t-md"
-                    style={{
-                      height: `${(value / 6) * 100}%`,
-                      background: `linear-gradient(180deg, ${SERIES.muse.colorStart}, ${SERIES.muse.colorEnd})`,
-                    }}
-                  />
-                  <span className="font-mono text-[10px] text-fg-tertiary">D{index + 1}</span>
-                </div>
-              ))}
+            <div className="rounded-2xl border border-hairline p-4">
+              <p className="text-xs font-medium text-fg-tertiary">{t('account.todayVideo')}</p>
+              <p className="mt-1 text-2xl font-medium text-fg">{usage.video_seconds_used}</p>
             </div>
           </div>
         </section>
 
-        {/* History */}
+        {/* Model reachability */}
         <section className="card-hairline rounded-[20px] p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-medium text-fg">{t('account.history')}</h2>
-            <Link to="/muse" className="btn btn-ghost btn-sm">
-              {t('studio.newChat')}
-            </Link>
-          </div>
-          {summary.conversations.length === 0 ? (
-            <p className="mt-4 text-sm leading-relaxed text-fg-secondary">{t('account.historyEmpty')}</p>
+          <h2 className="text-lg font-medium text-fg">{t('account.modelsTitle')}</h2>
+          {models.length === 0 ? (
+            <p className="mt-4 text-sm leading-relaxed text-fg-secondary">{t('account.modelsEmpty')}</p>
           ) : (
             <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
-              {summary.conversations.map((conversation) => (
-                <li key={conversation.id} className="flex items-center justify-between gap-3 py-3">
+              {models.map((model) => (
+                <li key={model.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-fg">{conversation.title}</p>
-                    <p className="mt-0.5 truncate text-xs text-fg-tertiary">
-                      {conversation.model_name} · {formatDate(conversation.updated_at)} · {t('account.turnsCount', { count: conversation.turns })}
+                    <p className="truncate text-sm font-medium text-fg">{localizedModelName(model, locale)}</p>
+                    <p className="mt-0.5 truncate font-mono text-xs text-fg-tertiary">
+                      {model.model_key} · v{model.version_tag}
                     </p>
                   </div>
-                  <Link to="/muse" className="btn btn-secondary btn-sm shrink-0">
-                    {t('account.continueChat')}
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <AccessChip accessType={model.access_type} short />
+                    <StatusChip status={model.status} />
+                  </div>
                 </li>
               ))}
             </ul>
           )}
-        </section>
-      </div>
-
-      <div className="mt-6 grid gap-5 lg:grid-cols-2">
-        <section className="card-hairline rounded-[20px] p-5">
-          <h2 className="flex items-center gap-2 text-lg font-medium text-fg">
-            <MessageSquareHeart aria-hidden="true" size={18} strokeWidth={1.5} className="text-fg-tertiary" />
-            {t('account.feedback')}
-          </h2>
-          <p className="mt-3 text-sm leading-relaxed text-fg-secondary">{t('account.feedbackEmpty')}</p>
-        </section>
-        <section className="card-hairline rounded-[20px] p-5">
-          <h2 className="text-lg font-medium text-fg">{t('account.subscriptions')}</h2>
-          <p className="mt-3 text-sm leading-relaxed text-fg-secondary">{t('account.subscriptionsEmpty')}</p>
         </section>
       </div>
     </div>
@@ -239,24 +185,24 @@ export function AccountPage() {
 
 function EntitlementCard({
   item,
-  now,
   formatDate,
 }: {
-  item: Entitlement;
-  now: number;
+  item: EntitlementSummary;
   formatDate: (value: string | number | Date) => string;
 }) {
   const { t } = useI18n();
   const expiry = new Date(item.expires_at).getTime();
-  const isExpired = expiry <= now;
+  const isExpired = item.status === 'expired' || expiry <= Date.now();
   const isRevoked = item.status === 'revoked';
-  const daysLeft = Math.max(0, Math.ceil((expiry - now) / 86_400_000));
+  const daysLeft = Math.max(0, Math.ceil((expiry - Date.now()) / 86_400_000));
   const scope = describeEntitlementScope(item, t);
   const quota = item.is_unlimited_quota
     ? t('account.unlimitedQuota')
     : [
-        typeof item.quota_config.daily_turns === 'number' ? t('redeem.turnsPerDay', { count: item.quota_config.daily_turns }) : null,
-        typeof item.quota_config.daily_video_seconds === 'number'
+        typeof item.quota_config?.daily_turns === 'number'
+          ? t('redeem.turnsPerDay', { count: item.quota_config.daily_turns })
+          : null,
+        typeof item.quota_config?.daily_video_seconds === 'number'
           ? t('redeem.secondsPerDay', { count: item.quota_config.daily_video_seconds })
           : null,
       ]
@@ -266,10 +212,10 @@ function EntitlementCard({
   return (
     <article className="card-hairline rounded-[20px] p-5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className={`chip ${item.ticket_type === 'tide_pass' ? 'chip-rose' : 'chip-lavender'}`}>
+        <span className={`chip ${item.ticket_type === 'tide_pass' ? 'chip-ink' : 'chip-outline'}`}>
           {item.ticket_type === 'tide_pass' ? t('account.tideBadge') : t('account.swellBadge')}
         </span>
-        <span className={`chip ${isRevoked ? 'chip-red' : isExpired ? 'chip-neutral' : 'chip-green'}`}>
+        <span className={`chip ${isRevoked || isExpired ? 'chip-outline' : 'chip-neutral'}`}>
           {isRevoked ? t('account.revoked') : isExpired ? t('account.expired') : t('account.active')}
         </span>
         {!isExpired && !isRevoked ? <span className="chip chip-neutral">{t('account.daysLeft', { count: daysLeft })}</span> : null}
@@ -277,7 +223,7 @@ function EntitlementCard({
       <p className="mt-3 text-sm font-medium text-fg">{scope}</p>
       <dl className="mt-3 space-y-1.5 text-xs text-fg-secondary">
         <div className="flex justify-between gap-4">
-          <dt className="text-fg-tertiary">{t('redeem.expiresAt', { date: '' }).replace(/\s*$/, '')}</dt>
+          <dt className="text-fg-tertiary">{t('account.expiresLabel')}</dt>
           <dd>{formatDate(item.expires_at)}</dd>
         </div>
         <div className="flex justify-between gap-4">
@@ -288,10 +234,10 @@ function EntitlementCard({
           <dt className="text-fg-tertiary">{t('account.concurrencyLabel')}</dt>
           <dd>{item.max_concurrency}</dd>
         </div>
-        {item.source_mask ? (
+        {item.source_masked_pass ? (
           <div className="flex justify-between gap-4">
             <dt className="text-fg-tertiary">{t('redeem.codeLabel')}</dt>
-            <dd className="font-mono">{item.source_mask}</dd>
+            <dd className="font-mono">{item.source_masked_pass}</dd>
           </div>
         ) : null}
       </dl>
@@ -299,41 +245,12 @@ function EntitlementCard({
   );
 }
 
-function UsageMeter({
-  label,
-  used,
-  limit,
-  format,
-}: {
-  label: string;
-  used: number;
-  limit: number | null;
-  format: (used: number, limit: number | null) => string;
-}) {
-  const percent = limit && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-  return (
-    <div className="rounded-2xl border border-hairline p-4">
-      <p className="text-xs font-medium text-fg-tertiary">{label}</p>
-      <p className="mt-1 text-lg font-medium text-fg">{format(used, limit)}</p>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-subtle">
-        <div
-          className="h-full rounded-full transition-[width] duration-500"
-          style={{
-            width: limit === null ? '100%' : `${percent}%`,
-            background: limit === null ? 'linear-gradient(90deg, #85D8C1, #E0F8F0)' : 'linear-gradient(90deg, #F2AFCB, #FCE5EF)',
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function describeEntitlementScope(item: Entitlement, t: ReturnType<typeof useI18n>['t']): string {
+function describeEntitlementScope(item: EntitlementSummary, t: ReturnType<typeof useI18n>['t']): string {
   if (item.scope_type === 'unrestricted' || item.allowed_targets.length === 0) {
     return t('redeem.scopeUnrestricted');
   }
   return item.allowed_targets
-    .map((target) => {
+    .map((target: string) => {
       if (target.startsWith('series:')) {
         const slug = target.slice('series:'.length);
         const name = isSeriesSlug(slug) ? SERIES[slug].name : slug;

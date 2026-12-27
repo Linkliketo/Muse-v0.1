@@ -91,7 +91,7 @@ export function HomePage() {
           <div className="order-2 text-center md:order-1 md:text-left">
             <div className="mb-5 flex flex-wrap items-center justify-center gap-2 md:justify-start">
               <span className="chip chip-outline">{t('home.heroTagResearch')}</span>
-              <span className="chip chip-rose">{t('home.heroTagMuse')}</span>
+              <span className="chip chip-muse">{t('home.heroTagMuse')}</span>
             </div>
             <h1 className="text-[36px] font-medium leading-[1.12] tracking-[-0.025em] text-fg md:text-[60px]">
               {t('home.heroBefore')}
@@ -219,7 +219,7 @@ export function HomePage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="chip chip-neutral">{isZh ? currentSeries.positionZh : currentSeries.positionEn}</span>
                     {featured ? <StatusChip status={featured.status} /> : null}
-                    {featured ? <AccessChip accessType={featured.access_type} /> : <span className="chip chip-neutral">{t('common.comingSoon')}</span>}
+                    {featured ? <AccessChip accessType={featured.access_type} /> : null}
                   </div>
 
                   <h3 className="mt-3 font-serif text-[30px] leading-none text-fg md:text-[40px]">{currentSeries.name}</h3>
@@ -298,7 +298,7 @@ export function HomePage() {
               <div className="card-hairline animate-fade-up flex flex-col items-start gap-2 rounded-[20px] px-5 py-6 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm text-fg-secondary">{t('home.modelsEmpty')}</p>
                 <Link to={`/models/${selected}`} className="btn btn-secondary btn-sm">
-                  {t('seriesPage.subscribe')}
+                  {t('home.viewSeries')}
                 </Link>
               </div>
             ) : null}

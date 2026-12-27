@@ -14,6 +14,7 @@ import { PersonasPage } from './pages/PersonasPage';
 import { VoiceConsentPage } from './pages/VoiceConsentPage';
 import { StudioPage } from './pages/StudioPage';
 import { AdminModelsPage } from './pages/AdminModelsPage';
+import { AdminPassesPage } from './pages/AdminPassesPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 function ScrollManager() {
@@ -113,6 +114,14 @@ export default function App() {
             element={
               <ProtectedRoute requireAdmin>
                 <AdminModelsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/passes"
+            element={
+              <ProtectedRoute requireAdmin>
+                <AdminPassesPage />
               </ProtectedRoute>
             }
           />

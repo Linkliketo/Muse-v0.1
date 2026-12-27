@@ -30,3 +30,34 @@ describe('i18n dictionaries', () => {
     expect(empty).toEqual([]);
   });
 });
+
+describe('M4 UX copy rules', () => {
+  it('uses pass wording without the character 码 in redeem/admin pass UI copy', () => {
+    const passKeys = (Object.keys(zhCN) as Array<keyof typeof zhCN>).filter(
+      (key) => key.startsWith('redeem.') || key.startsWith('adminPasses.'),
+    );
+    const offenders = passKeys.filter((key) => zhCN[key].includes('码'));
+    expect(offenders).toEqual([]);
+    expect(zhCN['redeem.title']).toContain('通行票');
+    expect(zhCN['redeem.passTypeTide']).toContain('潮汐票');
+    expect(zhCN['redeem.passTypeSwell']).toContain('涌浪票');
+    expect(enUS['redeem.title']).toContain('Pass');
+    expect(enUS['redeem.passTypeTide']).toContain('Tide Pass');
+    expect(enUS['redeem.passTypeSwell']).toContain('Swell Pass');
+    expect(JSON.stringify(zhCN)).not.toContain('体验码');
+  });
+
+  it('avoids the "不是…是/而是" AI-tone contrast pattern', () => {
+    expect(zhCN['home.demoTitle']).toBe('声音直达，表情随声而生');
+    expect(enUS['home.demoTitle']).toBe('Voice straight through, expression follows');
+    const zhBad = (Object.entries(zhCN) as Array<[string, string]>).filter(([, value]) =>
+      /不是[^。！？]*[，,](而是|是)/.test(value),
+    );
+    expect(zhBad).toEqual([]);
+    const enBad = (Object.entries(enUS) as Array<[string, string]>).filter(([, value]) =>
+      /\bNot (?:a|an|the)\b[^.]*[—–-]\s/i.test(value),
+    );
+    expect(enBad).toEqual([]);
+    expect(zhCN['admin.forbiddenDesc']).not.toContain('不是 admin');
+  });
+});

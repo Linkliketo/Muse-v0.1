@@ -230,7 +230,7 @@ export function VoiceConsentPage() {
           <h1 className="text-[28px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">{t('consent.title')}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('consent.subtitle')}</p>
         </div>
-        {USE_MOCK ? <span className="chip chip-lavender">{t('common.mockBadge')}</span> : null}
+        {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
       </div>
 
       {/* Persona strip */}
@@ -246,7 +246,7 @@ export function VoiceConsentPage() {
           <p className="truncate text-sm font-medium text-fg">{t('consent.personaLabel', { name: profile.name })}</p>
           <p className="mt-0.5 truncate font-mono text-[11px] text-fg-tertiary">{profile.id}</p>
         </div>
-        <span className={cn('chip', profile.is_voice_consent_verified ? 'chip-green' : 'chip-amber')}>
+        <span className={cn('chip', profile.is_voice_consent_verified ? 'chip-ink' : 'chip-outline')}>
           {profile.is_voice_consent_verified ? (
             <>
               <ShieldCheck aria-hidden="true" size={12} strokeWidth={1.75} />
@@ -284,7 +284,7 @@ export function VoiceConsentPage() {
 
       {verified ? (
         <section className="glass-card animate-fade-up mt-5 rounded-[24px] p-6 text-center md:p-8">
-          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,#3fae87_14%,transparent)] text-[#1f7a5c] dark:text-[#7cd9b6]">
+          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-hairline bg-subtle text-fg">
             <CheckCircle2 aria-hidden="true" size={30} strokeWidth={1.5} />
           </span>
           <h2 className="mt-4 text-2xl font-medium text-fg">{t('consent.successTitle')}</h2>
@@ -339,11 +339,11 @@ export function VoiceConsentPage() {
               <>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   {countdown !== null ? (
-                    <span className={cn('chip', isExpired ? 'chip-red' : secondsLeft !== null && secondsLeft <= 60 ? 'chip-amber' : 'chip-neutral')}>
+                    <span className={cn('chip', isExpired || (secondsLeft !== null && secondsLeft <= 60) ? 'chip-outline' : 'chip-neutral')}>
                       {isExpired ? t('consent.expiredBadge') : t('consent.expiresIn', { time: countdown })}
                     </span>
                   ) : null}
-                  {USE_MOCK ? <span className="chip chip-lavender">{t('consent.challengeGenerated')}</span> : null}
+                  {USE_MOCK ? <span className="chip chip-outline">{t('consent.challengeGenerated')}</span> : null}
                 </div>
                 <blockquote className="mt-3 rounded-2xl border border-hairline bg-subtle px-4 py-5 text-[17px] leading-loose text-fg md:px-6 md:text-xl">
                   <ChallengeSentence text={challenge.challenge_text} />
@@ -381,10 +381,8 @@ export function VoiceConsentPage() {
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'flex h-10 w-10 items-center justify-center rounded-full border',
-                      recorder.isRecording
-                        ? 'border-transparent bg-[color-mix(in_srgb,#d65b52_14%,transparent)] text-[#b83f36] dark:text-[#f29b92]'
-                        : 'border-hairline bg-subtle text-fg-secondary',
+                      'flex h-10 w-10 items-center justify-center rounded-full border border-hairline',
+                      recorder.isRecording ? 'bg-ink text-ink-fg' : 'bg-subtle text-fg-secondary',
                     )}
                   >
                     <Mic size={18} strokeWidth={1.5} />
@@ -425,7 +423,7 @@ export function VoiceConsentPage() {
                 {Array.from({ length: 40 }).map((_, index) => (
                   <span
                     key={index}
-                    className={cn('w-1 flex-1 rounded-full bg-[var(--mood-affection)]', recorder.isRecording && 'wave-bar')}
+                    className={cn('w-1 flex-1 rounded-full bg-[var(--text-tertiary)]', recorder.isRecording && 'wave-bar')}
                     style={{
                       height: recorder.isRecording ? `${25 + ((index * 41) % 70)}%` : '18%',
                       animationDelay: `${index * 45}ms`,
@@ -476,7 +474,7 @@ function ChallengeSentence({ text }: { text: string }) {
         /^\d{4}$/.test(part) ? (
           <span
             key={index}
-            className="mx-0.5 inline-flex items-center rounded-xl border border-[color-mix(in_srgb,var(--mood-affection)_45%,transparent)] bg-[color-mix(in_srgb,var(--mood-affection)_16%,transparent)] px-2 py-0.5 align-baseline font-mono text-[1.18em] font-medium tracking-[0.12em] text-fg"
+            className="mx-0.5 inline-flex items-center rounded-xl bg-ink px-2 py-0.5 align-baseline font-mono text-[1.18em] font-medium tracking-[0.12em] text-ink-fg"
             aria-label={part.split('').join(' ')}
           >
             {part}

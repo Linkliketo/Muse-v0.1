@@ -4,25 +4,26 @@ import { cn } from '../../lib/cn';
 
 type AlertVariant = 'info' | 'success' | 'warning' | 'error';
 
+// Monochrome ink/white system: semantic variants are distinguished by icon + title text, never red/green/amber.
 const styles: Record<AlertVariant, { box: string; icon: string; Icon: typeof Info }> = {
   info: {
-    box: 'border-[color-mix(in_srgb,var(--mood-calm)_45%,transparent)] bg-[color-mix(in_srgb,var(--mood-calm)_10%,transparent)]',
-    icon: 'text-[#4b82b8] dark:text-[#a7d3fb]',
+    box: 'border-hairline bg-subtle',
+    icon: 'text-fg-secondary',
     Icon: Info,
   },
   success: {
-    box: 'border-[color-mix(in_srgb,#3fae87_40%,transparent)] bg-[color-mix(in_srgb,#3fae87_9%,transparent)]',
-    icon: 'text-[#1f7a5c] dark:text-[#7cd9b6]',
+    box: 'border-hairline bg-subtle',
+    icon: 'text-fg',
     Icon: CheckCircle2,
   },
   warning: {
-    box: 'border-[color-mix(in_srgb,#d99a3d_42%,transparent)] bg-[color-mix(in_srgb,#d99a3d_10%,transparent)]',
-    icon: 'text-[#8f5c12] dark:text-[#f2c58f]',
+    box: 'border-[var(--btn-secondary-border)] bg-subtle',
+    icon: 'text-fg',
     Icon: AlertTriangle,
   },
   error: {
-    box: 'border-[color-mix(in_srgb,#d65b52_42%,transparent)] bg-[color-mix(in_srgb,#d65b52_9%,transparent)]',
-    icon: 'text-[#a83931] dark:text-[#f29b92]',
+    box: 'border-[var(--btn-secondary-border)] bg-subtle',
+    icon: 'text-fg',
     Icon: AlertCircle,
   },
 };

@@ -157,7 +157,7 @@ export function LoginPage() {
           <div className="rounded-2xl border border-hairline bg-subtle p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-medium text-fg-secondary">{t('auth.mockTitle')}</p>
-              <span className="chip chip-lavender">{t('common.mockBadge')}</span>
+              <span className="chip chip-outline">{t('common.mockBadge')}</span>
             </div>
             <div className="mt-2 grid gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[color-mix(in_srgb,var(--bg-surface-solid)_70%,transparent)] px-3 py-2">

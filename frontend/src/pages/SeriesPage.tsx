@@ -128,7 +128,6 @@ export function SeriesPage() {
           <div className="card-hairline rounded-[20px] p-6 md:p-8">
             <h3 className="text-lg font-medium text-fg">{t('seriesPage.noModels')}</h3>
             <p className="mt-2 text-sm text-fg-secondary">{t('seriesPage.noModelsDesc')}</p>
-            <SubscribeForm slug={slug ?? ''} />
           </div>
         ) : null}
 
@@ -185,12 +184,18 @@ export function SeriesPage() {
           </div>
         ) : null}
       </section>
+
+      <section className="card-hairline mt-8 rounded-[20px] p-5 md:p-7">
+        <h2 className="text-lg font-medium text-fg">{t('seriesPage.subscribeTitle')}</h2>
+        <p className="mt-1.5 text-sm leading-relaxed text-fg-secondary">{t('seriesPage.subscribeDesc')}</p>
+        <SubscribeForm slug={slug ?? ''} />
+      </section>
     </div>
   );
 }
 
 function SubscribeForm({ slug }: { slug: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error' | 'invalid'>('idle');
 
@@ -203,7 +208,7 @@ function SubscribeForm({ slug }: { slug: string }) {
     }
     setStatus('submitting');
     try {
-      await api.series.subscribe(slug, trimmed);
+      await api.series.subscribe(slug, trimmed, locale);
       setStatus('success');
     } catch {
       setStatus('error');
@@ -213,7 +218,7 @@ function SubscribeForm({ slug }: { slug: string }) {
   return (
     <form onSubmit={handleSubmit} className="mt-5 max-w-md space-y-2" noValidate>
       <label htmlFor="series-subscribe-email" className="field-label">
-        {t('seriesPage.subscribeTitle')}
+        {t('auth.email')}
       </label>
       <div className="flex flex-col gap-2 sm:flex-row">
         <input

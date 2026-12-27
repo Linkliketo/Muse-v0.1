@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   ChevronDown,
   LayoutDashboard,
@@ -37,7 +37,6 @@ export function SiteHeader() {
   const { t } = useI18n();
   const { user, isAuthenticated, isAdmin, logout } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -83,7 +82,7 @@ export function SiteHeader() {
     logout();
     setMobileOpen(false);
     setUserMenuOpen(false);
-    navigate('/');
+    window.location.assign('/');
   };
 
   const navLinkClass = (active: boolean) =>

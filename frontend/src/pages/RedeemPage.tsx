@@ -2,17 +2,18 @@ import { useCallback, useRef, useState, type FormEvent, type ReactNode } from 'r
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ClipboardPaste, RefreshCw, Ticket } from 'lucide-react';
 import { Alert } from '../components/ui/Alert';
+import { Modal } from '../components/ui/Modal';
 import { Spinner } from '../components/ui/Spinner';
 import { api, USE_MOCK } from '../lib/api/endpoints';
 import { isApiError } from '../lib/api/errors';
-import type { PassPreview, PassRedeemResult } from '../lib/api/types';
-import { SERIES, isSeriesSlug } from '../lib/constants/series';
+import type { PassPreview, RedeemResult } from '../lib/api/types';
+import { createIdempotencyKey, normalizePassCode } from '../lib/pass';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { useAuth } from '../lib/auth/AuthContext';
 import { cn } from '../lib/cn';
 import type { TranslationKey } from '../lib/i18n/translations';
 
-type Step = 'input' | 'confirm' | 'success';
+type Step = 'input' | 'success';
 
 const MOCK_CODE_CHIPS: Array<{ key: TranslationKey; code: string }> = [
   { key: 'redeem.mockValidTide', code: 'SL-MUSE-7K9P-2XQ8-M4RN' },
@@ -23,31 +24,16 @@ const MOCK_CODE_CHIPS: Array<{ key: TranslationKey; code: string }> = [
   { key: 'redeem.mockNotFound', code: 'SL-MUSE-NOPE-2XQ8-M4RN' },
 ];
 
-function normalizeCode(raw: string): string {
-  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  if (!cleaned.includes('-')) {
-    const compact = cleaned.replace(/[^A-Z0-9]/g, '');
-    if (compact.length === 18 && compact.startsWith('SLMUSE')) {
-      return `SL-MUSE-${compact.slice(6, 10)}-${compact.slice(10, 14)}-${compact.slice(14, 18)}`;
-    }
-  }
-  return cleaned;
-}
-
-function generateIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-}
-
 export function RedeemPage() {
-  const { t, formatDate } = useI18n();
+  const { t, locale, formatDate } = useI18n();
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
 
-  const [code, setCode] = useState(() => normalizeCode(searchParams.get('pass') ?? ''));
+  const [code, setCode] = useState(() => normalizePassCode(searchParams.get('pass') ?? ''));
   const [step, setStep] = useState<Step>('input');
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [preview, setPreview] = useState<PassPreview | null>(null);
-  const [result, setResult] = useState<PassRedeemResult | null>(null);
+  const [result, setResult] = useState<RedeemResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [activating, setActivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +42,7 @@ export function RedeemPage() {
 
   const resetToInput = useCallback(() => {
     setStep('input');
+    setConfirmOpen(false);
     setPreview(null);
     setResult(null);
     setError(null);
@@ -63,6 +50,14 @@ export function RedeemPage() {
     setActivating(false);
     idempotencyKeyRef.current = null;
   }, []);
+
+  const handleBackEdit = useCallback(() => {
+    if (activating) return;
+    setConfirmOpen(false);
+    setPreview(null);
+    setError(null);
+    idempotencyKeyRef.current = null;
+  }, [activating]);
 
   const errorMessage = useCallback(
     (err: unknown): string => {
@@ -72,6 +67,7 @@ export function RedeemPage() {
           AUTH_TOKEN_INVALID: t('redeem.error.AUTH_REQUIRED'),
           AUTH_TOKEN_EXPIRED: t('redeem.error.AUTH_REQUIRED'),
           AUTH_FORBIDDEN: t('redeem.error.AUTH_FORBIDDEN'),
+          PASS_LOGIN_REQUIRED: t('redeem.error.PASS_LOGIN_REQUIRED'),
           RESOURCE_NOT_FOUND: t('redeem.error.pendingContract'),
           HTTP_404: t('redeem.error.pendingContract'),
           PASS_NOT_FOUND: t('redeem.error.PASS_NOT_FOUND'),
@@ -92,7 +88,7 @@ export function RedeemPage() {
     event?.preventDefault();
     setError(null);
     setNotice(null);
-    const normalized = normalizeCode(code);
+    const normalized = normalizePassCode(code);
     if (!normalized) {
       setError(t('redeem.codeRequired'));
       return;
@@ -103,7 +99,7 @@ export function RedeemPage() {
     try {
       const data = await api.passes.preview(normalized);
       setPreview(data);
-      setStep('confirm');
+      setConfirmOpen(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -112,13 +108,15 @@ export function RedeemPage() {
   };
 
   const handleActivate = async () => {
-    if (!preview) return;
+    if (!preview || activating) return;
     setError(null);
     setActivating(true);
-    if (!idempotencyKeyRef.current) idempotencyKeyRef.current = generateIdempotencyKey();
+    // One Idempotency-Key per confirmation attempt; network retries reuse the same key.
+    if (!idempotencyKeyRef.current) idempotencyKeyRef.current = createIdempotencyKey();
     try {
-      const data = await api.passes.redeem(normalizeCode(code), idempotencyKeyRef.current);
+      const data = await api.passes.redeem(normalizePassCode(code), idempotencyKeyRef.current);
       setResult(data);
+      setConfirmOpen(false);
       setStep('success');
     } catch (err) {
       setError(errorMessage(err));
@@ -136,7 +134,7 @@ export function RedeemPage() {
         return;
       }
       const text = await navigator.clipboard.readText();
-      const normalized = normalizeCode(text ?? '');
+      const normalized = normalizePassCode(text ?? '');
       if (!normalized) {
         setNotice(t('redeem.pasteEmpty'));
         return;
@@ -153,12 +151,13 @@ export function RedeemPage() {
     resetToInput();
   };
 
-  const steps: Array<{ id: Step; label: string }> = [
+  const steps: Array<{ id: string; label: string }> = [
     { id: 'input', label: t('redeem.stepCode') },
     { id: 'confirm', label: t('redeem.stepConfirm') },
     { id: 'success', label: t('redeem.stepDone') },
   ];
-  const currentStepIndex = step === 'input' ? 0 : step === 'confirm' ? 1 : 2;
+  const currentStepIndex = step === 'success' ? 2 : confirmOpen ? 1 : 0;
+  const modalOpen = confirmOpen && !!preview && step === 'input';
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 md:px-6 md:py-14">
@@ -166,7 +165,7 @@ export function RedeemPage() {
         <div className="flex items-center gap-2 text-fg-tertiary">
           <Ticket aria-hidden="true" size={18} strokeWidth={1.5} />
           <span className="text-xs font-medium uppercase tracking-[0.16em]">Pass</span>
-          {USE_MOCK ? <span className="chip chip-lavender ml-auto">{t('common.mockBadge')}</span> : null}
+          {USE_MOCK ? <span className="chip chip-outline ml-auto">{t('common.mockBadge')}</span> : null}
         </div>
         <h1 className="mt-3 text-[28px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">{t('redeem.title')}</h1>
         <p className="mt-2 text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('redeem.subtitle')}</p>
@@ -198,7 +197,7 @@ export function RedeemPage() {
         })}
       </ol>
 
-      {error ? <Alert variant="error" className="mb-4">{error}</Alert> : null}
+      {!modalOpen && error ? <Alert variant="error" className="mb-4">{error}</Alert> : null}
       {notice ? <Alert variant="info" className="mb-4">{notice}</Alert> : null}
 
       {step === 'input' ? (
@@ -213,7 +212,7 @@ export function RedeemPage() {
                   id="pass-code"
                   type="text"
                   value={code}
-                  onChange={(event) => setCode(normalizeCode(event.target.value))}
+                  onChange={(event) => setCode(normalizePassCode(event.target.value))}
                   placeholder={t('redeem.codePlaceholder')}
                   className="field flex-1 font-mono uppercase tracking-wide"
                   autoCapitalize="characters"
@@ -272,57 +271,18 @@ export function RedeemPage() {
         </section>
       ) : null}
 
-      {step === 'confirm' && preview ? (
-        <section className="card-hairline animate-fade-up rounded-[24px] p-5 md:p-7">
-          <h2 className="text-xl font-medium text-fg">{t('redeem.previewTitle')}</h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-fg-secondary">{t('redeem.previewDesc')}</p>
-
-          <dl className="mt-5 divide-y divide-[var(--border-hairline)] rounded-2xl border border-hairline px-4">
-            <InfoRow label={t('redeem.codeLabel')}>
-              <span className="font-mono text-sm">{normalizeCode(code)}</span>
-            </InfoRow>
-            <InfoRow label={t('redeem.ticketType')}>
-              <span className="chip chip-rose">
-                {preview.ticket_type === 'tide_pass' ? t('redeem.passTypeTide') : t('redeem.passTypeSwell')}
-              </span>
-            </InfoRow>
-            <InfoRow label={t('redeem.scope')}>{describeScope(preview, t)}</InfoRow>
-            <InfoRow label={t('redeem.duration')}>{formatDuration(preview.duration_hours, t)}</InfoRow>
-            <InfoRow label={t('redeem.quota')}>{describeQuota(preview, t)}</InfoRow>
-          </dl>
-
-          <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('redeem.idempotentNote')}</p>
-
-          <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={resetToInput} className="btn btn-secondary" disabled={activating}>
-              {t('redeem.backEdit')}
-            </button>
-            <button type="button" onClick={() => void handleActivate()} className="btn btn-primary min-h-12 px-6 text-[15px]" disabled={activating}>
-              {activating ? (
-                <>
-                  <Spinner />
-                  {t('redeem.activating')}
-                </>
-              ) : (
-                t('redeem.confirmActivate')
-              )}
-            </button>
-          </div>
-        </section>
-      ) : null}
-
       {step === 'success' && result ? (
         <section className="glass-card animate-fade-up rounded-[24px] p-6 text-center md:p-8">
-          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[color-mix(in_srgb,#3fae87_14%,transparent)] text-[#1f7a5c] dark:text-[#7cd9b6]">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-hairline bg-subtle text-fg">
             <CheckCircle2 aria-hidden="true" size={26} strokeWidth={1.5} />
           </span>
           <h2 className="mt-4 text-2xl font-medium text-fg">{t('redeem.successTitle')}</h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-fg-secondary">{t('redeem.successDesc')}</p>
           <div className="mx-auto mt-5 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-hairline bg-subtle px-4 py-2 text-sm">
-            <span className="chip chip-rose">
-              {result.ticket_type === 'tide_pass' ? t('redeem.passTypeTide') : t('redeem.passTypeSwell')}
+            <span className="chip chip-ink">
+              {result.entitlement.ticket_type === 'tide_pass' ? t('redeem.passTypeTide') : t('redeem.passTypeSwell')}
             </span>
-            <span className="text-fg-secondary">{t('redeem.expiresAt', { date: formatDate(result.expires_at) })}</span>
+            <span className="text-fg-secondary">{t('redeem.expiresAt', { date: formatDate(result.entitlement.expires_at) })}</span>
           </div>
           <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
             <Link to="/account" className="btn btn-primary min-h-12 px-6 text-[15px]">
@@ -338,6 +298,55 @@ export function RedeemPage() {
           </div>
         </section>
       ) : null}
+
+      <Modal
+        open={modalOpen}
+        onClose={handleBackEdit}
+        title={t('redeem.previewTitle')}
+        description={t('redeem.previewDesc')}
+        footer={
+          <>
+            <button type="button" onClick={handleBackEdit} className="btn btn-secondary" disabled={activating}>
+              {t('redeem.backEdit')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleActivate()}
+              className="btn btn-primary min-h-12 px-6 text-[15px]"
+              disabled={activating}
+            >
+              {activating ? (
+                <>
+                  <Spinner />
+                  {t('redeem.activating')}
+                </>
+              ) : (
+                t('redeem.confirmActivate')
+              )}
+            </button>
+          </>
+        }
+      >
+        {preview ? (
+          <>
+            {error ? <Alert variant="error" className="mb-4">{error}</Alert> : null}
+            <dl className="divide-y divide-[var(--border-hairline)] rounded-2xl border border-hairline px-4">
+              <InfoRow label={t('redeem.codeLabel')}>
+                <span className="font-mono text-sm">{normalizePassCode(code)}</span>
+              </InfoRow>
+              <InfoRow label={t('redeem.ticketType')}>
+                <span className="chip chip-ink">
+                  {preview.ticket_type === 'tide_pass' ? t('redeem.passTypeTide') : t('redeem.passTypeSwell')}
+                </span>
+              </InfoRow>
+              <InfoRow label={t('redeem.scope')}>{describeScope(preview, locale, t)}</InfoRow>
+              <InfoRow label={t('redeem.duration')}>{formatDuration(preview.duration_hours, t)}</InfoRow>
+              <InfoRow label={t('redeem.quota')}>{describeQuota(preview, t)}</InfoRow>
+            </dl>
+            <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('redeem.idempotentNote')}</p>
+          </>
+        ) : null}
+      </Modal>
     </div>
   );
 }
@@ -358,22 +367,12 @@ function formatDuration(hours: number, t: Translate): string {
   return t('redeem.hoursUnit', { count: hours });
 }
 
-function describeScope(preview: PassPreview, t: Translate): string {
-  if (preview.scope_type === 'unrestricted' || preview.allowed_targets.length === 0) {
+function describeScope(preview: PassPreview, locale: 'zh-CN' | 'en-US', t: Translate): string {
+  if (preview.scope_type === 'unrestricted' || preview.applicable_models.length === 0) {
     return t('redeem.scopeUnrestricted');
   }
-  const items = preview.allowed_targets.map((target) => {
-    if (target.startsWith('series:')) {
-      const slug = target.slice('series:'.length);
-      const name = isSeriesSlug(slug) ? SERIES[slug].name : slug;
-      return t('redeem.scopeTargetSeries', { series: name });
-    }
-    if (target.startsWith('model:')) {
-      return t('redeem.scopeTargetModel', { model: target.slice('model:'.length) });
-    }
-    return target;
-  });
-  return items.join(' · ');
+  const items = preview.applicable_models.map((model) => (locale === 'zh-CN' ? model.name_zh : model.name_en));
+  return [...new Set(items)].join(' · ');
 }
 
 function describeQuota(preview: PassPreview, t: Translate): string {
@@ -381,10 +380,10 @@ function describeQuota(preview: PassPreview, t: Translate): string {
     return `${t('redeem.unlimited')} · ${t('redeem.concurrency', { count: preview.max_concurrency })}`;
   }
   const parts: string[] = [];
-  if (typeof preview.quota_config.daily_turns === 'number') {
+  if (typeof preview.quota_config?.daily_turns === 'number') {
     parts.push(t('redeem.turnsPerDay', { count: preview.quota_config.daily_turns }));
   }
-  if (typeof preview.quota_config.daily_video_seconds === 'number') {
+  if (typeof preview.quota_config?.daily_video_seconds === 'number') {
     parts.push(t('redeem.secondsPerDay', { count: preview.quota_config.daily_video_seconds }));
   }
   if (parts.length === 0) parts.push(t('redeem.unlimited'));

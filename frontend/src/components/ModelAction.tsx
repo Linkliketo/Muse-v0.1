@@ -36,7 +36,7 @@ export function ModelAction({
   ) {
     return (
       <button type="button" disabled className={base}>
-        {t('common.comingSoon')}
+        {t('modelStatus.unavailable')}
       </button>
     );
   }

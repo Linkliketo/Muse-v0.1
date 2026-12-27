@@ -4,10 +4,11 @@ Sentiluna 模型门户与 Muse 语音直通数字人体验平台的 React 前端
 
 - M0：工程骨架、主题/i18n、全部 P0 页面与 Mock 流程、WS 帧/消息协议封装（已验收）
 - M1：门户模型列表、登录/注册/401 自动 refresh、角色底档上传与管理、音色授权朗读核验已接通真实 FastAPI 后端；模型服务未接入时工作台明确显示「模型服务待接入 / 高算力服务暂未上线」，不伪造结果
+- M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站状态色改为墨白单色，清理 AI 腔对举文案
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind CSS 4（CSS-first token）+ React Router 7 + Lucide 线性图标
 - 主要依赖：`clsx`、`tailwind-merge`、`lucide-react`
-- 单元测试：Vitest（API 客户端 refresh 重试、WS 协议帧/消息、PCM 工具、i18n 字典一致性）
-- 端到端冒烟脚本：`scripts/m0_smoke.py`（Mock 全流程）与 `scripts/m1_live_smoke.py`（真实后端联调）
+- 单元测试：Vitest（API 客户端 refresh 重试、WS 协议帧/消息、PCM 工具、i18n 字典与文案规范、通行票流程/幂等键、管理端鉴权、M4 Mock 契约）
+- 端到端冒烟脚本：`scripts/m0_smoke.py`、`scripts/m4_smoke.py`（Mock）；`scripts/m1_live_smoke.py`、`scripts/m4_live_smoke.py`（真实后端）
 
 ## 启动与构建
 
@@ -79,15 +80,16 @@ npm run dev
 | 路径 | 页面 | 访问控制 | 真实模式状态 |
 | --- | --- | --- | --- |
 | `/` | 门户首页 | 公开 | 已接通真实 `/models`（5 系列 Tab、模型卡 access_type/can_use_now/required_action） |
-| `/models/:series` | 系列详情页 | 公开 | 已接通；上线通知订阅待契约扩展 |
+| `/models/:series` | 系列详情页 | 公开 | 已接通；`POST /series/{slug}/subscribe` 真实上线通知订阅 |
 | `/login`、`/register` | 登录 / 注册 | 访客 | 已接通；支持站内 `redirect` 安全回跳与 `?pass=` 参数接力 |
-| `/muse` | Muse 语音直通工作台 | 登录 | 角色绑定/模型离线提示已接通；`/sessions` 权限闸已接通；真实音画 M2/M3 |
+| `/muse` | Muse 语音直通工作台 | 登录 | 角色绑定/模型离线提示已接通；`/sessions` 权限闸已接通；AI 生成标识 + 非商业声明 + 下载权限提示；真实音画 M2/M3 |
 | `/muse/personas` | 角色底档管理 | 登录 | 已接通（multipart 上传、预览 media token、删除级联） |
 | `/muse/personas/:id/consent` | 音色授权朗读 | 登录 | 已接通（随机授权句 + 4 位数字等宽高亮 + 有效期倒计时 + 录音转 WAV + 校验结果） |
-| `/redeem` | 通行票兑换 | 登录 | Mock 完整；真实接口待 M4 契约扩展 |
-| `/account` | 个人中心 | 登录 | Mock 完整；真实 `/account/summary` 待 M4 契约扩展 |
-| `/settings`、`/settings/:tab` | 设置中心 | 登录 | 外观/语言/偏好本地持久化；安全设置待后续里程碑 |
-| `/admin`、`/admin/models` | 管理后台模型管理 | `admin` | Mock 完整；真实 `/admin/models*` 待 M4 |
+| `/redeem` | 通行票兑换 | 登录 | 已接通 v0.2.0：预览确认弹窗 → 幂等激活；文案统一通行票/潮汐票/涌浪票 |
+| `/account` | 个人中心 | 登录 | 已接通 `GET /account/summary`（身份/资格卡/今日用量/模型可用状态） |
+| `/settings`、`/settings/:tab` | 设置中心 | 登录 | 外观/语言/偏好持久化 + 退出登录（与 `/account` 分离） |
+| `/admin`、`/admin/models` | 管理后台模型管理 | `admin` | 已接通 `GET/PATCH /admin/models*`：上下线、access_type、is_guest_allowed、is_download_allowed（保存后刷新列表） |
+| `/admin/passes` | 管理后台通行票管理 | `admin` | 已接通 `GET/POST /admin/passes`、`GET /admin/passes/batches`：潮汐/涌浪批次校验、一次性明文/邀请链接、CSV 下载、脱敏列表 |
 | `*` | 404 | 公开 | — |
 
 ## 目录结构（frontend/）
@@ -98,10 +100,12 @@ frontend/
 ├─ vite.config.ts              # 5173 端口 + /api、/ws 代理到 127.0.0.1:8000
 ├─ .env.example                # VITE_USE_MOCK=false + VITE_API_BASE_URL/WS（同源相对路径）
 ├─ scripts/
-│  ├─ m0_smoke.py              # Python Playwright Mock 全流程 + 移动端约束断言
-│  └─ m1_live_smoke.py         # 真实后端联调（注册/门户/底档/refresh/授权 ASR/登录）
+│  ├─ m0_smoke.py              # Mock 全流程 + 移动端约束断言
+│  ├─ m1_live_smoke.py         # 真实后端 M1 联调（注册/门户/底档/refresh/授权 ASR/登录）
+│  ├─ m4_smoke.py              # M4 页面/颜色/文案/管理端/通行票/Mock 联调
+│  └─ m4_live_smoke.py         # 真实后端 v0.2.0 联调（5 系列/订阅/账户/管理端/通行票闭环）
 ├─ reports/
-│  ├─ M0-front.md / M1-front.md
+│  ├─ M0-front.md / M1-front.md / M4-front.md
 │  └─ screenshots/             # 本地生成（根 .gitignore 忽略 *.jpg，可脚本复现）
 └─ src/
    ├─ main.tsx / App.tsx       # Provider 装配、路由与布局（/muse 全屏工作台）
@@ -152,6 +156,13 @@ frontend/
 - Studio 视频区移动端 `max-height: 34dvh`、桌面 `min(47dvh, 520px)`；固定展示「AI 生成」角标与非商业科研预览声明。
 - 动效遵循 `prefers-reduced-motion`；Mood Orb 6–8s 呼吸、≤12px 指针视差、800ms 系列色过渡。
 
+## M4 颜色与文案规范（用户反馈整改）
+
+- 全站状态不使用红/绿/琥珀等语义色：`chip-green/red/amber/rose/lavender` 已移除，改为 `chip-neutral`（bg-subtle + 发丝边框）、`chip-outline`（发丝边框）与 `chip-ink`（墨白反色）三种单色胶囊，通过文案、图标与小圆点区分；`Alert` 四种 variant 全部改为单色底 + 不同图标；`.btn-danger` 改为单色描边；账户进度条/趋势与 Studio 录制指示全部单色。
+- 5 系列马卡龙色仅用于系列身份（系列 Tab 圆点、家族生态节点、档位条）与 Mood Orb；首页 hero 的 Muse 标签使用 `.chip-muse`（浅色 `#FCE5EF` 柔底 + 次级文字，深色低饱和粉底 + 次级文字），不再使用深玫红 `chip-rose`。
+- 清理“不是…是/而是…”AI 腔：`home.demoTitle` 改为「声音直达，表情随声而生」/「Voice straight through, expression follows」；`admin.forbiddenDesc` 改为「仅管理员可访问管理后台」/「Administrator access is required for the admin area.」；单元测试对 zh/en 文案做正则防回归。
+- 通行票相关中文文案不含“码”字：统一「通行票 / 输入通行票 / 潮汐票 / 涌浪票」；列表脱敏字段为「脱敏展示」；英语统一 Pass / Tide Pass / Swell Pass。
+
 ## 冒烟测试
 
 需要 Python Playwright（`python -m playwright install chromium`）。使用 webapp-testing 的 `with_server.py` 启动 Vite 后运行。
@@ -173,3 +184,15 @@ python <webapp-testing>/scripts/with_server.py --server "npm run dev" --port 517
 ```
 
 覆盖：真实 `/models` 门户、注册 201、Studio 模型离线提示且无伪造回复、真实 multipart 创建底档 201 + `/media/...play?token=` 图片加载、故意破坏 access token 后 `/me` 401 → `/auth/refresh` 200 单飞刷新并留在受保护页、授权挑战（4 位数字高亮+倒计时）、用 Windows SAPI（Microsoft Huihui）合成授权句注入合成麦克风并提交真实 `/voice-consent/verify` 200 通过、退出后真实 `/auth/login` 200 登录并看到已创建底档。截图输出至 `reports/screenshots/m1-live-*.jpg`。
+
+### M4 冒烟测试
+
+```bash
+# Mock 全流程：五系列公开/墨白单色/无 AI 腔/订阅/通行票弹窗/管理员生成批次/CSV/移动端
+python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/m4_smoke.py
+
+# 真实后端联调（需 backend 8000 与管理员账号：脚本读取 root .env 的 BOOTSTRAP_ADMIN_* 或环境变量 M4_ADMIN_EMAIL/M4_ADMIN_PASSWORD）
+python <webapp-testing>/scripts/with_server.py --server "npm run dev" --port 5173 -- python scripts/m4_live_smoke.py
+```
+
+`m4_live_smoke.py` 覆盖：公开 `/models` 5 系列 released/free、`/muse` 未登录仍跳登录、`/series/world/subscribe` 200、注册 201、`/account/summary` 200、管理员登录 200、`PATCH /admin/models/{id}` 下载开关（验证后还原）、`POST /admin/passes` 201（一次性明文/邀请链接/CSV/脱敏列表）、`POST /passes/preview` 200、`POST /passes/redeem` 200（带 `Idempotency-Key`）、同键重放 `is_replayed=true`、新键重复兑换 409 `PASS_ALREADY_REDEEMED`、个人中心资格卡展示、非管理员 `/admin/passes` 403。

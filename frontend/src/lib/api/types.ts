@@ -27,7 +27,7 @@ export interface ApiErrorPayload {
 
 export type UserRole = 'admin' | 'user';
 
-/** contracts/openapi.yaml#/components/schemas/User (v0.1.0) */
+/** contracts/openapi.yaml#/components/schemas/User */
 export interface AuthUser {
   id: string;
   email: string;
@@ -53,20 +53,17 @@ export interface AuthResponse extends TokenPair {
   user: AuthUser;
 }
 
-/** POST /auth/login */
 export interface LoginRequest {
   email: string;
   password: string;
 }
 
-/** POST /auth/register */
 export interface RegisterRequest {
   email: string;
   password: string;
   nickname?: string | null;
 }
 
-/** POST /auth/refresh */
 export interface RefreshRequest {
   refresh_token: string;
 }
@@ -85,7 +82,7 @@ export type Modality = 'text' | 'audio' | 'video';
 export type RequiredAction = 'none' | 'login' | 'redeem_pass' | 'maintenance' | 'coming_soon';
 
 /**
- * contracts/openapi.yaml#/components/schemas/ModelSummary (v0.1.0 FROZEN).
+ * contracts/openapi.yaml#/components/schemas/ModelSummary (v0.2.0).
  * GET /api/v1/models returns `{ data: { items: ModelSummary[] } }`.
  */
 export interface ModelVersion {
@@ -116,6 +113,8 @@ export interface ModelVersion {
   render_mode?: 'video_mp4';
   can_use_now: boolean;
   required_action: RequiredAction;
+  is_ai_generated: boolean;
+  non_commercial_notice: string;
 }
 
 export interface ModelListResponse {
@@ -124,7 +123,6 @@ export interface ModelListResponse {
 
 /* -------------------------------- Personas ------------------------------- */
 
-/** Contract §5.1: multipart fields name, portrait_file, ref_audio_file. */
 export interface CreatePersonaInput {
   name: string;
   portrait_file: File;
@@ -162,7 +160,6 @@ export interface VoiceConsentVerifyResult {
 
 /* -------------------------------- Sessions ------------------------------- */
 
-/** contracts/openapi.yaml#/components/schemas/SessionCreateRequest */
 export interface CreateSessionRequest {
   persona_profile_id: string;
   interaction_mode: InteractionMode;
@@ -181,6 +178,8 @@ export interface SessionResource {
   ws_path: string | null;
   locale: 'zh-CN' | 'en-US';
   created_at: string;
+  is_ai_generated: boolean;
+  non_commercial_notice: string;
 }
 
 /** contracts/openapi.yaml#/components/schemas/TurnMp4Response */
@@ -190,80 +189,102 @@ export interface TurnMp4Result {
   audio_url: string;
   video_mp4_url: string;
   duration_ms: number;
+  is_ai_generated: boolean;
+  non_commercial_notice: string;
 }
 
-/* ---------------------------------- Pass --------------------------------- */
+/* ------------------------------ Passes (v0.2) ----------------------------- */
 
 export type TicketType = 'tide_pass' | 'swell_pass';
 export type PassScopeType = 'restricted' | 'unrestricted';
+export type PassStatus = 'active' | 'used' | 'partial' | 'expired' | 'revoked';
+export type EntitlementStatus = 'active' | 'expired' | 'revoked';
 
-/**
- * PENDING CONTRACT EXTENSION (PRD §8 / §16.2 only; not in openapi v0.1.0):
- * POST /passes/preview, POST /passes/redeem, GET /account/summary,
- * POST /series/{slug}/subscribe. Shapes below follow PRD naming until the
- * frozen contract adds these paths.
- */
+/** POST /passes/preview and /passes/redeem body. */
+export interface PassPlainRequest {
+  pass_plain: string;
+}
+
+export interface PassApplicableModel {
+  target: string;
+  series_slug: string | null;
+  model_key: string | null;
+  name_zh: string;
+  name_en: string;
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassPreview */
 export interface PassPreview {
   ticket_type: TicketType;
-  scope_type: PassScopeType;
-  allowed_targets: string[];
   duration_hours: number;
   is_unlimited_quota: boolean;
   max_concurrency: number;
-  quota_config: QuotaConfig;
-}
-
-export interface PassRedeemResult {
-  entitlement_id: string;
-  ticket_type: TicketType;
-  starts_at: string;
-  expires_at: string;
-  is_unlimited_quota: boolean;
-  allowed_targets: string[];
+  quota_config: QuotaConfig | null;
   scope_type: PassScopeType;
+  allowed_targets: string[];
+  applicable_models: PassApplicableModel[];
 }
 
-export interface Entitlement {
+/** contracts/openapi.yaml#/components/schemas/EntitlementSummary */
+export interface EntitlementSummary {
   id: string;
   ticket_type: TicketType;
+  status: EntitlementStatus;
   scope_type: PassScopeType;
   allowed_targets: string[];
   is_unlimited_quota: boolean;
   max_concurrency: number;
-  quota_config: QuotaConfig;
+  quota_config: QuotaConfig | null;
   starts_at: string;
   expires_at: string;
-  status: 'active' | 'revoked';
-  source_mask?: string;
+  source_masked_pass: string | null;
 }
 
-export interface ConversationSummary {
-  id: string;
-  title: string;
-  model_name: string;
-  updated_at: string;
-  turns: number;
+/** contracts/openapi.yaml#/components/schemas/RedeemResult */
+export interface RedeemResult {
+  entitlement: EntitlementSummary;
+  is_replayed: boolean;
 }
 
+/** contracts/openapi.yaml#/components/schemas/UsageToday */
+export interface UsageToday {
+  usage_date: string;
+  turns_used: number;
+  video_seconds_used: number;
+}
+
+/** contracts/openapi.yaml#/components/schemas/AccountSummary */
 export interface AccountSummary {
   user: AuthUser;
-  entitlements: Entitlement[];
-  today_turns_used: number;
-  today_turns_limit?: number | null;
-  today_video_seconds_used: number;
-  today_video_seconds_limit?: number | null;
-  conversations: ConversationSummary[];
+  role: UserRole;
+  entitlements: EntitlementSummary[];
+  usage_today: UsageToday;
+  models: ModelVersion[];
+}
+
+/** contracts/openapi.yaml#/components/schemas/SeriesSubscribeRequest */
+export interface SeriesSubscribeRequest {
+  email: string;
+  locale?: 'zh-CN' | 'en-US';
+}
+
+/** contracts/openapi.yaml#/components/schemas/SeriesSubscribeResponse */
+export interface SeriesSubscribeResponse {
+  series_slug: string;
+  email: string;
+  locale: 'zh-CN' | 'en-US';
+  is_subscribed: boolean;
 }
 
 /* --------------------------------- Admin --------------------------------- */
 
-/** contracts/openapi.yaml#/components/schemas/AdminModel */
 export interface RequestTimeoutMs {
   asr_ms?: number;
   text_ms?: number;
   video_ms?: number;
 }
 
+/** contracts/openapi.yaml#/components/schemas/AdminModel */
 export interface AdminModel extends ModelVersion {
   engine_config: Record<string, unknown> | null;
   request_timeout_ms: RequestTimeoutMs | null;
@@ -282,4 +303,95 @@ export interface AdminModelPatch {
   free_guest_quota?: QuotaConfig | null;
   free_user_quota?: QuotaConfig | null;
   default_quota_config?: QuotaConfig | null;
+  reason?: string;
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassBatchCreateRequest */
+export interface PassBatchCreateRequest {
+  batch_name: string;
+  note?: string | null;
+  ticket_type: TicketType;
+  scope_type: PassScopeType;
+  allowed_targets: string[];
+  quantity: number;
+  max_activations?: number;
+  duration_hours?: number | null;
+  redeem_deadline_at?: string | null;
+  is_unlimited_quota?: boolean | null;
+  max_concurrency?: number | null;
+  quota_config?: QuotaConfig | null;
+  is_canary_allowed?: boolean;
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassBatch */
+export interface PassBatch {
+  id: string;
+  batch_name: string;
+  note: string | null;
+  ticket_type: TicketType;
+  scope_type: PassScopeType;
+  allowed_targets: string[];
+  duration_hours: number;
+  is_unlimited_quota: boolean;
+  max_concurrency: number;
+  quota_config: QuotaConfig | null;
+  is_canary_allowed: boolean;
+  quantity: number;
+  activated_count: number;
+  redeem_deadline_at: string | null;
+  created_by: string;
+  created_at: string;
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassCreated */
+export interface PassCreated {
+  id: string;
+  pass_plain: string;
+  masked_pass: string;
+  invite_url: string;
+  status: PassStatus;
+}
+
+/** contracts/openapi.yaml#/components/schemas/AdminPassGenerationResponse */
+export interface AdminPassGenerationResponse {
+  batch: PassBatch;
+  passes: PassCreated[];
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassListItem */
+export interface PassListItem {
+  id: string;
+  batch_id: string;
+  masked_pass: string;
+  ticket_type: TicketType;
+  status: PassStatus;
+  max_activations: number;
+  activated_count: number;
+  duration_hours: number;
+  scope_type: PassScopeType;
+  allowed_targets: string[];
+  is_unlimited_quota: boolean;
+  max_concurrency: number;
+  redeem_deadline_at: string | null;
+  created_at: string;
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassListResponse */
+export interface PassListResponse {
+  items: PassListItem[];
+  total: number;
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassBatchListResponse */
+export interface PassBatchListResponse {
+  items: PassBatch[];
+}
+
+/** Query parameters accepted by GET /admin/passes. */
+export interface AdminPassListQuery {
+  batch_id?: string;
+  ticket_type?: TicketType;
+  status?: PassStatus;
+  limit?: number;
+  offset?: number;
 }
