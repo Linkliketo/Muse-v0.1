@@ -47,14 +47,14 @@
 
 见 `OWNERS.md` §4 与 `.env.example`。本机 Docker 编排：`docker compose up -d`（PG:5432、Redis-Q:6380、Redis-C:6381）。
 
-## M4 门户完整度与上线准备（当前主线，GPU 暂缓）
+## M4 门户完整度与上线准备（已通过，见 docs/acceptance/M4-acceptance.md）
 
 | 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| MUSE-M4-01 | Muse-back | 契约扩展 v0.2.0（通行票/账户/订阅/管理端/canAccess）；通行票与权益表与原子兑换；管理员模型管理；非商用与下载控制；审计日志 | P0 | docs/tasks/M4-01-back.md | IN_PROGRESS |
-| MUSE-M4-02 | Muse-front | 通行票页、个人中心、设置、管理端模型/通行票、AI 标识与非商用声明、系列订阅、工作台降级态 | P0 | docs/tasks/M4-02-front.md | IN_PROGRESS |
-| MUSE-M4-03 | Muse-PR | M4 审查与 e2e 全量测试（通行票并发/权限矩阵/越权/合规/MySQL 5.7） | P0 | docs/tasks/M4-03-pr.md | IN_PROGRESS（backend APPROVE；frontend REQUEST_CHANGES 2 项 P1） |
-| MUSE-M4-06 | Muse-front | 界面控件统一「软质压膜浮雕」风格（全站按钮/提示框/输入/交互控件 + 移动端） | P0 | docs/design/soft-emboss-design.md | TODO |
+| MUSE-M4-01 | Muse-back | 契约 v0.2.0 + 通行票/权益/管理端/canAccess/订阅/审计/bootstrap admin/5 系列公开 | P0 | docs/tasks/M4-01-back.md | DONE（M4 通过，752066f） |
+| MUSE-M4-02 | Muse-front | 通行票页、个人中心、设置、管理端、AI 标识与非商用、系列订阅、降级态 | P0 | docs/tasks/M4-02-front.md | DONE（M4 通过，71f982d） |
+| MUSE-M4-03 | Muse-PR | M4 审查与 e2e 全量测试 | P0 | docs/tasks/M4-03-pr.md | DONE（M4 APPROVE，6878dde） |
+| MUSE-M4-06 | Muse-front | 软质压膜浮雕 + 淡彩胶囊 + footer 署名「CUG刘袁缘课题组」 | P0 | docs/design/soft-emboss-design.md | DONE（M4 通过，71f982d） |
 
 ## 当前优先级（2026-12-27 用户指示）
 
