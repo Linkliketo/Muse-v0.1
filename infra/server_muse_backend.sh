@@ -6,7 +6,7 @@ set -euo pipefail
 
 APP_DIR=/opt/muse/backend
 VENV=/opt/muse/venv
-PY=/root/miniconda3/bin/python3   # 3.14（系统 python3 为 3.6 过旧）
+PY=/opt/muse/py312/bin/python3.12   # conda 装的 Python 3.12（系统 python3 为 3.6 过旧；3.14 缺 pydantic 2.10 轮子）
 if [ ! -x "$PY" ]; then PY=$(command -v python3.12 || command -v python3.11 || command -v python3); fi
 
 mkdir -p "$APP_DIR" /opt/muse
@@ -14,7 +14,7 @@ if [ ! -x "$VENV/bin/python" ]; then
   "$PY" -m venv "$VENV"
 fi
 "$VENV/bin/python" -m pip install --quiet --upgrade pip
-"$VENV/bin/python" -m pip install --quiet -r "$APP_DIR/requirements.txt"
+"$VENV/bin/python" -m pip install --quiet -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com -r "$APP_DIR/requirements.txt"
 
 # 服务器侧 .env（若不存在则生成；JWT 密钥/管理员密码随机生成，不入 git）
 ENV_FILE="$APP_DIR/.env"
@@ -25,6 +25,7 @@ TZ=Asia/Shanghai
 BACKEND_HOST=127.0.0.1
 BACKEND_PORT=18100
 BACKEND_CORS_ORIGINS=https://muse.linkling.cn
+TRUSTED_PROXY_IPS=127.0.0.1,::1
 BACKEND_DATABASE_URL=mysql+aiomysql://muse:REPLACE_ME_MYSQL_PASSWORD@127.0.0.1:3306/muse?charset=utf8mb4
 REDIS_Q_URL=redis://:REPLACE_ME_REDISQ_PASSWORD@127.0.0.1:6380/0
 REDIS_C_URL=redis://:REPLACE_ME_REDISC_PASSWORD@127.0.0.1:6381/0

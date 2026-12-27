@@ -25,3 +25,13 @@
 3. 后端 `.env` 在服务器侧填写：`BACKEND_DATABASE_URL=mysql+aiomysql://muse:***@127.0.0.1:3306/muse?charset=utf8mb4`（服务器本机直连 MySQL 5.7，无需隧道）、`REDIS_Q_URL=redis://:***@127.0.0.1:6380/0`、`REDIS_C_URL=redis://:***@127.0.0.1:6381/0`（服务器侧 .env 单独生成，不入 git，JWT 密钥独立）。
 4. 模型服务（18090/18091）暂空；后端返回 `MODEL_UNAVAILABLE` 优雅降级，页面显示“模型服务待接入”。
 5. 服务器内存 1.8GB：后端单 worker 即可；不要把模型或重负载放到这台机器。
+
+## 上线记录（2026-12-27 已完成服务器后端部署）
+
+- 服务器 Python：系统 3.6 过旧；已用 conda 新建 `/opt/muse/py312`（Python 3.12），venv 位于 `/opt/muse/venv`；pip 使用阿里云镜像安装 `backend/requirements.txt`。
+- 后端代码部署在 `/opt/muse/backend`，服务器侧 `.env` 位于 `/opt/muse/backend/.env`（chmod 600，不入 git；含服务器本机 MySQL/Redis 密码、独立随机 JWT 密钥与管理员密码）。
+- systemd 单元 `muse-backend.service`：`uvicorn app.main:app --host 127.0.0.1 --port 18100 --workers 1`，`Restart=always`，已 enabled + active。
+- nginx `/etc/nginx/conf.d/muse.conf` 的 `/api/` 与 `/ws/` 代理到 `127.0.0.1:18100`（8000 仍归 camera-service）。
+- 验证：`https://muse.linkling.cn/api/v1/health` -> 200 `status=ok`（db ok 1.0ms / redis queue+cache ok 0.4ms）。
+- 前端静态目录 `/var/www/muse-frontend` 仍为占位页，待 M1 前端审查通过后用 `infra/deploy_web.sh` 发布。
+- 服务器 `TRUSTED_PROXY_IPS=127.0.0.1,::1`（nginx 反代下按 X-Forwarded-For 限流）。
