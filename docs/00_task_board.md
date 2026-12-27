@@ -53,7 +53,8 @@
 | --- | --- | --- | --- | --- | --- |
 | MUSE-M4-01 | Muse-back | 契约扩展 v0.2.0（通行票/账户/订阅/管理端/canAccess）；通行票与权益表与原子兑换；管理员模型管理；非商用与下载控制；审计日志 | P0 | docs/tasks/M4-01-back.md | IN_PROGRESS |
 | MUSE-M4-02 | Muse-front | 通行票页、个人中心、设置、管理端模型/通行票、AI 标识与非商用声明、系列订阅、工作台降级态 | P0 | docs/tasks/M4-02-front.md | IN_PROGRESS |
-| MUSE-M4-03 | Muse-PR | M4 审查与 e2e 全量测试（通行票并发/权限矩阵/越权/合规/MySQL 5.7） | P0 | docs/tasks/M4-03-pr.md | TODO |
+| MUSE-M4-03 | Muse-PR | M4 审查与 e2e 全量测试（通行票并发/权限矩阵/越权/合规/MySQL 5.7） | P0 | docs/tasks/M4-03-pr.md | IN_PROGRESS（backend APPROVE；frontend REQUEST_CHANGES 2 项 P1） |
+| MUSE-M4-06 | Muse-front | 界面控件统一「软质压膜浮雕」风格（全站按钮/提示框/输入/交互控件 + 移动端） | P0 | docs/design/soft-emboss-design.md | TODO |
 
 ## 当前优先级（2026-12-27 用户指示）
 
