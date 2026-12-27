@@ -1,0 +1,101 @@
+# MUSE-M4-03 审查与 E2E 准备清单（Muse-PR）
+
+- 任务：`docs/tasks/M4-03-pr.md`（M4 上线前门禁）
+- 日期：2026-12-27
+- 状态：已读 `M4-01-back` / `M4-02-front` / `M4-03-pr` 规格；等待 Muse-back 提交 `contracts/openapi.yaml` v0.2.0 草案后先做一致性预审并回报 captain，待 back/front 正式 `[DONE]` 后执行全量审查，结论写 `reviews/M4-review.md`。
+- 审查依据：① 模型覆盖说明 ＞ ② 接口契约规范 ＞ ③ PRD v2.3（Ch4/Ch8/Ch9/Ch14/Ch15/Ch19/Ch20/Ch21）＋ ② 已冻结 `contracts/internal-model-api.md` v0.1-M1（M1 基线）
+
+## 1. 契约 v0.2.0 预审清单（back 草案提交后优先执行）
+
+### 1.1 版本与流程
+- [ ] `info.version = 0.2.0`（或草案 v0.2.0-draft），`CHANGELOG.md` 记录 captain 批准的变更项；冻结后改动须走审批。
+- [ ] v0.1.0 既有路径/字段/枚举保持向后兼容（除非 CHANGELOG 记录并 captain 批准）；ws 协议与 `ws-messages.schema.json` 不受破坏。
+- [ ] 无 CTEG / 53 维 FLAME / `param_stream` / `3d_render` / `avatar_params` 字段；`interaction_mode` 仍为 `voice_direct`（`cascade` 仅预留拒绝）；不出现任何支付/充值端点或字段（非商用）。
+- [ ] 契约新增与 M4-01 规格一致：`POST /passes/preview`、`POST /passes/redeem`、`GET /account/summary`、`POST /series/{slug}/subscribe`、`GET/PATCH /admin/models`、`/admin/models/{id}`、`GET/POST /admin/passes`、`GET /admin/passes/batches`（或批次列表）；
+- [ ] `POST /sessions` 权限错误码与 `canAccess` 语义明确（`free` vs `pass_required`、`PASS_REQUIRED` / `ENTITLEMENT_REQUIRED` / `ENTITLEMENT_EXPIRED` 等不冲突）。
+
+### 1.2 字段与命名（PRD Ch15.1）
+- [ ] 所有请求/响应字段：布尔 `is_*`、时间 `_at`、时长带单位（`duration_hours`/`_ms`/`_seconds`）、枚举 `*_type`、状态 `status`/`*_status`。
+- [ ] 通行票字段：`ticket_type` (`tide_pass`/`swell_pass`)、`scope_type` (`restricted`/`unrestricted`)、`allowed_targets`、`duration_hours`、`is_unlimited_quota`、`max_concurrency`、`quota_config`、`is_canary_allowed`、`masked_pass`、`pass_plain`（仅请求/一次性响应）；列表响应**绝不**含明文或批次备注/名称/人数/他人信息。
+- [ ] 资格（entitlement）字段：`ticket_type`、`is_unlimited_quota`、`max_concurrency`、`scope_type`、`allowed_targets`、`quota_config`、`starts_at`、`expires_at`、`status`；每条独立快照。
+- [ ] 错误码域前缀：`PASS_*`、`ENTITLEMENT_*`、`MODEL_*`、`AUTH_*`、`QUEUE_*`、`FILE_*`、`QUOTA_*`，无 `CODE_`；新增错误码在 ErrorResponse 枚举中完整列出。
+- [ ] 管理员生成通行票响应：明文 `pass_plain` 仅创建响应出现一次；列表只返回 `masked_pass`。
+- [ ] `openapi_spec_validator` 通过；schema `additionalProperties` 与必填字段明确。
+
+### 1.3 数据库契约（若草案含字段/表说明）
+- [ ] MySQL 5.7 兼容：`JSON` 非 JSONB；无 `gen_random_uuid`（应用侧 uuid4）；`VARCHAR(32)+CHECK` 仅声明、应用层强制；无 PG 原生 ENUM。
+- [ ] 表：`pass_batches`、`passes`、`pass_redemptions`、`entitlements`、`quota_usage_daily`、`email_subscriptions`、`audit_logs`（复数 snake_case）；约束显式 `pk_/fk_/uk_/ck_/idx_`。
+- [ ] `pass_redemptions` 双唯一：`uk_pass_redemptions_pass_user(pass_id,user_id)` + `uk_pass_redemptions_user_idem(user_id,idempotency_key)`；`passes.pass_hash` 唯一（SHA-256 存储，不存明文）；`idx_entitlements_user_exp`。
+- [ ] 潮汐票 `duration_hours` 必填 1..8760（应用层强制，`is_unlimited_quota` 默认 true、`max_concurrency` 默认 3）；`ck_passes_tide_duration` / `ck_passes_scope_consistency` 显式命名。
+
+## 2. 后端实现审查清单（M4-01）
+
+### 2.1 通行票安全与原子性（PRD Ch8）
+- [ ] 未登录调用 `/passes/preview` 与 `/passes/redeem` 返回 401/403 `PASS_LOGIN_REQUIRED` 且不消耗票。
+- [ ] preview 仅返回最小确认字段（模型名/天数/额度），不泄露 `batch_name`、`note`、`max_activations`、`activated_count`、他人信息；响应全文 grep 校验。
+- [ ] 兑换单事务固定锁序：`SELECT passes ... FOR UPDATE` → 状态/截止/名额校验 → 插入 `pass_redemptions` → `activated_count+1` → 插入 `entitlements`（`expires_at = now + duration_hours`）→ 提交；任一步失败整体回滚（无资格无流水不增计数）。
+- [ ] 幂等：同用户同 `Idempotency-Key` 重试返回原结果不重复发资格/不重复扣名额；不同 key 同用户同票 → `PASS_ALREADY_REDEEMED`（`uk(pass_id,user_id)` 兜底）。
+- [ ] 并发：同一张码 5 并发仅 1 次成功、无 500/死锁、无重复资格、`activated_count` 只 +1（`tests/e2e` 并发用例实测）。
+- [ ] 过期/撤销/名额满/不存在分别 `PASS_EXPIRED` / `PASS_REVOKED` / `PASS_EXHAUSTED` / `PASS_NOT_FOUND`；`redeem_deadline_at` 实时判定（`now < redeem_deadline_at`）。
+- [ ] 潮汐票缺 `duration_hours` 或越界（0/负数/>8760/非法类型）经 API 被应用层 400/422 拒绝（MySQL 5.7 CHECK 不生效，不能仅靠 DDL）。
+- [ ] 限流：preview/redeem 每账号每分钟 5 次；连续失败 10 次锁 30 分钟（Redis-C）；返回 429 + `Retry-After`；单测 + e2e 可选验证。
+
+### 2.2 权限与 `canAccess`（PRD Ch4 / 9）
+- [ ] 到期实时判定 `now < expires_at`；`status='revoked'` 不生效；多条资格各自独立，当日额度取**最高**不叠加（同额优先早到期，按 PRD 8.4 与任务书）；范围 `restricted` 仅 `allowed_targets` 覆盖；`unrestricted` 仅覆盖已上线模型，**不得**访问 `draft`/`internal`/`archived`/`maintenance`。
+- [ ] `/api/v1/admin/*` 全部要求 admin 角色：普通用户 403 `AUTH_FORBIDDEN`、未登录 401；响应不泄露管理字段。
+- [ ] PATCH `/admin/models/{id}` 修改 `status`/`access_type`/`is_download_allowed`/engine 参数后写 `audit_logs`（`admin_user_id`、`action`、`target_type`、`target_id`、`before_json`、`after_json`、`created_at`），只增不改；改 `access_type` 只影响新轮次。
+- [ ] `/admin/passes` 创建：明文 `pass_plain` 仅创建响应一次；`GET /admin/passes` 及批次列表只返回 `masked_pass`（如 `SL-MUSE-****-****-4RN` 或契约格式），无 `pass_hash`、无明文；DB 存 SHA-256 hash。
+- [ ] 票号随机性：`secrets` 生成、字符集去 `0/O/1/I/L`、足够熵（≥12 有效随机字符），不按顺序可枚举；hash 加盐或至少 SHA-256 防直接反查（PRD 要求 hash；如用不加盐 SHA-256 需评估枚举空间并说明）。
+- [ ] 系列订阅：邮箱校验、slug 白名单（mirror/muse/mind/sense/world，World 不改名）、重复订阅幂等 200、不泄露订阅者列表；`unsubscribe_token` 不透出给未授权者。
+- [ ] 账户摘要：只返回当前用户数据；`can_use_now`/`required_action` 与 `/models` 规则一致；普通用户访问 /admin/* 拒绝。
+
+### 2.3 合规与安全
+- [ ] 无真实支付/充值/价格/订单接口或字段（非商用科研）；全站保留非商用声明与 AI 生成标识字段（如 `is_ai_generated`/`non_commercial_notice`，按契约）。
+- [ ] `is_download_allowed` 默认 false；关闭时下载/导出接口拒绝或隐藏（按契约）；响应不泄露他人资源。
+- [ ] 密钥/大文件无入库；`git ls-files` 目录纪律（back: backend/contracts；front: frontend/；captain: 根配置/docs/infra）；`.env` 未跟踪；UTF-8。
+- [ ] 异步铁律：async 路由无阻塞（无 `time.sleep`/同步 requests/同步 ORM）；通行票事务无跨 await 锁持有导致的死锁隐患；DB session 释放。
+- [ ] 日志/异常不回显密钥、票明文、refresh token、内部堆栈；MySQL 5.7 命名/校验扫描通过。
+- [ ] 审计日志写入失败不影响业务但需告警；管理员接口变更前后值记录完整。
+
+### 2.4 迁移
+- [ ] Alembic 新迁移：表/字段/约束命名符合 Ch15.1；`upgrade head` / `downgrade` / 再 `upgrade` 在 MySQL 5.7.44 实测通过（作者报告 + 必要时我用只读/测试库核对）；现有 M1 数据（users/persona_profiles/sessions/model_versions）不破坏；种子/默认模型 `is_download_allowed=false`。
+- [ ] 无 JSONB/gen_random_uuid/asyncpg/PostgreSQL 残留；无 `ENUM(` 原生类型。
+
+## 3. 前端审查清单（M4-02）
+
+- [ ] `npm run build` exit 0；`vitest run` 全通过；clean build 无 `.env.local` 时 dist 无 Mock 演示数据、包含 `/api/v1`、无 127.0.0.1/18090/18091。
+- [ ] 真实 API 对接 v0.2.0 字段逐项一致；错误码本地化（`PASS_*`/`ENTITLEMENT_*`/`MODEL_*`）；无自造字段。
+- [ ] `/redeem`：`?pass=` 登录/注册后回跳保留；preview 弹窗不展示批次/备注；确认激活前端生成 `Idempotency-Key` 且请求中按钮禁用防双击；错误码友好提示；文案用"通行票/潮汐票/涌浪票"，不出现"体验码"类误用（PRD 要求）。
+- [ ] `/account`：调用 real `GET /account/summary`，资格卡独立展示、到期状态、当日用量；与 `/settings` 分离；不请求未授权接口。
+- [ ] `/admin/models`、`/admin/passes`：非 admin 403 卡片/重定向；编辑上下线/access_type 有二次确认防误触；生成票明文仅创建时展示一次，列表仅掩码；潮汐票时长必填禁永久；CSV 下载/邀请链接 `/redeem?pass=...` 不含多余敏感字段；无明文 token 泄漏。
+- [ ] 合规标识：全局非商用声明、生成结果区/AI 水印可见且不可关；`is_download_allowed=false` 时隐藏下载并提示；无支付/充值入口。
+- [ ] 订阅表单：邮箱校验、i18n 成功/失败提示、slug 仅 5 系列（World 固定）。
+- [ ] 工作台降级态：模型未接入时明确"模型服务待接入"，不伪造结果；登录/底档/授权/通行票可用。
+- [ ] 美学红线：无 emoji 图标、无廉价渐变按钮、无霓虹赛博风；5 系列色与副标题定稿；主题/语言切换持久化无闪烁。
+- [ ] 移动端 390×844：`100dvh`+安全区+输入框≥16px；通行票/管理端/账户页无横向溢出；按钮可点；Playwright 390×844 冒烟。
+- [ ] 安全：真实模式 localStorage 仅会话 token/user，不存密码；错误不泄露 token；`withMediaToken` 仅同源；无 `dangerouslySetInnerHTML` 注入用户输入（XSS 检查）。
+
+## 4. `tests/e2e/` M4 测试计划（真实后端 + 隧道 MySQL/Redis）
+
+新增文件（待契约冻结后按字段落盘）：
+- `tests/e2e/test_m4_passes.py`
+  - 未登录 preview/redeem → 401/403 `PASS_LOGIN_REQUIRED`，码未被消耗。
+  - 注册用户 A/B；用 admin 或 DB/管理接口生成测试票（涌浪票/潮汐票），验证 preview 最小字段（不含 batch/note/max_activations）。
+  - 兑换成功 → 返回 entitlement 摘要 + 有效期；重放同 `Idempotency-Key` → 幂等同结果；再次兑换同用户 → `PASS_ALREADY_REDEEMED`；他人 B 用同一张码（已满/已用按单码单用户语义）行为正确。
+  - **5 并发同码**：仅 1 成功、其余 4xx 域错误、无 500、无重复资格、额度只 +1 次。
+  - 过期票、撤销票、名额满、不存在票、潮汐票缺时长（经 admin 创建接口应 400/422）→ 对应错误码。
+  - 限流：连续预览/兑换 >5/min → 429 `AUTH_RATE_LIMITED` + Retry-After；失败 10 次锁 30 分钟（按实现时间窗口谨慎测试，避免影响主测试）。
+- `tests/e2e/test_m4_access_admin.py`
+  - 权限矩阵：`free` 模型普通用户可建会话；把模型改 `pass_required`（admin PATCH）→ 普通用户 403 `PASS_REQUIRED`/`ENTITLEMENT_REQUIRED`；A 用 restricted/scope 覆盖票兑换后放行，B 无资格拒绝；unrestricted 票不能访问 draft/internal/archived；到期实时失效（可设短时票或 DB 构造，注意不污染生产数据）。
+  - 普通用户访问 `GET/PATCH /admin/models`、`GET/POST /admin/passes`、批次列表 → 403；未登录 401；admin 成功并验证 `audit_logs` 记录（通过 admin API 或只读 DB 查询/审计端点，按契约）。
+  - 管理端改 `is_download_allowed`/`access_type`/`status` 生效；`/admin/passes` 创建响应含明文一次，列表仅 `masked_pass` 且无 `pass_hash`。
+  - `/account/summary` 归属隔离与字段；系列订阅幂等 + slug 白名单 + 非法 slug 400。
+- 更新 `tests/e2e/README.md` 里程碑表。
+
+## 5. 执行步骤（提交者 `[DONE]` 后）
+
+1. `git log`/`git show --stat` 检查目录归属、`.env`/大文件、提交信息；`python reviews/static_check.py`。
+2. 独立运行 backend pytest、alembic 状态核对、frontend build + vitest + clean build。
+3. 运行 `tests/e2e` 全量（M1 既有 7 条 + M4 新增）并记录输出。
+4. 人工走查：通行票并发/幂等/锁序、canAccess 规则、admin 鉴权/audit、合规标识、移动端 390×844 冒烟（Playwright，可用 frontend 脚本或自写只读测试）。
+5. 写出 `reviews/M4-review.md`（文件路径+行号+原因+严重级别+修改要求），通过 herdr 发 `[REVIEW]` 给作者与 captain；仅 `git add reviews tests/e2e` 提交。
