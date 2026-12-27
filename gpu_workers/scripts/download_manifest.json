@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-27",
+  "models_root_default": "D:/Sentiluna/models",
+  "groups": {
+    "omni": {
+      "description": "MiniCPM-o 4.5 GGUF bundle for OpenBMB/llama.cpp-omni (INT4 default, Q4_K_M)",
+      "dest": "MiniCPM-o-4_5",
+      "source": {
+        "hf": {
+          "repo": "openbmb/MiniCPM-o-4_5-gguf",
+          "revision": "47eeee5b877167846601d816a192f9a2ee62fc25"
+        },
+        "modelscope": {
+          "repo": "openbmb/MiniCPM-o-4_5-gguf",
+          "revision": "master"
+        }
+      },
+      "files": [
+        {
+          "path": "MiniCPM-o-4_5-Q4_K_M.gguf",
+          "size": 5026714400,
+          "role": "llm_int4_default"
+        },
+        {
+          "path": "audio/MiniCPM-o-4_5-audio-F16.gguf",
+          "size": 660167904,
+          "role": "audio_encoder_apm"
+        },
+        {
+          "path": "tts/MiniCPM-o-4_5-tts-F16.gguf",
+          "size": 1157244416,
+          "role": "tts_decoder"
+        },
+        {
+          "path": "tts/MiniCPM-o-4_5-projector-F16.gguf",
+          "size": 14948640,
+          "role": "tts_projector"
+        },
+        {
+          "path": "vision/MiniCPM-o-4_5-vision-F16.gguf",
+          "size": 1095113184,
+          "role": "vision_encoder_vpm"
+        },
+        {
+          "path": "token2wav-gguf/encoder.gguf",
+          "size": 151339008,
+          "role": "token2wav_encoder"
+        },
+        {
+          "path": "token2wav-gguf/flow_matching.gguf",
+          "size": 458250240,
+          "role": "token2wav_flow_matching"
+        },
+        {
+          "path": "token2wav-gguf/flow_extra.gguf",
+          "size": 13663328,
+          "role": "token2wav_flow_extra"
+        },
+        {
+          "path": "token2wav-gguf/hifigan2.gguf",
+          "size": 83242816,
+          "role": "token2wav_vocoder"
+        },
+        {
+          "path": "token2wav-gguf/prompt_cache.gguf",
+          "size": 211613152,
+          "role": "token2wav_prompt_cache"
+        }
+      ],
+      "optional_files": [
+        {
+          "path": "MiniCPM-o-4_5-Q8_0.gguf",
+          "size": 8707877536,
+          "role": "llm_q8_0"
+        },
+        {
+          "path": "MiniCPM-o-4_5-F16.gguf",
+          "size": 16384959136,
+          "role": "llm_fp16"
+        }
+      ]
+    },
+    "flashhead": {
+      "description": "SoulX-FlashHead Lite weights (Model_Lite + LTX-VAE) for SoulX-FlashHead-1_3B",
+      "dest": "SoulX-FlashHead",
+      "source": {
+        "hf": {
+          "repo": "Soul-AILab/SoulX-FlashHead-1_3B",
+          "revision": "74d81686a7bd750b276ec1ade295bc4077c5868a"
+        },
+        "modelscope": {
+          "repo": "Soul-AILab/SoulX-FlashHead-1_3B",
+          "revision": "master"
+        }
+      },
+      "files": [
+        {
+          "path": "config.json",
+          "size": 99,
+          "role": "root_config"
+        },
+        {
+          "path": "model_index.json",
+          "size": 77,
+          "role": "model_index"
+        },
+        {
+          "path": "Model_Lite/config.json",
+          "size": 357,
+          "role": "lite_model_config"
+        },
+        {
+          "path": "Model_Lite/diffusion_pytorch_model.safetensors",
+          "size": 6107542048,
+          "role": "lite_dit_weights"
+        },
+        {
+          "path": "VAE_LTX/config.json",
+          "size": 501,
+          "role": "ltx_vae_config"
+        },
+        {
+          "path": "VAE_LTX/diffusion_pytorch_model.safetensors",
+          "size": 1676798532,
+          "role": "ltx_vae_weights"
+        }
+      ],
+      "optional_files": []
+    },
+    "wav2vec": {
+      "description": "Wav2Vec2 audio encoder for SoulX-FlashHead Lite",
+      "dest": "wav2vec2-base-960h",
+      "source": {
+        "hf": {
+          "repo": "facebook/wav2vec2-base-960h",
+          "revision": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156"
+        },
+        "modelscope": {
+          "repo": "facebook/wav2vec2-base-960h",
+          "revision": "master"
+        }
+      },
+      "files": [
+        {
+          "path": "config.json",
+          "size": 1596,
+          "role": "wav2vec_config"
+        },
+        {
+          "path": "feature_extractor_config.json",
+          "size": 158,
+          "role": "feature_extractor_config"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "size": 159,
+          "role": "preprocessor_config"
+        },
+        {
+          "path": "model.safetensors",
+          "size": 377607901,
+          "role": "wav2vec_weights"
+        },
+        {
+          "path": "vocab.json",
+          "size": 291,
+          "role": "vocab"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "size": 85,
+          "role": "tokenizer_config"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "size": 163,
+          "role": "tokenizer_config"
+        }
+      ],
+      "optional_files": []
+    }
+  }
+}

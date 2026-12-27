@@ -1,0 +1,18 @@
+# Local virtual environments and third-party checkouts (never commit)
+.venv*/
+venv/
+third_party/
+config/workers.env
+logs/
+tmp/
+*.log
+__pycache__/
+*.pyc
+.pytest_cache/
+# weights must live outside the repo; belt-and-suspenders ignores
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.wav
+*.mp4

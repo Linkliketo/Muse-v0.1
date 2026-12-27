@@ -1,0 +1,33 @@
+# Muse-v0.1 FlashHead Lite resident worker dependencies (Python 3.10).
+# Base install (per official README):
+#   pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
+# Then:
+#   pip install -r requirements/flashhead-worker.txt
+#
+# Notes:
+# - No gradio/flask/decord/xformers/nvidia-nccl-cu12: these are demo/Linux-only or optional for the worker.
+# - flash_attn is optional on Windows (model code falls back to torch SDPA); install a Windows wheel only
+#   if you have a verified build for torch 2.7.1+cu128.
+diffusers>=0.34.0
+transformers==4.57.3
+tokenizers>=0.20.3
+accelerate>=1.8.1
+safetensors
+einops
+pyyaml
+easydict
+loguru
+numpy<2.3
+scipy
+librosa
+soundfile
+imageio
+imageio-ffmpeg
+opencv-python-headless>=4.12.0.88
+pillow
+scikit-image
+ftfy
+tqdm
+xfuser>=0.4.3
+pyloudnorm
+mediapipe==0.10.9

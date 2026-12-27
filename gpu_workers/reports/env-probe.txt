@@ -1,0 +1,33 @@
+probe_time=2026-12-27 21:36:46 +08:00
+os=Microsoft Windows 11 家庭版 中文版 | version=10.0.26300 | build=26300
+ram_total_gb=15.5
+ram_free_gb=0.5
+cpu=Intel(R) Core(TM) Ultra 5 125H | cores=14 | threads=18
+gpu=Intel(R) Arc(TM) Graphics | driver=32.0.101.9033 | adapter_ram_gb=4
+nvidia_pnp_device=none
+nvidia_smi=NOT_FOUND
+tool.python=C:\Users\Administrator\AppData\Local\Microsoft\WindowsApps\python.exe
+tool.py=C:\Windows\py.exe
+tool.conda=D:\Miniconda3\Library\bin\conda.bat
+tool.cmake=NOT_FOUND
+tool.ninja=NOT_FOUND
+tool.nvcc=NOT_FOUND
+tool.ffmpeg=NOT_FOUND
+tool.git=C:\Program Files\Git\mingw64\bin\git.exe
+tool.curl=
+missing=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA
+exists=C:\Program Files\Microsoft Visual Studio\2022
+exists=C:\Program Files\Microsoft Visual Studio\18
+missing=C:\Program Files (x86)\Microsoft Visual Studio\2022
+wsl_begin=
+    NAME            STATE           VERSION
+  
+  * Ubuntu-20.04    Stopped         2
+  
+    Ubuntu          Running         2
+  
+  
+  
+wsl_end=
+disk.D:_free_gb=140.2 | used_gb=591.4
+disk.C:_free_gb=7.9 | used_gb=192.1
