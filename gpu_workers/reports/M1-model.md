@@ -3,7 +3,7 @@
 - 任务：M1 授权核验 CPU ASR 服务 + 内部模型接口对齐（`docs/tasks/M1-03-model.md`）
 - 状态：CPU ASR 服务已实现并通过单测与真实音频冒烟；已按 `contracts/internal-model-api.md`（v0.1-M1-draft，Muse-back 起草）对齐字段与错误码
 - 修改范围：仅 `gpu_workers/`
-- Commit：（提交后回填）
+- Commit：`56ddb10`（M1 ASR 服务实现）；报告回填见紧随其后的文档小提交
 
 ## 交付文件
 
