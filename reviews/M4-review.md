@@ -1,14 +1,28 @@
 # M4 里程碑质量门禁审查报告（MUSE-M4-03）
 
-- 结论：**APPROVE（rev.2 / 最终：前端 2 项 P1 已修复并复验，M4-06 §6+§7 软质压膜浮雕与淡彩规范验收通过；M4 可交 Muse-captain 最终上线验收）**
+- 结论：**APPROVE（rev.3 / M4-07 §8 复验通过：容器全平面、首页系列条去除浮雕槽、移动端平→凸无凹陷、桌面保留按下凹陷；连同 rev.2 的 M4-06 §6/§7 与 P1/P2 修复均通过，可部署上线）**
 - 审查人：Muse-PR
 - 日期：2026-12-27
 - 审查范围：
   - Muse-back：`c7bcc63` + `752066f` → **APPROVE**（详见 `reviews/M4-01-review.md`，106 unit + 11 真实隧道 e2e passed）
-  - Muse-front：`f849ece` → `71f982d`（P1 修复 + M4-06 软质压膜浮雕/§7 淡彩/footer 署名）→ **APPROVE（rev.2）**
+  - Muse-front：`f849ece` → `71f982d`（P1 修复 + M4-06 §6/§7）→ `5f2a496`（M4-07 §8）→ **APPROVE（rev.3）**
 - 独立验证（rev.2）：`npx tsc --noEmit` 0 错；`npx vitest run` → 8 文件 **35 passed**；`npm run build` exit 0；临时移走 `.env.local` clean build exit 0（dist 无 Mock 演示数据/演示票号，含 `/api/v1`，无 `127.0.0.1/18090/18091`）；独立运行 `scripts/soft_emboss_screens.py`（经 `with_server.py` + `dev:mock`）→ **SOFT EMBOSS QA PASSED**（22 张 390×844 浅/深截图断言）；真实 8000 实测前端请求形状涌浪票 201、潮汐票 201、列表 `status=unused`、`GET /admin/passes?status=unused` 200；提交 `71f982d` 仅 `frontend/` 33 文件，无密钥/构建产物入库。
 
-## 0. rev.2 复核（commit `71f982d`，2026-12-27）
+## 0. rev.3 复核（commit `5f2a496`，M4-07 / §8 浮雕作用范围与移动端按压）
+
+- 独立验证：`npx tsc --noEmit` 0 错；`npx vitest run` → 8 文件 **35 passed**；`npm run build` exit 0；临时移走 `.env.local` clean build exit 0（`NO_MOCK`、含 `/api/v1`、无本地主机硬编码）；独立运行 `scripts/soft_emboss_screens.py`（`with_server.py` + `dev:mock`）→ **SOFT EMBOSS QA PASSED**（24 张 390×844 浅/深截图 + 触屏按压态 + 桌面 home）；提交仅 `frontend/` 17 文件。
+- **§8.1 浮雕作用范围：PASS**
+  - `.soft-flat/.soft-float/.glass-card/.card-hairline/.soft-screen/.soft-ink` 全部 `box-shadow: none`（容器/卡片/弹窗外壳/面板平面）；`.soft-tab-slot` CSS 仅保留 legacy 平定义且 markup 已无引用（`grep src` 无 TSX 使用）；TSX 中容器/头像/步骤/代码块不再使用 `soft-inset`（`soft-inset` 仅用于 `.field`/输入类材质与脚本探针）。
+  - `HomePage.tsx` `role="tablist"` 容器为 `tab-scroll no-scrollbar` 平面（无 `soft-tab-slot`/无阴影），未选中 `.soft-tab` 平面透明纯文字 + 系列色点（`aria-selected=false` 无阴影），选中态 `.soft-tab[aria-selected=true]` 轻凸（`--emboss-chip-shadow`）。
+  - 脚本断言：所有页面 `flatContainers` 计数 >0、容器 0 边框/0 毛玻璃/无阴影；tablist 无槽阴影；未选中 Tab flat、选中 raised。
+- **§8.2 按压规则：PASS**
+  - 触屏/窄屏（base 规则，命中 hover:none / pointer:coarse / ≤767px）：`.soft-raised` / `.soft-tab` / `.soft-choice` / `.btn` / 可点击 `button.chip,a.chip` 默认 `background: --emboss-flat-bg; box-shadow: none`（平面）；`:active`/选中直接 `--emboss-raised-bg` + `--emboss-raised-shadow`，`transition-duration: 140ms`，`transform: none`，**无 inset**；输入 `.field` 保持 `--emboss-inset-shadow`。
+  - 桌面（唯一 `@media (hover: hover) and (pointer: fine) and (min-width: 768px)`，全站无裸 hover 规则）：`.btn`/`.soft-raised`/`.soft-choice`/可点击 chip 恢复默认凸起 → hover 轻抬 → `:active` 转 `--emboss-inset-shadow`（80ms）→ 松开回凸起；`.soft-tab` 未选中平面 → hover 凸起 → 按下 inset → 松开回平面/选中凸起；`.soft-switch-thumb` 桌面按压转 inset、触屏保持 raised。
+  - 脚本实测：`touch press ok [mobile-btn/tab]: default flat -> active outer=2 transform=none dur=0.14s -> release flat`；桌面 press 断言 outer=0 + inset；`field focus` 柔光环 + 无 border/outline；`.soft-checkbox`/`.soft-switch-track` 凹陷材质保留。
+- **回归保持**：§6 多层体积配方/左上光源/无 border/无 backdrop-filter、§7 淡彩色彩与对比度（脚本 pastel open/free/series/reject 浅深全部 ≥4.5）、footer `CUG刘袁缘课题组`、无 emoji/无旧色类/文案无「码」均未回退。
+- 结论：**M4-07 §8 通过；`reviews/M4-review.md` 更新为 rev.3 最终 APPROVE（commit 见提交记录）**。
+
+## 0.1 rev.2 复核（commit `71f982d`，2026-12-27）
 
 ### 0.1 上轮 P1/P2 复验：全部关闭
 
