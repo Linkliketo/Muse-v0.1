@@ -1,14 +1,19 @@
 # REVIEW — MUSE-M1-01（Muse-back：认证/底档/授权核验/会话闸/MySQL 迁移）
 
-- 结论：**REQUEST_CHANGES**（1 项 P1 功能缺陷必须修复；其余 M1 审查项通过，另附 5 条非阻塞建议/跨团队提醒）
-- 审查范围：`e0df81c` + `19ac4c1` + `2c0be53`（仅 `backend/`、`contracts/internal-model-api.md`、`contracts/CHANGELOG.md`）
+- 结论：**APPROVE（rev.2：commit `c092952` 已修复 P1-1，独立复测通过）**
+- 审查范围：`e0df81c` + `19ac4c1` + `2c0be53` + `c092952`（仅 `backend/`、`contracts/internal-model-api.md`、`contracts/CHANGELOG.md`）
 - 审查日期：2026-12-27
 - 审查人：Muse-PR
-- 配套证据：`tests/e2e/test_m1_api.py`（实时 API 接口测试，6 passed / 1 failed 即下述 P1）
+- 配套证据：`tests/e2e/test_m1_api.py`（实时 API 接口测试，**7 passed**）
 
 ## 1. 必改项（P1，阻塞 M1 APPROVE）
 
-### P1-1 `DELETE /api/v1/persona-profiles/{id}` 在存在关联会话时返回 500 INTERNAL_ERROR
+### P1-1 `DELETE /api/v1/persona-profiles/{id}` 在存在关联会话时返回 500 INTERNAL_ERROR —— 已修复（rev.2）
+
+- 修复验证（commit `c092952`）：`backend/app/services/persona_service.py` 在 `delete_persona_profile` 事务内先 `delete(Session).where(Session.persona_profile_id == profile.id)`，再删 challenges/media/profile；新增 `backend/tests/test_persona_profiles.py` 回归用例。
+- 独立复测：`backend pytest -o addopts="" -q` → **74 passed**；`tests/e2e` 实时 API → **7 passed**（含 `test_delete_profile_after_session_is_clean` 返回 200 `deleted=true` 且随后 GET 404）。
+- 同时已处理 P2-1/P2-2：`voice_consent.py` verify 先 `get_owned_profile`（非所有者 404 先于文件读取）；`/voice-consent/start` 加 `consent_start_user` 10/min 限流；`CHALLENGE_TEMPLATES[2]` 改为更易识别的措辞。
+- 保留以下原始记录作为审查轨迹：
 
 - 位置：
   - `backend/app/services/persona_service.py:157-174`（`delete_persona_profile` 只显式删 `voice_consent_challenges`、`media_assets`，随后直接删 profile）
