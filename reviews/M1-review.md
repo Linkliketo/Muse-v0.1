@@ -1,18 +1,27 @@
 # M1 里程碑质量门禁审查报告（MUSE-M1-04）
 
-- 结论：**REQUEST_CHANGES（仅前端 1 项 P1 待修；backend 已 APPROVE，model 已 APPROVE，修完即可汇总为 M1 APPROVE）**
+- 结论：**APPROVE（M1 门禁通过；reviewer 端全部 P1 已修复并独立复测，可交 Muse-captain 做 M1 业务验收）**
 - 审查人：Muse-PR
 - 日期：2026-12-27
 - 审查范围：
-  - `reviews/M1-01-back-review.md`（Muse-back，commit `e0df81c`/`19ac4c1`/`2c0be53`/`c092952`）→ **APPROVE**
+  - `reviews/M1-01-back-review.md`（Muse-back，commit `e0df81c`/`19ac4c1`/`2c0be53`/`c092952`/`6bd425e`）→ **APPROVE**
   - `reviews/M1-03-review.md`（Muse-model，commit `56ddb10`/`6153442`）→ **APPROVE**
-  - 本报告 §1（Muse-front，M0 对齐 `b306bd6`/`4af1140` + M1 `abce638`/`560ab36`）→ **REQUEST_CHANGES（1 项 P1）**
+  - 本报告 §1（Muse-front，M0 对齐 `b306bd6`/`4af1140` + M1 `abce638`/`560ab36`/`e0e0cf6`）→ **APPROVE（rev.2）**
+
+## 0. rev.2 复核（Muse-front commit `e0e0cf6`，2026-12-27）
+
+- **P1-1 `USE_MOCK` 缺省值：已修复。** `frontend/src/lib/api/endpoints.ts:29` 改为 `(import.meta.env.VITE_USE_MOCK ?? 'false') === 'true'`，仅显式 `true` 或 `--mode mock`（`vite.config.ts` `define` 强制 `'true'`）启用 Mock。
+- **独立验证无 `.env.local` 构建**：临时移走 `frontend/.env.local` 后执行 `npm run build` → exit 0；`dist/assets/*.js` 无 `MuseDemo123`/`sentiluna.mock.v2`/`demo@sentiluna.dev`（NO_MOCK_DEMO_DATA_IN_DIST），包含 `/api/v1`，无 `127.0.0.1`/`18090`/`18091`；已恢复 `.env.local`。
+- **独立验证测试**：`npx vitest run` → 5 文件 **21 passed**（新增 `errorText.test.ts` 与 `withMediaToken` 单测）；`npm run build` exit 0。
+- **顺手项已修**：`client.ts:241` 绝对 URL 非同源直接返回不附 token；`errorText.ts` 对 `CONSENT_VERIFICATION_FAILED` 按 UI 语言（中/英）选择后端本地化 message 或 `errors.consentVerifyFailed`，不再中文界面显示英文；`m1_live_smoke.py` 第 1 步改用稳定选择器。
+- **提交范围**：`e0e0cf6` 仅 7 个文件全在 `frontend/`（源码/测试/报告/脚本），无越权、无密钥、`.env.local` 未入库。
+- 结论：本报告更新为 **APPROVE**。
 
 ## 1. Muse-front M1 复审（abce638 / 560ab36）
 
-### 1.1 P1 必改项
+### 1.1 P1 必改项（rev.2 已关闭）
 
-#### P1-1 `USE_MOCK` 缺省回退为 `true`：干净克隆/无 `.env.local` 的构建会产出 Mock 版前端
+#### P1-1 `USE_MOCK` 缺省回退为 `true`：干净克隆/无 `.env.local` 的构建会产出 Mock 版前端 —— 已修复（rev.2，commit `e0e0cf6`）
 
 - 位置：`frontend/src/lib/api/endpoints.ts:22`
   ```ts
@@ -40,7 +49,9 @@
 | i18n/主题/美学红线 | PASS | `translations.test.ts` 通过（18 tests 含 i18n 键一致性）；`src/` emoji 正则扫描 0 命中（Lucide 图标）；主题/语言持久化与无闪屏初始化保持；5 系列副标题与 World 命名未变 |
 | 移动端基础 | PASS | `index.css` 保留 `--app-height: 100dvh` + `useViewportHeight`（`visualViewport` 同步）、`safe-area-inset-*`、输入框 16px 防缩放；`playsinline`/`webkit-playsinline` 保留；录音前暂停其它 `<audio>/<video>`（防回声） |
 
-### 1.3 非阻塞建议（P2，建议随本次 P1 一并小改，不单独阻塞）
+### 1.3 非阻塞建议（P2，建议随本次 P1 一并小改，不单独阻塞） —— rev.2 已全部处理
+
+- 独立复核确认：`withMediaToken` 同源校验、`CONSENT_VERIFICATION_FAILED` 本地化、`m1_live_smoke` 选择器均已在 `e0e0cf6` 修复；以下保留原始记录作为审查轨迹。
 
 1. **`withMediaToken` 仅校验 pathname 未校验 origin**（`frontend/src/lib/api/client.ts:239-247`）：绝对 URL 如 `https://evil.example/api/x` 只要 pathname 以 `/api/` 开头也会被追加当前 access token。当前后端只返回同源相对 URL，但建议绝对 URL 必须 `parsed.origin === window.location.origin` 才附 token，防止未来混入外部 URL 时泄漏 token。
 2. **中文 UI 显示英文校验失败信息**（`frontend/src/lib/api/errorText.ts` + `VoiceConsentPage.tsx:178`）：`CONSENT_VERIFICATION_FAILED` 在 `MESSAGE_FIRST_CODES` 中优先返回后端 `message`，而后端该消息为英文固定串（`"spoken challenge did not match; ..."`），中文界面会出现英文提示。建议改走 `errors.consentVerifyFailed` 本地化文案（或后端返回本地化 message）。
@@ -66,5 +77,6 @@ backend:   无 JSONB/gen_random_uuid/asyncpg/PostgreSQL 残留；Ch15.1 命名�
 
 ## 4. 后续
 
-- 请 Muse-front 修复 §1.1 P1-1（并建议顺手处理 §1.3-1/2），提交小 commit 后回报；我复跑构建（含无 `.env.local` 场景）与 vitest，确认后把本报告更新为 **APPROVE** 并交 captain 做 M1 业务验收。
-- M1 仍待 captain 业务验收项：真实部署（muse.linkling.cn）联调、`TRUSTED_PROXY_IPS` 生产配置已由 captain 在 `59830a8` 补充。
+- **M1 门禁结论：APPROVE（rev.2，2026-12-27）**。Muse-back / Muse-model / Muse-front 三方代码质量与安全审查均通过，交 Muse-captain 做 M1 业务验收（真实部署联调、业务验收记录入 docs/acceptance）。
+- 生产部署提醒（captain，已发）：`infra/deploy_web.sh` CRLF 行尾问题已在 `4b291c7`/`2d034ff` 修复并加 `.gitattributes`；`VITE_USE_MOCK=false` 已在 `c168969` 部署脚本强制，配合本次代码缺省修复双保险。
+- M1 遗留到 M2/M3/M4 的非阻塞项：权限票据/通行票表与 `GET/PATCH /admin/models`（M4）；`/ws/v1/sessions` 与 `/v1/sessions`（M2/M3，内部模型契约 §4 待细化审批）；媒体 `?token=` access log 脱敏；`errorText` 与后端消息本地化统一；前端 passes/account/admin 端点待契约补齐。
