@@ -6,7 +6,7 @@
 
 ## 决定
 
-1. 业务数据库由 PostgreSQL 16 改用 **MySQL（8.x）+ 用户自有服务器**；本地 WSL 中临时安装的 PostgreSQL 仅作为排障残留，不再作为项目依赖，团队不得写入 PG 专属 SQL。
+1. 业务数据库由 PostgreSQL 16 改用 **MySQL（服务器实测 5.7.44）+ 用户自有服务器**；本地 WSL 中临时安装的 PostgreSQL 仅作为排障残留，不再作为项目依赖，团队不得写入 PG 专属 SQL。
 2. 接口契约（`contracts/openapi.yaml`、`ws-protocol.md`）字段与路径不变，仅持久化实现层适配 MySQL。
 3. 连接信息（服务器地址、SSH 端口/账号/密钥、MySQL 端口/库名/账号、Redis 是否同机）待用户确认后写入根 `.env`（不入 git），并更新 `.env.example`。
 
@@ -14,11 +14,11 @@
 
 | 项 | PG 原方案 | MySQL 适配 |
 | --- | --- | --- |
-| 异步驱动 | asyncpg | asyncmy（SQLAlchemy 2.0 async，`mysql+asyncmy://`） |
+| 异步驱动 | asyncpg | **aiomysql**（已选定并实现，SQLAlchemy 2.0 async，`mysql+aiomysql://`） |
 | 主键 UUID | `UUID DEFAULT gen_random_uuid()` | `CHAR(36)`（ascii_bin 排序）或 `BINARY(16)`，应用侧 `uuid.uuid4()` 生成 |
-| JSON 列 | JSONB | `JSON`（MySQL 8），不依赖 JSONB 运算符 |
-| 时间 | TIMESTAMPTZ | `DATETIME(6)` 存 UTC（或 `TIMESTAMP`），应用层统一 UTC |
-| 枚举 | VARCHAR(32)+CHECK | 保持 VARCHAR(32)+CHECK（MySQL 8.0.16+ 强制执行） |
+| JSON 列 | JSONB | `JSON`（MySQL 5.7.8+），不依赖 JSONB 运算符 |
+| 时间 | TIMESTAMPTZ | `DATETIME(6)` 存 UTC（或 `TIMESTAMP`），应用层统一 UTC，连接 init_command 设 `time_zone=+00:00` |
+| 枚举 | VARCHAR(32)+CHECK | 保持 VARCHAR(32) 命名与 CHECK 声明，但 **5.7 不强制执行** -> 必须以应用层 Pydantic/服务层校验 + 唯一索引/外键兜底 |
 | 字符集 | UTF8 | `utf8mb4` / `utf8mb4_0900_ai_ci` |
 | 索引/约束前缀 | pk_/fk_/uk_/ck_/idx_ | 保持同样的显式命名规则 |
 | 布尔 | BOOLEAN | `TINYINT(1)`，ORM 映射为 bool，列名仍 `is_*` |
