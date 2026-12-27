@@ -47,6 +47,14 @@
 
 见 `OWNERS.md` §4 与 `.env.example`。本机 Docker 编排：`docker compose up -d`（PG:5432、Redis-Q:6380、Redis-C:6381）。
 
+## M4 门户完整度与上线准备（当前主线，GPU 暂缓）
+
+| 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| MUSE-M4-01 | Muse-back | 契约扩展 v0.2.0（通行票/账户/订阅/管理端/canAccess）；通行票与权益表与原子兑换；管理员模型管理；非商用与下载控制；审计日志 | P0 | docs/tasks/M4-01-back.md | IN_PROGRESS |
+| MUSE-M4-02 | Muse-front | 通行票页、个人中心、设置、管理端模型/通行票、AI 标识与非商用声明、系列订阅、工作台降级态 | P0 | docs/tasks/M4-02-front.md | IN_PROGRESS |
+| MUSE-M4-03 | Muse-PR | M4 审查与 e2e 全量测试（通行票并发/权限矩阵/越权/合规/MySQL 5.7） | P0 | docs/tasks/M4-03-pr.md | TODO |
+
 ## 当前优先级（2026-12-27 用户指示）
 
 1. 先保证前后端网页服务顺利运行（登录、门户、角色底档、授权核验、M4 门户完整度）。
