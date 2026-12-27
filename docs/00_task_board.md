@@ -1,0 +1,33 @@
+# Muse-v0.1 任务总表（Captain 维护）
+
+- 项目根：`D:\Sentiluna\Muse\Muse-v0.1`
+- 共享目录单分支：`main`（无 worktree，严禁切分支）
+- 冲突优先级：① 模型覆盖说明 > ② 多Agent协作与接口契约规范 > ③ PRD v2.3
+- 作废：CTEG 53 维 FLAME 管线；cascade 模式仅枚举预留不实现；系列名固定 Mirror/Muse/Mind/Sense/World
+
+## 状态机
+
+`TODO -> IN_PROGRESS -> PR_REVIEW -> CAPTAIN_ACCEPT -> DONE`（Muse-PR 一票否决可直接 `REJECTED`）
+
+## M0 地基与契约冻结
+
+| 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| MUSE-M0-00 | Muse-captain | git init、.gitignore、.env.example、docker-compose.yml、OWNERS.md、docs/ | P0 | docs/tasks/M0-00-infra.md | IN_PROGRESS |
+| MUSE-M0-01 | Muse-back | `contracts/openapi.yaml` + `contracts/ws-protocol.md` + JSON Schema；`backend/` 骨架 `/api/v1/health` 200 | P0 | docs/tasks/M0-01-back.md | IN_PROGRESS |
+| MUSE-M0-02 | Muse-front | `frontend/` Vite+TS+Tailwind 骨架、主题/i18n、路由、API/WS 封装、Mock 页面，`npm run build` 通过 | P0 | docs/tasks/M0-02-front.md | IN_PROGRESS |
+| MUSE-M0-03 | Muse-model | 环境探测报告（原生 Windows/WSL2、Python/CUDA、显卡）、模型与权重下载清单、`gpu_workers/` 目录骨架 | P0 | docs/tasks/M0-03-model.md | IN_PROGRESS |
+| MUSE-M0-04 | Muse-PR | M0 门禁审查：无越权文件、无密钥入库、契约三方一致、backend health 200、frontend build 通过 | P0 | docs/tasks/M0-04-pr.md | TODO |
+
+## 后续里程碑（待 M0 冻结后派单）
+
+| 里程碑 | 概要 | 目标日期 |
+| --- | --- | --- |
+| M1 | 门户与角色底档 CRUD + 授权核验 | M0 后 |
+| M2 | 模型引擎单机跑通（保底 turn_mp4） | M1 后 |
+| M3 | 实时流式 voice_direct 联调（WS） | M2 后 |
+| M4 | 门户完整度、通行票、管理员模型管理、E2E | M3 后 |
+
+## 端口与环境
+
+见 `OWNERS.md` §4 与 `.env.example`。本机 Docker 编排：`docker compose up -d`（PG:5432、Redis-Q:6380、Redis-C:6381）。

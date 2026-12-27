@@ -1,0 +1,82 @@
+# --- Secrets / local env (NEVER commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Node / frontend ---
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# --- Model weights / large artifacts ---
+weights/
+models/
+*.gguf
+*.ggml
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.mp4
+*.wav
+*.mp3
+*.ogg
+*.webm
+*.flac
+*.jpg
+*.jpeg
+*.png
+*.webp
+# keep frontend public assets (source icons) out of the blanket rules above
+!frontend/public/**/*.svg
+!frontend/public/**/*.ico
+!frontend/public/**/*.png
+!frontend/src/assets/**/*.svg
+!gpu_workers/reports/**/*.png
+
+# --- Runtime storage / outputs ---
+storage/
+uploads/
+outputs/
+*.log
+logs/
+tmp/
+.tmp/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# --- Git coordination lock ---
+.git/muse-git.lock
+
+# --- DB dumps ---
+*.sql
+*.dump
+*.sqlite
+*.db

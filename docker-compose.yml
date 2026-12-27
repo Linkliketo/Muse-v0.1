@@ -1,0 +1,80 @@
+# Muse-v0.1 local infrastructure: PostgreSQL 16 + Redis-Q (6380) + Redis-C (6381).
+# Deliberately off 6379 to avoid clashing with any pre-existing local Redis.
+# Usage: docker compose up -d   (reads root .env; copy .env.example to .env first)
+# Owner: Muse-captain.  Do not edit from other roles.
+
+name: muse-v0-1
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: muse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-muse}
+      POSTGRES_USER: ${POSTGRES_USER:-muse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_muse_pg_password}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - muse_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-muse} -d ${POSTGRES_DB:-muse}"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis-q:
+    # Queue / locks: no eviction allowed, AOF persistence for task safety.
+    image: redis:7-alpine
+    container_name: muse-redis-q
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --port
+      - "6380"
+      - --appendonly
+      - "yes"
+      - --maxmemory-policy
+      - noeviction
+      - --save
+      - "60"
+      - "1"
+    ports:
+      - "127.0.0.1:6380:6380"
+    volumes:
+      - muse_redis_q:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6380", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis-c:
+    # Cache / pub-sub: LRU fine, volatile-lru keeps TTL semantics.
+    image: redis:7-alpine
+    container_name: muse-redis-c
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --port
+      - "6381"
+      - --maxmemory
+      - "512mb"
+      - --maxmemory-policy
+      - allkeys-lru
+    ports:
+      - "127.0.0.1:6381:6381"
+    volumes:
+      - muse_redis_c:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6381", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  muse_pgdata:
+  muse_redis_q:
+  muse_redis_c:
