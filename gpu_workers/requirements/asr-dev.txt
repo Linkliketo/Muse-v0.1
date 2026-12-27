@@ -1,0 +1,3 @@
+# Test-only dependencies for gpu_workers M1 ASR service
+pytest>=8.0
+httpx>=0.27

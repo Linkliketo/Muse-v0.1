@@ -1,0 +1,11 @@
+# Muse-v0.1 M1 consent ASR service dependencies (Python 3.12, CPU only).
+# Installed into gpu_workers/.venv-asr (isolated from backend/.venv and FlashHead .venv-flashhead).
+# Model weights are NOT installed here; they live outside the repo (D:/Sentiluna/models/faster-whisper-small).
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+# faster-whisper 1.2.1 calls av.open(metadata_errors=...); PyAV 19 removed that kwarg on Windows.
+# Pin av<16 (15.1.0 has cp312 win_amd64 wheels and works with faster-whisper 1.2.1).
+av>=11,<16
+faster-whisper>=1.1.0
+numpy

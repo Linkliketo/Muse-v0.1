@@ -34,14 +34,19 @@ D:\Sentiluna\models\                     (download_models.py --models-root)
 │  ├─ Model_Lite\diffusion_pytorch_model.safetensors
 │  ├─ VAE_LTX\config.json
 │  └─ VAE_LTX\diffusion_pytorch_model.safetensors
-└─ wav2vec2-base-960h\                   <- gpu_workers/config/workers.example.env: FLASHHEAD_WAV2VEC_DIR
+├─ wav2vec2-base-960h\                   <- gpu_workers/config/workers.example.env: FLASHHEAD_WAV2VEC_DIR
+│  ├─ config.json
+│  ├─ feature_extractor_config.json
+│  ├─ preprocessor_config.json
+│  ├─ model.safetensors
+│  ├─ vocab.json
+│  ├─ special_tokens_map.json
+│  └─ tokenizer_config.json
+└─ faster-whisper-small\                <- M1: CONSENT_ASR_MODEL_DIR
    ├─ config.json
-   ├─ feature_extractor_config.json
-   ├─ preprocessor_config.json
-   ├─ model.safetensors
-   ├─ vocab.json
-   ├─ special_tokens_map.json
-   └─ tokenizer_config.json
+   ├─ model.bin
+   ├─ tokenizer.json
+   └─ vocabulary.txt
 ```
 
 代码 checkout 同样放仓库外：`D:\Sentiluna\code\llama.cpp-omni`、`D:\Sentiluna\code\SoulX-FlashHead`（见 `config/workers.example.env`）。
@@ -107,6 +112,17 @@ D:\Sentiluna\models\                     (download_models.py --models-root)
 
 小计：**377,610,353 字节（约 360 MiB）**。
 
+### 3.3 授权核验 CPU ASR（M1，`Systran/faster-whisper-small`，MIT）
+
+ModelScope 镜像 `pengzhendong/faster-whisper-small`，HF revision `536b0662742c02347bc0e980a01041f333bce120`。组名 `asr`（`--only asr`），共 4 个文件，**486,212,372 字节（约 464 MiB）**：
+
+| 相对路径 | 大小（字节） | 约 | 作用 |
+| --- | ---: | ---: | --- |
+| `config.json` | 2,370 | 2.3 KB | CTranslate2 配置 |
+| `model.bin` | 483,546,902 | 461.1 MiB | Whisper small CTranslate2 权重（CPU int8） |
+| `tokenizer.json` | 2,203,239 | 2.1 MiB | tokenizer |
+| `vocabulary.txt` | 459,861 | 449.1 KB | 词表 |
+
 ### 3.2 代码仓库（不入权重下载，clone 到仓库外）
 
 | 仓库 | 固定提交 | 用途 |
@@ -121,7 +137,8 @@ D:\Sentiluna\models\                     (download_models.py --models-root)
 | omni（默认） | 10 | 8,872,297,088 | 8.26 GiB |
 | flashhead | 6 | 7,784,341,614 | 7.25 GiB |
 | wav2vec | 7 | 377,610,353 | 360 MiB |
-| **合计（默认）** | **23** | **17,034,249,055** | **15.86 GiB** |
+| asr（M1，已下载） | 4 | 486,212,372 | 464 MiB |
+| **合计（默认）** | **27** | **17,520,461,427** | **16.32 GiB** |
 
 D: 现有可用约 140.2 GB，可覆盖默认包 + 可选 F16（15.26 GiB）+ Q8_0（8.11 GiB）+ 后续输出。
 
@@ -149,6 +166,7 @@ python scripts\download_models.py --verify-only
 2026-12-27 本机实测结果：
 
 - `--dry-run`：23 个默认文件全部 `missing`，合计 `15.9GB (17034249055 bytes)`，与清单一致。
-- `--source modelscope --check-urls`：23/23 成功（大文件 HTTP 206 范围响应，小配置 HTTP 200），`failed=0`。
+- `--source modelscope --check-urls`：23/23 成功（大文件 HTTP 206 范围响应，小配置 HTTP 200），`failed=0`（M1 新增 asr 组 4/4 亦通过）。
 - `--source hf-mirror --check-urls`：23/23 成功，`failed=0`。
-- 实际下载未在本机执行（避免占用 C/D 磁盘与时间；M2 在 2×3090 主机下载）。
+- M1 实际下载：`--source modelscope --only asr` 4/4 成功，落盘 `D:/Sentiluna/models/faster-whisper-small`（486,212,372 字节，字节数校验通过）。
+- 其余模型权重（omni/flashhead/wav2vec）的 15.86 GiB 实际下载未在本机执行（M2 暂缓，等高算力主机）。

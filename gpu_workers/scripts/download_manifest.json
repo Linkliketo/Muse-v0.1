@@ -179,6 +179,43 @@
         }
       ],
       "optional_files": []
+    },
+    "asr": {
+      "description": "faster-whisper small (CTranslate2 int8) for M1 CPU voice-consent verification",
+      "dest": "faster-whisper-small",
+      "source": {
+        "hf": {
+          "repo": "Systran/faster-whisper-small",
+          "revision": "536b0662742c02347bc0e980a01041f333bce120"
+        },
+        "modelscope": {
+          "repo": "pengzhendong/faster-whisper-small",
+          "revision": "master"
+        }
+      },
+      "files": [
+        {
+          "path": "config.json",
+          "size": 2370,
+          "role": "ctranslate2_config"
+        },
+        {
+          "path": "model.bin",
+          "size": 483546902,
+          "role": "whisper_small_ct2_weights"
+        },
+        {
+          "path": "tokenizer.json",
+          "size": 2203239,
+          "role": "tokenizer"
+        },
+        {
+          "path": "vocabulary.txt",
+          "size": 459861,
+          "role": "vocabulary"
+        }
+      ],
+      "optional_files": []
     }
   }
 }

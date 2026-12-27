@@ -16,10 +16,10 @@ gpu_workers/
 │  ├─ setup_flashhead_venv.ps1   创建 gpu_workers/.venv-flashhead 并安装依赖
 │  └─ probe_env.ps1              环境探测（Windows 版本/GPU/驱动/工具链/WSL2）
 ├─ services/
-│  ├─ omni_client/               M2: 封装 llama-omni-server（18090）的会话客户端
-│  ├─ flashhead_worker/          M2: FlashHead Lite 常驻引擎（预热 + LTX-VAE 肖像缓存 + 25fps）
-│  ├─ session_bridge/            M2/M3: 127.0.0.1:18091 会话桥接服务（HTTP + WS，帧协议）
-│  └─ asr/                       M1: 授权核验用轻量 ASR 本地接口（CPU/独立环境，faster-whisper）
+│  ├─ omni_client/               M2: 封装 llama-omni-server（18090）的会话客户端（暂缓）
+│  ├─ flashhead_worker/          M2: FlashHead Lite 常驻引擎（预热 + LTX-VAE 肖像缓存 + 25fps，暂缓）
+│  ├─ session_bridge/            M2/M3: 127.0.0.1:18091 会话桥接服务（HTTP + WS，帧协议，暂缓）
+│  └─ asr/                       M1: 授权核验 CPU ASR 常驻服务（faster-whisper，127.0.0.1:18091，已实现）
 ├─ tests/                        单元/冒烟测试（M1+）
 ├─ reports/                      env-report.md、model-manifest.md、M0-model.md 及后续测试报告
 └─ docs/reference/               官方 README 快照（对照用，不含权重）
@@ -110,9 +110,16 @@ $env:CUDA_VISIBLE_DEVICES="1"
 6. Windows 规则：全部用 `pathlib` 与显式 `encoding='utf-8'`；服务绑定 `127.0.0.1`；`max_concurrency` 默认 1。
 7. 权重与密钥不入 git；`.env`、venv、third_party、日志均在 `.gitignore` 中。
 
+## M1 授权核验 CPU ASR 服务（已实现）
+
+- 位置：`services/asr/`（FastAPI + faster-whisper small int8），独立环境 `.venv-asr`（Python 3.12），模型权重 `D:/Sentiluna/models/faster-whisper-small`（`download_models.py --only asr` 下载，约 464 MB）。
+- 端口：`127.0.0.1:18091`（`GET /health/ready` 加载前 503/完成后 200；`POST /v1/verify-consent` 支持 multipart 与 JSON base64）。
+- 一条命令启动：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_asr.ps1`（首次先跑 `scripts\setup_asr_venv.ps1` 与 `download_models.py --source modelscope --only asr`）。
+- 详细字段、错误码与测试命令见 `services/asr/README.md`，交付记录见 `reports/M1-model.md`。
+
 ## 里程碑
 
 - M0（已完成）：环境探测、官方下载清单核对、可复现下载/编译/建环境脚本与目录骨架。
-- M1：配合 `contracts/` 预留模型能力描述与配置接口；授权核验轻量 ASR 本地接口。
-- M2：常驻 ④ HTTP/WS 服务 + ⑤ 编排，跑通「用户语音 + 肖像 + 参考录音 -> 克隆语音 -> 带音轨 MP4」，记录两卡显存/RTF/首包耗时。
+- M1（进行中）：授权核验 CPU ASR 常驻服务（已完成）；`contracts/internal-model-api.md` 字段待 Muse-Back 落盘后确认；M2 接口占位文档。
+- M2（用户决定暂缓，等高算力 GPU 主机）：常驻 ④ HTTP/WS 服务 + ⑤ 编排，跑通「用户语音 + 肖像 + 参考录音 -> 克隆语音 -> 带音轨 MP4」，记录两卡显存/RTF/首包耗时。
 - M3：§5.2 对齐的实时流式接口与打断取消（12 字节大端头 `>B3xQ`，frame_type 0x01/0x02/0x03），会话亲和、空闲超时释放、打断清队列。
