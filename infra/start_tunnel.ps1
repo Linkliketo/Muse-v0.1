@@ -1,4 +1,4 @@
-# Muse-v0.1 dev SSH tunnel to the user's Aliyun server (47.102.37.46).
+# Muse-v0.1 dev SSH tunnel to the user's Aliyun server (<YOUR_SERVER_IP>).
 # Forwards local 127.0.0.1 ports -> server loopback services:
 #   13306 -> 3306  (MySQL 5.7 / muse database)
 #   16380 -> 6380  (Redis-Q)
@@ -24,7 +24,7 @@ $args = @(
     "-L", "127.0.0.1:13306:127.0.0.1:3306",
     "-L", "127.0.0.1:16380:127.0.0.1:6380",
     "-L", "127.0.0.1:16381:127.0.0.1:6381",
-    "root@47.102.37.46"
+    "root@<YOUR_SERVER_IP>"
 )
 Start-Process -FilePath "ssh" -ArgumentList $args -NoNewWindow -Wait
 Start-Sleep -Seconds 2

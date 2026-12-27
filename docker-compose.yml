@@ -1,4 +1,4 @@
-# NOTE (2026-12-27): DB/Redis moved to the user's Aliyun server (MySQL 5.7 + Redis 6380/6381 on 47.102.37.46)
+# NOTE (2026-12-27): DB/Redis moved to the user's Aliyun server (MySQL 5.7 + Redis 6380/6381 on <YOUR_SERVER_IP>)
 # reached via infra/start_tunnel.ps1.  This compose file is kept ONLY as an offline fallback and is NOT the active dev path.
 # Muse-v0.1 local infrastructure: PostgreSQL 16 + Redis-Q (6380) + Redis-C (6381).
 # Deliberately off 6379 to avoid clashing with any pre-existing local Redis.

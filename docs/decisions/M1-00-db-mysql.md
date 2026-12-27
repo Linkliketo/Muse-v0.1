@@ -29,7 +29,7 @@
 
 ## 连通结果（2026-12-27 实测）
 
-- 服务器：`47.102.37.46`（阿里云，Alibaba Cloud Linux 3，2 vCPU / 1.8GB 内存，**无 GPU**），root 通过 `~/.ssh/id_rsa` 免密登录。
+- 服务器：`<YOUR_SERVER_IP>`（阿里云，Alibaba Cloud Linux 3，2 vCPU / 1.8GB 内存，**无 GPU**），root 通过 `~/.ssh/id_rsa` 免密登录。
 - MySQL：本机已装 **MySQL 5.7.44**（监听 0.0.0.0:3306，公网安全组可达）。已建库 `muse`（utf8mb4）与用户 `muse@localhost` / `muse@127.0.0.1`（权限仅 `muse.*`），密码只写入根 `.env`。
   - 5.7 不支持强制 CHECK 约束（语法接受但不生效）→ 应用层（Pydantic/服务层）+ 唯一索引/外键保证；命名规范仍按 PRD Ch15 显式命名。
 - Redis：服务器上原有 6379 实例带密码且被其他项目占用，**不复用**；已在服务器 127.0.0.1 新起两个独立实例：Redis-Q `6380`（noeviction + AOF）与 Redis-C `6381`（allkeys-lru），均带独立密码，只绑定回环。

@@ -40,7 +40,7 @@
 
 | 组件 | 地址/端口 | 负责人 |
 | --- | --- | --- |
-| MySQL 5.7（用户阿里云 47.102.37.46，经 SSH 隧道） | 127.0.0.1:13306 -> 服务器 3306 | Muse-captain（隧道脚本 infra/start_tunnel.ps1） |
+| MySQL 5.7（用户阿里云 <YOUR_SERVER_IP>，经 SSH 隧道） | 127.0.0.1:13306 -> 服务器 3306 | Muse-captain（隧道脚本 infra/start_tunnel.ps1） |
 | Redis-Q（用户服务器回环 6380） | 127.0.0.1:16380 | Muse-captain |
 | Redis-C（用户服务器回环 6381） | 127.0.0.1:16381 | Muse-captain |
 | Backend FastAPI | 127.0.0.1:8000 | Muse-back |

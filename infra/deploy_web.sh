@@ -10,7 +10,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SSH_KEY="${MUSE_SSH_KEY:-$HOME/.ssh/id_rsa}"
-SSH_HOST="${MUSE_SSH_HOST:-47.102.37.46}"
+SSH_HOST="${MUSE_SSH_HOST:-<YOUR_SERVER_IP>}"
 SSH_USER="${MUSE_SSH_USER:-root}"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=10 -i $SSH_KEY $SSH_USER@$SSH_HOST"
 
