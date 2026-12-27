@@ -1,12 +1,49 @@
 # M4 里程碑质量门禁审查报告（MUSE-M4-03）
 
-- 结论：**REQUEST_CHANGES（仅前端 2 项 P1 必改；后端 M4 已 APPROVE，前端其余项通过；修完即可出 M4 最终 APPROVE）**
+- 结论：**APPROVE（rev.2 / 最终：前端 2 项 P1 已修复并复验，M4-06 §6+§7 软质压膜浮雕与淡彩规范验收通过；M4 可交 Muse-captain 最终上线验收）**
 - 审查人：Muse-PR
 - 日期：2026-12-27
 - 审查范围：
   - Muse-back：`c7bcc63` + `752066f` → **APPROVE**（详见 `reviews/M4-01-review.md`，106 unit + 11 真实隧道 e2e passed）
-  - Muse-front：`f849ece`（`frontend/`）→ **REQUEST_CHANGES（2 项 P1）**
-- 独立验证：`npm run build` exit 0（首次运行时 Vite 命令锁冲突属并发瞬时问题，单独复跑通过）；`npx vitest run` → 8 文件 **33 passed**；临时移走 `.env.local` clean build exit 0，dist 无 Mock 演示数据、含 `/api/v1`、无 `127.0.0.1/18090/18091`；提交仅涉及 `frontend/`，无 node_modules/dist/截图/.env.local 入库。
+  - Muse-front：`f849ece` → `71f982d`（P1 修复 + M4-06 软质压膜浮雕/§7 淡彩/footer 署名）→ **APPROVE（rev.2）**
+- 独立验证（rev.2）：`npx tsc --noEmit` 0 错；`npx vitest run` → 8 文件 **35 passed**；`npm run build` exit 0；临时移走 `.env.local` clean build exit 0（dist 无 Mock 演示数据/演示票号，含 `/api/v1`，无 `127.0.0.1/18090/18091`）；独立运行 `scripts/soft_emboss_screens.py`（经 `with_server.py` + `dev:mock`）→ **SOFT EMBOSS QA PASSED**（22 张 390×844 浅/深截图断言）；真实 8000 实测前端请求形状涌浪票 201、潮汐票 201、列表 `status=unused`、`GET /admin/passes?status=unused` 200；提交 `71f982d` 仅 `frontend/` 33 文件，无密钥/构建产物入库。
+
+## 0. rev.2 复核（commit `71f982d`，2026-12-27）
+
+### 0.1 上轮 P1/P2 复验：全部关闭
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| P1-1 `quota_config.max_concurrency` | **已修复** | `AdminPassesPage.tsx:113` `quotaConfig = { daily_turns, daily_video_seconds, max_concurrency: maxConcurrency }`；真实 8000 用同形状请求：涌浪票（有限额度）→ **201**、潮汐票（unlimited）→ **201**；Mock 与测试同步三键校验 |
+| P1-2 `PassStatus` 枚举 | **已修复** | `types.ts:203` `PassStatus = 'unused' \| 'partial' \| 'used' \| 'revoked' \| 'expired'`；`translations.ts:683/1438` 新增 `adminPasses.status.unused`（未使用/Unused）；筛选选项/渲染/Mock 同步；真实 8000：新票列表 `['unused']`，`GET /admin/passes?status=unused` → **200**（旧 `active` 筛选为 422） |
+| P2-1 Idempotency-Key 回退 | 已修复 | `pass.ts:17-39` `uuidV4FromBytes`（`crypto.getRandomValues` + v4 位修改），无 `randomUUID` 也生成合规 UUID |
+| P2-2 CSV 公式注入 | 已修复 | `pass.ts:83-89` 对 `= + - @ \t \r` 开头单元格加 `'` 前缀 + 引号转义 |
+| P2-3 restricted model 目标 | 已修复 | `AdminPassesPage.tsx:650` 支持选择 `model:<model_key>` 目标 |
+| P2-4 404 文案 | 已修复 | `RedeemPage.tsx:71-73` `RESOURCE_NOT_FOUND`/`HTTP_404`/`PASS_NOT_FOUND` 统一映射 `PASS_NOT_FOUND` 文案 |
+| P2-5 1–100 文案 | 已修复 | `translations.ts:717/1472` 中英「每张可激活人数需为 1–100 的整数」 |
+
+### 0.2 M4-06 §6 软质压膜浮雕验收：通过
+
+- **无 border 轮廓**：`index.css` 控件规则 `.soft-*/.btn/.field/.chip/.soft-switch/.soft-checkbox` 均 `border: 0 !important`；`src/` TSX 无 `border` 轮廓类；`soft_emboss_screens.py` 计算样式断言 home/series/login/register/studio/personas/consent/redeem/account/settings/admin models/admin passes/modal 等页面 `badBorders=[]`。
+- **无玻璃拟态**：`src/` 仅出现 `backdrop-filter: none !important`，无其他 `backdrop-filter`；脚本断言 `allBackdrop=[]`。
+- **多层体积配方**：`:root`/`.dark` 定义 `--emboss-surface/-hover`、`--emboss-shadow-dark/-darker/-light`、`--emboss-ring/-soft`、`--emboss-raised-bg/--emboss-inset-bg/--emboss-flat-bg/--emboss-ink-bg` 与 `--emboss-raised-shadow`（外阴影右下 + 外高光左上 + 两层 inset）、`--emboss-chip-shadow`、`--emboss-inset-shadow` 等；组件只用变量，不散写；曲率渐变 145deg 低对比；禁止单层弥散阴影（脚本断言 `.btn/.chip` shadow 含 inset ≥2 层、`.field` inset）。
+- **左上光源/凹陷**：凸起外高光 `-x -y` + 外阴影右下；凹陷 `inset 4px 4px` 压暗 + `inset -3px -3px` 提亮；`.field`/Tab 槽体/选中项/按下态均转凹陷。
+- **状态与焦点**：`:active` 平滑转 inset（160–220ms `cubic-bezier(0.22,1,0.36,1)`）；hover 仅在 `@media (hover: hover)` 下 `translateY(-1px)`；`:focus-visible` 统一 `--emboss-focus-ring` 外围柔光环且 `outline:none`（脚本断言 field focus 添加柔光 box-shadow 且 border 0/outline none）；`prefers-reduced-motion: reduce` 关闭动画/过渡；`forced-colors: active` 保留系统 outline。
+- **圆角/层级**：按钮/Tab/胶囊 9999px、卡片/弹窗 24px、输入框/气泡 16px；chip 阴影轻一档；弹窗 `.soft-float` 扁平同层。
+- **移动端 390×844**：`@media (max-width:767px)` 缩小外阴影/高光偏移；`.btn/.btn-sm/.btn-icon` ≥44px、`.field` min-height 48px（页面 min-h-11）；`touch-action: manipulation`；脚本 `SOFT EMBOSS QA PASSED`（22 张截图、无横溢、触控 ≥44px、footer 署名适配 390px）。
+- **无 emoji / 无旧色类**：emoji 扫描 0；`chip-green/red/amber/rose/lavender` 0 命中；无高饱和红绿 `#22c55e/#ef4444/#3fae87/#d65b52/#d99a3d`。
+
+### 0.3 M4-06 §7 淡彩色彩规则验收：通过
+
+- **胶囊映射**：`ModelBadges.tsx` `STATUS_STYLE`：released → 淡青 `chip-tint-cyan`；trial/canary → 淡蓝 `chip-tint-blue`；draft/internal → 淡紫；maintenance/archived → `chip-reject` 墨色；`AccessChip`：free → 淡黄 `chip-tint-yellow`，pass_required → 淡粉 `chip-tint-pink`（无黑底白字 Free/黑灰已上线）；五系列 `SeriesChip` 按 Mirror 蓝/Muse 粉/Mind 紫/Sense 青/World 黄。
+- **§7.1 色板与对比度**：`.chip-tint-*` 按规范色值（粉 `#FCE5EF/#8A4A64`、蓝 `#E4EEFF/#3E5A8A`、紫 `#ECE5FD/#5A4A96`、青 `#E0F8F0/#2F6B5C`、黄 `#FDF0DC/#7A5A2E`；深色 11–16% tint + 浅色字）；独立 WCAG 计算：浅色 5.42/5.92/6.02/5.58/5.61，深色 7.11–8.11，全部 ≥4.5；`chip-reject` 墨底白字 13.8/15.3（脚本实测）。
+- **CTA 墨白**：`.btn-primary` 浅色墨底白字、深色月白底墨字；未改彩色渐变按钮。
+- **墨色仅用于拒绝/不可用**：`chip-reject` 用于 maintenance/archived/revoked/expired/disabled 等；未用红色表示拒绝。
+- **淡彩仍守浮雕**：`chip-tint-*` 带同色系低透明阴影 + 左上高光 + inset，无强饱和渐变/发光（脚本断言 tint shadow 非中性阴影、bg 为柔和 gradient）。
+- **footer 署名（ADD）**：`SiteFooter.tsx:55` `chip chip-tint-pink` 显示 `home.footerAttribution`，zh「CUG刘袁缘课题组」/en「CUG Liu Yuanyuan Research Group」，紧邻非商业声明；脚本断言 zh 精确署名存在、淡彩 chip、390px 不溢出。
+- **既有整改保持**：文案去 AI 腔（translations.test 通过）、`redeem.*`/`adminPasses.*` 中文无“码”字（静态扫描 0）、无 emoji、无支付入口。
+
+## 1. 前端首轮 P1 必改项（rev.2 已全部关闭，保留审查轨迹）
 
 ## 1. 前端 P1 必改项
 
@@ -74,7 +111,11 @@
 4. **`RedeemPage` 404 错误映射文案**：`RESOURCE_NOT_FOUND`/`HTTP_404` 映射到 `redeem.error.pendingContract`，语义与 `PASS_NOT_FOUND` 重复且带有"待契约"旧文案，建议统一为 `PASS_NOT_FOUND` 文案。
 5. **`maskPassCode` 前端掩码**（`pass.ts:43-45`）对非 `SL-MUSE-` 前缀字符串可能截断异常；仅 Mock 使用，真实以服务端 `masked_pass` 为准。
 
-## 4. 修正与后续
+## 4. 最终结论与后续
 
-- 请 Muse-front 修复 §1 两项 P1（并建议顺手处理 §3-1/§3-2），提交小 commit 后回报；我将复跑 build/vitest/clean build，并对真实 8000 验证（用前端实际请求形状生成涌浪票 + 新票列表状态/筛选），通过后将本报告更新为 **APPROVE** 并交 captain 最终上线验收。
-- 后端 M4 结论保持 **APPROVE**（`reviews/M4-01-review.md`）；M4 全量 e2e 11 项 + M1 e2e 7 项作为回归基线。
+- **M4 门禁最终结论：APPROVE（rev.2，2026-12-27）**。
+  - 后端 M4-01/M4-04：APPROVE（`reviews/M4-01-review.md`：106 unit + 11 真实隧道 e2e passed）。
+  - 前端 M4-02 + M4-06：APPROVE（P1/P2 修复关闭；§6 软质压膜浮雕 + §7 淡彩色彩 + footer 署名均独立复验通过）。
+- 可交 Muse-captain 做 M4 最终上线验收与部署（注意部署前使用最新 `dist/`，`VITE_USE_MOCK=false` 已在 deploy 脚本强制 + 代码缺省 false 双保险）。
+- 上线后建议滚动验证：`/` 五系列淡彩胶囊/浮雕、`/redeem` 涌浪票生成与兑换、`/admin/passes` 未使用状态筛选、`/account` 资格卡、390×844 真机浅/深色外观、非商业声明与「CUG刘袁缘课题组」署名。
+- 后续里程碑（非本轮阻塞）：M2/M3 GPU 推理与 WS 音画（内部模型契约 §4 细化审批）；M1 遗留报错向低优项（admin+maintenance 边界、`pass_redemptions.entitlement_id` FK、N+1 等）记入 backlog。
