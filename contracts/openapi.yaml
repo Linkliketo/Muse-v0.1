@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sentiluna Muse-v0.1 Backend API
-  version: 0.1.0
+  version: 0.2.0-draft
   description: |
     REST contract for the Muse-v0.1 voice-direct digital human experience
     (non-commercial research preview; no payment or recharge logic).
@@ -21,6 +21,15 @@ info:
       and `contracts/ws-messages.schema.json`.
     - Both `contracts/openapi.yaml` and the WebSocket contract require
       Muse-captain approval before any breaking change.
+
+    v0.2.0 draft additions (M4, pending captain approval):
+    - Passes (preview/redeem, admin batch generation) with PRD Ch8 atomic
+      redemption and entitlement snapshots; account summary; series subscribe.
+    - Admin model lifecycle management (status, access_type, is_download_allowed,
+      engine_config) with audit logs.
+    - AI-generated labeling (`is_ai_generated`) and bilingual
+      `non_commercial_notice` on model/session/turn results; no payment or
+      recharge endpoints exist (non-commercial research preview only).
   license:
     name: Non-commercial research preview (CUG internal)
 servers:
@@ -34,6 +43,9 @@ tags:
   - name: voice-consent
   - name: sessions
   - name: media
+  - name: passes
+  - name: account
+  - name: series
   - name: admin
 paths:
   /api/v1/health:
@@ -438,11 +450,27 @@ paths:
       tags: [sessions]
       summary: Create a voice-direct session (quota check + worker routing affinity)
       description: |
-        Checks authentication, model access (`access_type`: `free` /
-        `pass_required` via entitlement pass rules), daily quota and
-        concurrency. If reference-audio voice cloning is enabled (default in
-        v0.1) and the persona profile has
-        `is_voice_consent_verified == false`, returns 403
+        Checks authentication, persona ownership, and model access via
+        `canAccess` (PRD §4.4 §8.4):
+        - admin: allowed once model status is routable (draft/internal are
+          admin preview only; maintenance/archived reject new sessions);
+        - `access_type = free`: allowed; if the user has covering swell-pass
+          entitlements the highest daily-turn quota is used, otherwise
+          `free_user_quota` (if configured) applies;
+        - `access_type = pass_required`: requires at least one active
+          (`starts_at <= now < expires_at`, `status=active`) entitlement whose
+          scope covers the model. A covering `tide_pass` is allowed directly
+          (if `is_unlimited_quota=true` daily quota is skipped); otherwise the
+          covering `swell_pass` with the highest daily-turn quota is chosen
+          (ties: earliest `expires_at`). Multiple entitlements never stack.
+          No covering valid entitlement -> 403 `PASS_REQUIRED`; only expired
+          covering entitlements -> 403 `ENTITLEMENT_EXPIRED`.
+        Daily quota check: `quota_usage_daily.turns_used < daily_turns` (skipped
+        for tide unlimited), otherwise 429 `QUOTA_EXCEEDED`.
+        `unrestricted` passes never bypass draft/internal/maintenance/archived
+        status gates.
+        If reference-audio voice cloning is enabled (default in v0.1) and the
+        persona profile has `is_voice_consent_verified == false`, returns 403
         `CONSENT_NOT_VERIFIED`. `interaction_mode = cascade` is reserved in the
         enum but P0 only implements `voice_direct` and rejects `cascade` with
         400 `MODEL_UNSUPPORTED_MODE`.
@@ -661,6 +689,30 @@ paths:
         schema:
           type: string
           format: uuid
+    get:
+      tags: [admin]
+      summary: Get one model version with admin configuration fields
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Admin model detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminModel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
     patch:
       tags: [admin]
       summary: Update model lifecycle status, access_type and engine config
@@ -736,6 +788,333 @@ paths:
           description: Switching protocols
         '403':
           description: Not the session owner (WebSocket close code 4403)
+  /api/v1/passes/preview:
+    post:
+      tags: [passes]
+      summary: Preview a pass before activation (logged-in users only)
+      description: |
+        Requires login (missing/invalid auth returns 401 PASS_LOGIN_REQUIRED).
+        Rate limited per account: 5 requests/min; 10 consecutive failures lock
+        pass preview/redeem for 30 minutes (429 AUTH_RATE_LIMITED with Retry-After).
+        Returns only minimal confirmation fields (ticket type, applicable model
+        names, gifted duration, daily quota). Never returns batch name, internal
+        note, activation counts, max activations or other users' information.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PassPlainRequest'
+      responses:
+        '200':
+          description: Pass preview (minimal fields)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassPreview'
+        '401':
+          description: Login required (`PASS_LOGIN_REQUIRED`) or invalid token (`AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Pass revoked (`PASS_REVOKED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Pass not found (`PASS_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Already redeemed by this account (`PASS_ALREADY_REDEEMED`) or activation limit reached (`PASS_EXHAUSTED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '410':
+          description: Redeem deadline passed (`PASS_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/passes/redeem:
+    post:
+      tags: [passes]
+      summary: Redeem a pass (atomic, idempotent; binds entitlement to current account)
+      description: |
+        Requires login (401 PASS_LOGIN_REQUIRED). In one database transaction,
+        locks the pass row (`SELECT ... FOR UPDATE`) before validating status,
+        redeem deadline and remaining activations, inserts `pass_redemptions`
+        (unique `(pass_id, user_id)` and `(user_id, idempotency_key)`), increments
+        `activated_count`, and inserts a new independent `entitlements` snapshot
+        with `starts_at=now`, `expires_at=now + duration_hours`. Any failure
+        rolls back the whole transaction. Reusing the same `Idempotency-Key` for
+        the same user returns the original entitlement with `is_replayed=true`.
+        Rate limit: 5 requests/min per account; 10 consecutive failures lock for
+        30 minutes.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PassPlainRequest'
+      responses:
+        '200':
+          description: Pass redeemed (or idempotent replay)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RedeemResult'
+        '401':
+          description: Login required (`PASS_LOGIN_REQUIRED`) or invalid token (`AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Pass revoked (`PASS_REVOKED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Pass not found (`PASS_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Already redeemed by this account (`PASS_ALREADY_REDEEMED`) or activation limit reached (`PASS_EXHAUSTED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '410':
+          description: Redeem deadline passed (`PASS_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/account/summary:
+    get:
+      tags: [account]
+      summary: Current account aggregate (identity, entitlement cards, today's usage, model reachability)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Account summary
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AccountSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/series/{slug}/subscribe:
+    post:
+      tags: [series]
+      summary: Subscribe an email to launch notifications for a series (idempotent)
+      description: |
+        Public endpoint (IP rate limited). Unknown series slug returns 404
+        RESOURCE_NOT_FOUND. Duplicate (email, series_slug) subscriptions are
+        idempotent and return 200 with `is_subscribed=true` (locale is updated).
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+            examples: ["muse"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeriesSubscribeRequest'
+      responses:
+        '200':
+          description: Subscribed (or already subscribed)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SeriesSubscribeResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/admin/passes:
+    get:
+      tags: [admin]
+      summary: List generated passes (masked only; never plaintext)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: batch_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: ticket_type
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PassTicketType'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PassStatus'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Pass list (masked only)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      tags: [admin]
+      summary: Generate a pass batch (tide_pass or swell_pass) and its passes
+      description: |
+        Admin only. Creates `pass_batches` + `passes` rows; plaintext
+        `pass_plain` is returned exactly once in this creation response, while
+        lists only expose `masked_pass`. Tide passes require `duration_hours`
+        in 1..8760 (never perpetual, enforced in the application layer because
+        MySQL 5.7 does not enforce CHECK); default `is_unlimited_quota=true` and
+        `max_concurrency=3`. Swell passes default `duration_hours=168`,
+        `is_unlimited_quota=false`, `max_concurrency=1`. `scope_type=restricted`
+        requires non-empty `allowed_targets` (e.g. `series:muse`,
+        `model:muse-rivus`); `unrestricted` requires empty `allowed_targets`.
+        Writes an `audit_logs` row.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PassBatchCreateRequest'
+      responses:
+        '201':
+          description: Batch generated (pass plaintext returned once)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminPassGenerationResponse'
+        '400':
+          description: Invalid ticket/batch parameters (`VALIDATION_ERROR`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/passes/batches:
+    get:
+      tags: [admin]
+      summary: List pass batches with activation counters (no plaintext)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Batch list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassBatchListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 components:
   securitySchemes:
     bearerAuth:
@@ -754,6 +1133,14 @@ components:
       name: id
       in: path
       required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated UUID for this redeem attempt; retries reuse the same key.
       schema:
         type: string
         format: uuid
@@ -1038,6 +1425,8 @@ components:
         - output_modalities
         - can_use_now
         - required_action
+        - is_ai_generated
+        - non_commercial_notice
       properties:
         id:
           type: string
@@ -1119,6 +1508,13 @@ components:
         required_action:
           type: string
           enum: [none, login, redeem_pass, maintenance, coming_soon]
+        is_ai_generated:
+          type: boolean
+          const: true
+          description: All content generated by Muse models is AI-generated and must carry visible labeling.
+        non_commercial_notice:
+          type: string
+          description: Bilingual non-commercial research preview notice.
     PersonaProfile:
       type: object
       required:
@@ -1248,6 +1644,8 @@ components:
         - ws_path
         - locale
         - created_at
+        - is_ai_generated
+        - non_commercial_notice
       properties:
         id:
           type: string
@@ -1274,6 +1672,11 @@ components:
         created_at:
           type: string
           format: date-time
+        is_ai_generated:
+          type: boolean
+          const: true
+        non_commercial_notice:
+          type: string
     TurnMp4Request:
       type: object
       required: [audio_file]
@@ -1284,7 +1687,7 @@ components:
           description: One user voice clip (WAV/MP3/OGG/WebM, 16kHz mono PCM recommended).
     TurnMp4Response:
       type: object
-      required: [turn_id, reply_text, audio_url, video_mp4_url, duration_ms]
+      required: [turn_id, reply_text, audio_url, video_mp4_url, duration_ms, is_ai_generated, non_commercial_notice]
       properties:
         turn_id:
           type: string
@@ -1300,6 +1703,11 @@ components:
         duration_ms:
           type: integer
           minimum: 0
+        is_ai_generated:
+          type: boolean
+          const: true
+        non_commercial_notice:
+          type: string
     AdminModel:
       allOf:
         - $ref: '#/components/schemas/ModelSummary'
@@ -1325,10 +1733,14 @@ components:
               format: date-time
     AdminModelPatchRequest:
       type: object
-      description: At least one field must be provided. All fields optional.
+      description: At least one field must be provided. All fields optional except reason is tracked in audit_logs when supplied.
       minProperties: 1
       additionalProperties: false
       properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: Optional audit reason recorded in audit_logs.
         status:
           $ref: '#/components/schemas/ModelStatus'
         access_type:
@@ -1353,3 +1765,417 @@ components:
           anyOf:
             - $ref: '#/components/schemas/QuotaConfig'
             - type: 'null'
+    PassTicketType:
+      type: string
+      enum: [tide_pass, swell_pass]
+    PassScopeType:
+      type: string
+      enum: [restricted, unrestricted]
+    PassStatus:
+      type: string
+      enum: [unused, partial, used, revoked, expired]
+    EntitlementStatus:
+      type: string
+      enum: [active, revoked, expired]
+    PassPlainRequest:
+      type: object
+      required: [pass_plain]
+      additionalProperties: false
+      properties:
+        pass_plain:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: ["SL-MUSE-7K9P-2XQ8-M4RN"]
+    PassApplicableModel:
+      type: object
+      required: [target, series_slug, model_key, name_zh, name_en]
+      properties:
+        target:
+          type: string
+          examples: ["series:muse", "model:muse-rivus"]
+        series_slug:
+          type: [string, 'null']
+        model_key:
+          type: [string, 'null']
+        name_zh:
+          type: string
+        name_en:
+          type: string
+    PassPreview:
+      type: object
+      description: Minimal confirmation data for pass preview; contains no batch/notes/counts/other users.
+      required:
+        - ticket_type
+        - duration_hours
+        - is_unlimited_quota
+        - max_concurrency
+        - quota_config
+        - scope_type
+        - allowed_targets
+        - applicable_models
+      properties:
+        ticket_type:
+          $ref: '#/components/schemas/PassTicketType'
+        duration_hours:
+          type: integer
+          minimum: 1
+          maximum: 8760
+        is_unlimited_quota:
+          type: boolean
+          description: When true, daily quota is skipped while the entitlement is valid.
+        max_concurrency:
+          type: integer
+          minimum: 1
+        quota_config:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        scope_type:
+          $ref: '#/components/schemas/PassScopeType'
+        allowed_targets:
+          type: array
+          items:
+            type: string
+        applicable_models:
+          type: array
+          items:
+            $ref: '#/components/schemas/PassApplicableModel'
+    EntitlementSummary:
+      type: object
+      description: Independent entitlement card snapshot created per redemption. `status` is computed as expired when active but expires_at <= now.
+      required:
+        - id
+        - ticket_type
+        - status
+        - scope_type
+        - allowed_targets
+        - is_unlimited_quota
+        - max_concurrency
+        - quota_config
+        - starts_at
+        - expires_at
+        - source_masked_pass
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticket_type:
+          $ref: '#/components/schemas/PassTicketType'
+        status:
+          $ref: '#/components/schemas/EntitlementStatus'
+        scope_type:
+          $ref: '#/components/schemas/PassScopeType'
+        allowed_targets:
+          type: array
+          items:
+            type: string
+        is_unlimited_quota:
+          type: boolean
+        max_concurrency:
+          type: integer
+          minimum: 1
+        quota_config:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        starts_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        source_masked_pass:
+          type: [string, 'null']
+          description: Masked source pass (never plaintext).
+    RedeemResult:
+      type: object
+      required: [entitlement, is_replayed]
+      properties:
+        entitlement:
+          $ref: '#/components/schemas/EntitlementSummary'
+        is_replayed:
+          type: boolean
+          description: True when the same user + Idempotency-Key replay returns the original entitlement.
+    UsageToday:
+      type: object
+      required: [usage_date, turns_used, video_seconds_used]
+      properties:
+        usage_date:
+          type: string
+          format: date
+        turns_used:
+          type: integer
+          minimum: 0
+        video_seconds_used:
+          type: integer
+          minimum: 0
+    AccountSummary:
+      type: object
+      required: [user, role, entitlements, usage_today, models]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        role:
+          $ref: '#/components/schemas/UserRole'
+        entitlements:
+          type: array
+          description: Each independent entitlement card (active, expired and revoked history; never stacked).
+          items:
+            $ref: '#/components/schemas/EntitlementSummary'
+        usage_today:
+          $ref: '#/components/schemas/UsageToday'
+        models:
+          type: array
+          description: Portal-visible models with can_use_now/required_action evaluated for this user.
+          items:
+            $ref: '#/components/schemas/ModelSummary'
+    SeriesSubscribeRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        locale:
+          type: string
+          enum: [zh-CN, en-US]
+          default: zh-CN
+    SeriesSubscribeResponse:
+      type: object
+      required: [series_slug, email, locale, is_subscribed]
+      properties:
+        series_slug:
+          type: string
+        email:
+          type: string
+        locale:
+          type: string
+          enum: [zh-CN, en-US]
+        is_subscribed:
+          type: boolean
+          const: true
+    PassBatchCreateRequest:
+      type: object
+      required: [batch_name, ticket_type, scope_type, allowed_targets, quantity]
+      additionalProperties: false
+      properties:
+        batch_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        note:
+          type: [string, 'null']
+          maxLength: 500
+        ticket_type:
+          $ref: '#/components/schemas/PassTicketType'
+        scope_type:
+          $ref: '#/components/schemas/PassScopeType'
+        allowed_targets:
+          type: array
+          items:
+            type: string
+            pattern: '^(series|model):[a-z0-9][a-z0-9._-]*$'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 5000
+        max_activations:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 1
+        duration_hours:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 8760
+          description: Required for tide_pass (1..8760, no perpetual); optional for swell_pass (default 168).
+        redeem_deadline_at:
+          type: [string, 'null']
+          format: date-time
+        is_unlimited_quota:
+          type: [boolean, 'null']
+          description: Defaults true for tide_pass and false for swell_pass.
+        max_concurrency:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 10
+          description: Defaults 3 for tide_pass and 1 for swell_pass.
+        quota_config:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        is_canary_allowed:
+          type: boolean
+          default: false
+    PassBatch:
+      type: object
+      required:
+        - id
+        - batch_name
+        - note
+        - ticket_type
+        - scope_type
+        - allowed_targets
+        - duration_hours
+        - is_unlimited_quota
+        - max_concurrency
+        - quota_config
+        - is_canary_allowed
+        - quantity
+        - activated_count
+        - redeem_deadline_at
+        - created_by
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        batch_name:
+          type: string
+        note:
+          type: [string, 'null']
+        ticket_type:
+          $ref: '#/components/schemas/PassTicketType'
+        scope_type:
+          $ref: '#/components/schemas/PassScopeType'
+        allowed_targets:
+          type: array
+          items:
+            type: string
+        duration_hours:
+          type: integer
+          minimum: 1
+          maximum: 8760
+        is_unlimited_quota:
+          type: boolean
+        max_concurrency:
+          type: integer
+          minimum: 1
+        quota_config:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        is_canary_allowed:
+          type: boolean
+        quantity:
+          type: integer
+          minimum: 1
+        activated_count:
+          type: integer
+          minimum: 0
+          description: Total redemption count across passes in this batch.
+        redeem_deadline_at:
+          type: [string, 'null']
+          format: date-time
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+    PassCreated:
+      type: object
+      required: [id, pass_plain, masked_pass, invite_url, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        pass_plain:
+          type: string
+          description: Full plaintext pass number; returned only once in the batch creation response and never in lists.
+        masked_pass:
+          type: string
+          description: Masked pass for display.
+        invite_url:
+          type: string
+          description: Frontend redeem link containing the plaintext pass (shown once).
+        status:
+          $ref: '#/components/schemas/PassStatus'
+    AdminPassGenerationResponse:
+      type: object
+      required: [batch, passes]
+      properties:
+        batch:
+          $ref: '#/components/schemas/PassBatch'
+        passes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PassCreated'
+    PassListItem:
+      type: object
+      required:
+        - id
+        - batch_id
+        - masked_pass
+        - ticket_type
+        - status
+        - max_activations
+        - activated_count
+        - duration_hours
+        - scope_type
+        - allowed_targets
+        - is_unlimited_quota
+        - max_concurrency
+        - redeem_deadline_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        batch_id:
+          type: string
+          format: uuid
+        masked_pass:
+          type: string
+        ticket_type:
+          $ref: '#/components/schemas/PassTicketType'
+        status:
+          $ref: '#/components/schemas/PassStatus'
+        max_activations:
+          type: integer
+          minimum: 1
+        activated_count:
+          type: integer
+          minimum: 0
+        duration_hours:
+          type: integer
+          minimum: 1
+        scope_type:
+          $ref: '#/components/schemas/PassScopeType'
+        allowed_targets:
+          type: array
+          items:
+            type: string
+        is_unlimited_quota:
+          type: boolean
+        max_concurrency:
+          type: integer
+          minimum: 1
+        redeem_deadline_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    PassListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PassListItem'
+        total:
+          type: integer
+          minimum: 0
+    PassBatchListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PassBatch'

@@ -14,6 +14,29 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.2.0-draft — 2026-12-27 (MUSE-M4-01, pending captain approval)
+
+Draft contract extension for M4 web-completeness (additive; no existing REST path or WS field removed/changed):
+
+- `openapi.yaml` version `0.2.0-draft`; added tags `passes`, `account`, `series`.
+- Passes (PRD Ch8):
+  - `POST /api/v1/passes/preview` (logged-in only, minimal confirmation fields: ticket type, applicable models, duration, daily quota; no batch/notes/counts/other users; missing login -> 401 `PASS_LOGIN_REQUIRED`; errors `PASS_NOT_FOUND`/`PASS_ALREADY_REDEEMED`/`PASS_EXPIRED`/`PASS_EXHAUSTED`/`PASS_REVOKED`).
+  - `POST /api/v1/passes/redeem` (header `Idempotency-Key` required; atomic lock order, dual unique constraints, entitlement snapshot; idempotent replay returns `is_replayed=true`).
+  - Schemas: `PassTicketType`, `PassScopeType`, `PassStatus`, `EntitlementStatus`, `PassPlainRequest`, `PassApplicableModel`, `PassPreview`, `EntitlementSummary`, `RedeemResult`.
+- Account: `GET /api/v1/account/summary` -> `AccountSummary` (`user`, `role`, independent `entitlements` cards with computed active/expired/revoked status, `usage_today`, `models` reachability).
+- Series: `POST /api/v1/series/{slug}/subscribe` (public, idempotent, body `email` + `locale`) -> `SeriesSubscribeResponse`.
+- Admin:
+  - Added `GET /api/v1/admin/models/{id}` (alongside existing `GET /api/v1/admin/models` and `PATCH /api/v1/admin/models/{id}`); `AdminModelPatchRequest` gains optional `reason` for `audit_logs`.
+  - `POST /api/v1/admin/passes` generates `pass_batches` + passes (plaintext `pass_plain`/`invite_url` returned only once; tide pass `duration_hours` required 1..8760 in application layer; defaults per PRD; writes `audit_logs`).
+  - `GET /api/v1/admin/passes` (masked only, filters/pagination) and `GET /api/v1/admin/passes/batches`.
+  - Schemas: `PassBatchCreateRequest`, `PassBatch`, `PassCreated`, `AdminPassGenerationResponse`, `PassListItem`, `PassListResponse`, `PassBatchListResponse`.
+- `POST /api/v1/sessions`: description documents full `canAccess` rules (free vs `pass_required`, tide pass unlimited, swell selection by highest daily-turn quota then earliest expiry, no stacking, scope coverage, expired -> `ENTITLEMENT_EXPIRED`, missing -> `PASS_REQUIRED`, daily quota -> `QUOTA_EXCEEDED`, unrestricted never bypasses status gates).
+- AI labeling / non-commercial:
+  - Added required fields `is_ai_generated` (const true) and `non_commercial_notice` to `ModelSummary`, `SessionCreated`, `TurnMp4Response`.
+  - No payment/recharge endpoints; non-commercial research preview only.
+- WebSocket protocol unchanged (`ws-protocol.md`, `ws-messages.schema.json` stay as frozen).
+- Status: **draft pending Muse-captain approval + Muse-PR consistency check**; implementation to start only after freeze (version bump to `0.2.0`).
+
 ## v0.1.0 — 2026-12-27 (non-breaking doc update, MUSE-M0-CONTRACT-02)
 
 Approved by Muse-captain via herdr (server verified as MySQL 5.7.44, not 8.0):
