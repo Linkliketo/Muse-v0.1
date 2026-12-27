@@ -1,6 +1,6 @@
 # 内部模型服务接口契约（127.0.0.1:18091，后端 → 模型服务）
 
-> 状态：v0.1-M1-draft（Muse-back 起草，已按 Muse-model 2026-12-27 提议字段对齐；待 Muse-captain 批准 + Muse-model 确认）
+> 状态：v0.1-M1（§2 `GET /health/ready`、§3 `POST /v1/verify-consent` 已由 Muse-captain 批准冻结，2026-12-27，Muse-model 已确认并实现对齐；§4 M2/M3 占位仍需后续审批）
 > 范围：仅后端（`MODEL_BRIDGE_BASE_URL`，默认 `http://127.0.0.1:18091`）调用；前端绝不直连。
 > 说明：本文件是内部网络契约，不改变已冻结的 `contracts/openapi.yaml` / `ws-protocol.md` / `ws-messages.schema.json`（面向浏览器的公开契约）。
 
@@ -120,5 +120,6 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 
 ## 5. 变更流程
 
-- 本文档为内部契约草案；M1 冻结前可由 Muse-back 与 Muse-model 在 herdr 对齐后更新；进入 M2 前需经 Muse-captain 批准。
+- **v0.1-M1 已冻结（2026-12-27，Muse-captain 批准）**：§2 `/health/ready` 与 §3 `/v1/verify-consent` 字段与错误码以本文档为准；§4 M2/M3 占位仍需后续与 Muse-model 对齐并经 Muse-captain 批准。
+- 冻结后的 M1 范围任何字段变更须先经 herdr 获 Muse-captain 批准。
 - 任何字段变更须同步后端 `backend/app/services/consent_asr.py` 与 `backend/tests/`，并通知 Muse-model。

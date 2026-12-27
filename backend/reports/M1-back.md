@@ -114,6 +114,16 @@ export PYTHONIOENCODING=utf-8
 4. `POST /sessions` 暂不扣配额/不连 worker（M2/M4 范围），仅落库 `sessions` 并返回 `worker_session_id=null`。
 5. 公开契约仍为 v0.1.0，无破坏性改动。
 
+## 4.1 Captain 批准与 PR 随访项（已完成）
+
+- `contracts/internal-model-api.md` M1 范围（§2 `/health/ready`、§3 `/v1/verify-consent`）已获 Muse-captain 批准冻结为 **v0.1-M1**，并在 `contracts/CHANGELOG.md` 记录；Muse-model 已确认字段一致（gpu_workers commit 6153442）；§4 M2/M3 占位仍需后续审批。
+- 授权核验 4 位随机数字改为 **1000–9999**（`str(1000 + secrets.randbelow(9000))`），避免前导零被 ASR 吞掉；新增 300 次生成断言测试。
+- `HttpConsentAsrClient` 的 `httpx.AsyncClient` 增加 `trust_env=False`，确保回环 18091 不被本机 `HTTP_PROXY=127.0.0.1:10090` 代理转发；新增对应测试。
+- 复测：`pytest -o addopts="" -q` -> **71 passed**。
+- 联调服务已启动：`127.0.0.1:8000`（uvicorn，读取根 `.env` 指向隧道 13306/16380/16381），实测 `GET /api/v1/health` 返回 `data.status=ok`、`db.status=ok`、`redis.queue/cache=ok`；`GET http://127.0.0.1:18091/health/ready` 返回 200 `ready=true`（faster-whisper small cpu int8）。
+- 供前端联调测试账号：`front-demo@example.com`（密码通过 herdr 单独告知，未写入报告/代码/git；role=user，已可登录 `/api/v1/me` 200）。
+- 隧道若掉线：`powershell -ExecutionPolicy Bypass -File infra/start_tunnel.ps1`（重启后确认 13306/16380/16381 可达）。
+
 ## 5. 目录纪律
 
 - 仅改 `backend/` 与新增 `contracts/internal-model-api.md`；未触碰 `article/`、`frontend/`、`gpu_workers/`、`infra/`、`docs/`、根配置与根 `.env`。

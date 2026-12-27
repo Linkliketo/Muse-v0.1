@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import AppError, ErrorCode
 from app.models.entities import VoiceConsentChallenge
+from app.services.consent_service import generate_challenge
 from tests.conftest import StubConsentAsr
 from tests.helpers import (
     WAV_BYTES,
@@ -252,3 +253,25 @@ async def test_verify_requires_multipart_fields(
         files=files,
     )
     assert response.status_code == 422
+
+
+
+def test_challenge_code_is_always_four_digits_without_leading_zero() -> None:
+    for _ in range(300):
+        text, code = generate_challenge()
+        assert re.fullmatch(r"[1-9]\d{3}", code), code
+        assert code in text
+
+
+async def test_consent_asr_client_ignores_environment_proxy() -> None:
+    """Local bridge calls must not be routed through HTTP_PROXY."""
+    import httpx
+
+    from app.services.consent_asr import HttpConsentAsrClient
+
+    client = HttpConsentAsrClient("http://127.0.0.1:18091", 5)
+    try:
+        assert isinstance(client._client, httpx.AsyncClient)
+        assert client._client._trust_env is False
+    finally:
+        await client.aclose()

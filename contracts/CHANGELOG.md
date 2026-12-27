@@ -1,5 +1,17 @@
 # Contracts Changelog
 
+## v0.1.0 — 2026-12-27 (internal model API M1 scope frozen, MUSE-M1-01)
+
+Approved by Muse-captain via herdr:
+
+- Added `contracts/internal-model-api.md` and froze its M1 scope (**v0.1-M1**) for backend -> model bridge (127.0.0.1:18091):
+  - `GET /health/ready` (503 loading / 200 ready with `status/service/ready/asr_backend/asr_model/asr_version/device/compute_type`).
+  - `POST /v1/verify-consent` (multipart `audio` + `challenge_text` [+ optional `language`,`threshold`] or JSON `audio_base64`; 200 with `transcript/similarity/matched/challenge_text/threshold/digits_expected/digits_found/model/language/duration_ms/latency_ms`; errors `{code,message}` 400 `VALIDATION_ERROR` / 413 `FILE_TOO_LARGE` / 503 `MODEL_UNAVAILABLE` / 500 `INTERNAL_ERROR`).
+  - Confirmed aligned with Muse-model implementation (commit 6153442).
+- §4 M2/M3 placeholders (`POST /v1/sessions`, `WS /v1/sessions/{worker_session_id}/stream`, `POST /v1/sessions/{worker_session_id}/interrupt`) remain draft and require separate approval before M2/M3.
+- No change to frozen browser-facing contracts (`openapi.yaml`, `ws-protocol.md`, `ws-messages.schema.json`); contract stays **v0.1.0**.
+- Follow-up (voice consent): random 4-digit code is generated in 1000-9999 (no leading zeros) so ASR cannot drop leading zeros; backend code + tests synchronized.
+
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
 ## v0.1.0 — 2026-12-27 (non-breaking doc update, MUSE-M0-CONTRACT-02)

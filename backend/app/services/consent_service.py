@@ -34,7 +34,8 @@ REDIS_KEY_PREFIX = "voice_consent:"
 
 
 def generate_challenge() -> tuple[str, str]:
-    code = f"{secrets.randbelow(10000):04d}"
+    # 1000-9999 (no leading zeros): ASR may normalize/drop leading zeros.
+    code = str(1000 + secrets.randbelow(9000))
     template = secrets.choice(CHALLENGE_TEMPLATES)
     return template.format(code=code), code
 

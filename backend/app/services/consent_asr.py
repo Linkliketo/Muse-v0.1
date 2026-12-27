@@ -27,7 +27,12 @@ class ConsentAsrClient(Protocol):
 
 class HttpConsentAsrClient:
     def __init__(self, base_url: str, timeout_seconds: float) -> None:
-        self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout_seconds)
+        # trust_env=False: never route loopback 127.0.0.1:18091 through HTTP_PROXY.
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            timeout=timeout_seconds,
+            trust_env=False,
+        )
 
     async def transcribe(
         self,
