@@ -1,4 +1,4 @@
-"""Long-lived async resources (PostgreSQL engine, Redis clients).
+"""Long-lived async resources (MySQL 8 engine via aiomysql, Redis clients).
 
 Both engines/clients are lazy: creating them does not open a network connection,
 so the API process can boot and serve /api/v1/health even when infra is down.
@@ -6,6 +6,8 @@ All calls are async and use bounded socket/connect timeouts.
 """
 
 from __future__ import annotations
+
+import math
 
 import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import (
@@ -22,7 +24,15 @@ class AppResources:
     def __init__(self, settings: Settings) -> None:
         timeout_s = settings.health_check_timeout_seconds
 
-        connect_args: dict[str, float] = {"timeout": timeout_s}
+        # aiomysql accepts integer second timeouts; asyncio.timeout in probes
+        # still enforces the precise millisecond budget.
+        connect_timeout_s = max(1, math.ceil(timeout_s))
+        connect_args: dict[str, object] = {
+            "connect_timeout": connect_timeout_s,
+            "read_timeout": connect_timeout_s,
+            "write_timeout": connect_timeout_s,
+            "charset": "utf8mb4",
+        }
         self.engine: AsyncEngine = create_async_engine(
             settings.backend_database_url,
             pool_size=settings.db_pool_size,

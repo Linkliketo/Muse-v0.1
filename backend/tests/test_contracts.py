@@ -48,6 +48,14 @@ def test_openapi_covers_required_contract_paths() -> None:
         assert method in paths[path], f"missing {method.upper()} {path}"
 
 
+def test_openapi_datastore_docs_use_mysql8() -> None:
+    spec = _load_openapi()
+    description = spec["info"]["description"]
+    assert "MySQL 8" in description
+    assert "PostgreSQL" not in description
+    assert "PostgreSQL" not in spec["paths"]["/api/v1/health"]["get"]["description"]
+
+
 def test_openapi_enums_and_naming_constraints() -> None:
     schemas = _load_openapi()["components"]["schemas"]
     assert schemas["InteractionMode"]["enum"] == ["voice_direct", "cascade"]

@@ -1,7 +1,7 @@
 # Muse-v0.1 Backend（Muse-back 独占目录）
 
 FastAPI 业务后端（控制面）：认证与权限、模型门户、角色底档与音色授权核验、会话与配额、模型服务桥接、实时 WS 流式转发。
-技术栈冻结：Python 3.12 + FastAPI + SQLAlchemy 2.0 async + asyncpg + Alembic + httpx + redis.asyncio + PostgreSQL 16 + Redis-Q(6380)/Redis-C(6381)。
+技术栈：Python 3.12 + FastAPI + SQLAlchemy 2.0 async + aiomysql + Alembic + httpx + redis.asyncio + MySQL 8 + Redis-Q(6380)/Redis-C(6381)。（MUSE-M0-CONTRACT-01 起数据库由 PostgreSQL 切换为 MySQL 8，见 `contracts/CHANGELOG.md`。）
 **本目录的 venv 不安装 PyTorch / CUDA，不直接加载模型。**
 
 ## 目录结构
@@ -10,7 +10,7 @@ FastAPI 业务后端（控制面）：认证与权限、模型门户、角色底
 backend/
 ├─ app/
 │  ├─ main.py            # FastAPI 入口、trace_id 中间件、统一错误信封
-│  ├─ resources.py       # PostgreSQL engine / Redis-Q / Redis-C 长连接资源
+│  ├─ resources.py       # MySQL 8 (aiomysql) engine / Redis-Q / Redis-C 长连接资源
 │  ├─ db.py              # SQLAlchemy DeclarativeBase（M1 起放 ORM 模型）
 │  ├─ core/config.py     # pydantic-settings 读取环境变量与根 .env（UTF-8）
 │  ├─ core/errors.py     # 错误码注册表与信封
@@ -44,7 +44,7 @@ cp ../.env.example ../.env
 
 所有配置读取根目录 `.env`（编码 UTF-8），字段名与 `.env.example` 一致：
 `BACKEND_DATABASE_URL`、`REDIS_Q_URL`、`REDIS_C_URL`、`BACKEND_HOST`、`BACKEND_PORT`、
-`STORAGE_ROOT`、`UPLOAD_DIR`、`OUTPUT_DIR`、`JWT_SECRET_KEY` 等。
+`BACKEND_DATABASE_URL`（格式 `mysql+aiomysql://user:password@host:3306/db?charset=utf8mb4`，真实地址/账号待 captain 确认）、`REDIS_Q_URL`、`REDIS_C_URL`、`STORAGE_ROOT`、`UPLOAD_DIR`、`OUTPUT_DIR`、`JWT_SECRET_KEY` 等。
 **任何密钥都不得写进代码或提交到 git。**
 
 ## 启动服务
@@ -65,9 +65,9 @@ Swagger UI：`http://127.0.0.1:8000/docs`。
 curl -i http://127.0.0.1:8000/api/v1/health
 ```
 
-- 进程存活即返回 HTTP 200；`data.status` 在 PG、Redis-Q、Redis-C 全部可达时为 `ok`，否则为 `degraded`。
+- 进程存活即返回 HTTP 200；`data.status` 在 MySQL 8、Redis-Q、Redis-C 全部可达时为 `ok`，否则为 `degraded`。
 - `data.db` / `data.redis.{queue,cache}` 给出 `status` 与 `latency_ms`；不返回连接串、主机、密码。
-- 基础设施启动方式见仓库根 `docker-compose.yml`（captain 维护）。
+- 数据库与 Redis 连接信息由根 `.env` 提供；真实服务器地址与账号待 captain 确认，不写进代码或 git。
 
 ## 测试
 
@@ -88,7 +88,10 @@ cd /d/Sentiluna/Muse/Muse-v0.1/backend
 ```
 
 - 连接串来自 `.env` 的 `BACKEND_DATABASE_URL`（`alembic/env.py` 注入），`alembic.ini` 不含真实密码。
-- 表命名遵循 PRD Ch15（复数 snake_case 表名、`id` UUID 主键、`<单数>_id` 外键、`is_` 布尔、`_at` 时间、`*_type` 枚举、`status` 状态、`pk_/fk_/uk_/ck_/idx_` 约束前缀、VARCHAR(32)+CHECK）。
+- 目标数据库为 MySQL 8（InnoDB / utf8mb4，驱动 `aiomysql` + `cryptography` 以支持 MySQL 8 默认认证）。
+- M1 迁移使用 MySQL 8 等价实现，不写 PostgreSQL 专属语法：不用 JSONB（用 `JSON`）、不用 `gen_random_uuid()`（UUID 由后端生成 `UUID` 字符串存 `CHAR(36)`）、JSONB 数组长度校验等改用 MySQL 8.0.16+ 的 `CHECK` 约束或应用层校验。
+- 保留命名规范：复数 snake_case 表名、`id` UUID 主键、`<单数>_id` 外键、`is_` 布尔（`TINYINT(1)`）、`_at` 时间、`*_type` 枚举、`status` 状态、`pk_/fk_/uk_/ck_/idx_` 约束前缀、`VARCHAR(32)`+`CHECK`。
+- 连接信息待用户提供；未写入任何真实连接串。
 
 ## 契约
 

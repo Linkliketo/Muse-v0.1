@@ -31,8 +31,11 @@ class Settings(BaseSettings):
     backend_port: int = 8000
     backend_cors_origins: str = "http://127.0.0.1:5173"
 
-    # --- PostgreSQL 16 ---
-    backend_database_url: str = "postgresql+asyncpg://muse@127.0.0.1:5432/muse"
+    # --- MySQL 8 (SQLAlchemy 2.0 async + aiomysql, utf8mb4) ---
+    # Real connection info comes from .env (BACKEND_DATABASE_URL); never hardcode secrets.
+    backend_database_url: str = (
+        "mysql+aiomysql://muse@127.0.0.1:3306/muse?charset=utf8mb4"
+    )
     db_pool_size: int = 5
     db_max_overflow: int = 5
     db_pool_timeout_seconds: float = 5.0

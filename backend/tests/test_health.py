@@ -31,7 +31,7 @@ async def test_health_never_leaks_credentials_or_dsns(client: httpx.AsyncClient)
     raw = response.text
 
     assert "super_secret_pw" not in raw
-    assert "postgresql" not in raw
+    assert "mysql" not in raw.lower()
     assert "redis://" not in raw
     assert "127.0.0.1" not in raw
 
@@ -45,7 +45,7 @@ async def test_health_ok_when_all_components_reachable(
     async def fake_redis(*_args, **_kwargs) -> ComponentHealth:
         return ComponentHealth(status="ok", latency_ms=0.5)
 
-    monkeypatch.setattr(health_module, "_probe_postgres", fake_db)
+    monkeypatch.setattr(health_module, "_probe_mysql", fake_db)
     monkeypatch.setattr(health_module, "_probe_redis", fake_redis)
 
     response = await client.get("/api/v1/health")

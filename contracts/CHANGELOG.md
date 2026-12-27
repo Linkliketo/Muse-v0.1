@@ -2,6 +2,14 @@
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.1.0 — 2026-12-27 (non-breaking doc update, MUSE-M0-CONTRACT-01)
+
+Approved by Muse-captain via herdr (user instruction: replace PostgreSQL with MySQL 8):
+
+- `contracts/openapi.yaml` `info.description` and `GET /api/v1/health` description now document **MySQL 8** (default port 3306, SQLAlchemy 2.0 async + `aiomysql`) instead of PostgreSQL.
+- No REST path, method, request/response field, status code, error code, WebSocket path, frame format or JSON event is changed; contract stays **v0.1.0**.
+- Backend aligned: `requirements.txt` replaces `asyncpg` with `aiomysql` (+ `cryptography` for MySQL 8 default authentication); default URL uses `mysql+aiomysql://.../muse?charset=utf8mb4`; health probe renamed to MySQL; Alembic config updated. Real connection info (host/account/password) still pending user input and is not committed.
+
 ## v0.1.0 — 2026-12-27 (FROZEN)
 
 Captain freeze decision (MUSE-M0-01, Muse-captain):

@@ -1,4 +1,4 @@
-"""GET /api/v1/health: liveness plus PostgreSQL / Redis-Q / Redis-C reachability."""
+"""GET /api/v1/health: liveness plus MySQL 8 / Redis-Q / Redis-C reachability."""
 
 from __future__ import annotations
 
@@ -20,14 +20,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
 
-async def _probe_postgres(resources: AppResources, timeout_s: float) -> ComponentHealth:
+async def _probe_mysql(resources: AppResources, timeout_s: float) -> ComponentHealth:
     started = perf_counter()
     try:
         async with asyncio.timeout(timeout_s):
             async with resources.engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001 - health probe must never raise
-        logger.warning("postgres health probe failed: %s", type(exc).__name__)
+        logger.warning("mysql health probe failed: %s", type(exc).__name__)
         return ComponentHealth(
             status="down",
             latency_ms=round((perf_counter() - started) * 1000, 2),
@@ -61,7 +61,7 @@ async def build_health(resources: AppResources, settings: Settings) -> HealthDat
     timeout_s = settings.health_check_timeout_seconds
     queue_task = asyncio.create_task(_probe_redis(resources.redis_queue, timeout_s))
     cache_task = asyncio.create_task(_probe_redis(resources.redis_cache, timeout_s))
-    db_health = await _probe_postgres(resources, timeout_s)
+    db_health = await _probe_mysql(resources, timeout_s)
     queue_health, cache_health = await asyncio.gather(queue_task, cache_task)
 
     if queue_health.status == "ok" and cache_health.status == "ok":
