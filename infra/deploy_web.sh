@@ -15,7 +15,7 @@ SSH_USER="${MUSE_SSH_USER:-root}"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=10 -i $SSH_KEY $SSH_USER@$SSH_HOST"
 
 echo "[1/4] build frontend"
-(cd "$ROOT/frontend" && npm run build)
+(cd "$ROOT/frontend" && VITE_USE_MOCK=false npm run build)
 
 echo "[2/4] upload frontend dist -> /var/www/muse-frontend"
 $SSH "mkdir -p /var/www/muse-frontend"
