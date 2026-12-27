@@ -46,3 +46,9 @@
 ## 端口与环境
 
 见 `OWNERS.md` §4 与 `.env.example`。本机 Docker 编排：`docker compose up -d`（PG:5432、Redis-Q:6380、Redis-C:6381）。
+
+## 当前优先级（2026-12-27 用户指示）
+
+1. 先保证前后端网页服务顺利运行（登录、门户、角色底档、授权核验、M4 门户完整度）。
+2. 高算力服务（2×3090 推理）暂缓，等用户提供 GPU 主机接入方式；模型不可用时后端优雅降级 `MODEL_UNAVAILABLE`。
+3. 详见 docs/decisions/M2-defer-web-first.md。
