@@ -124,6 +124,15 @@ export PYTHONIOENCODING=utf-8
 - 供前端联调测试账号：`front-demo@example.com`（密码通过 herdr 单独告知，未写入报告/代码/git；role=user，已可登录 `/api/v1/me` 200）。
 - 隧道若掉线：`powershell -ExecutionPolicy Bypass -File infra/start_tunnel.ps1`（重启后确认 13306/16380/16381 可达）。
 
+## 4.2 PR 复审修复（M1-01 REQUEST_CHANGES）
+
+- **P1-1 删除底档存在关联 sessions 时 500**：根因是 `fk_sessions_persona_profile_id` 为 `ON DELETE RESTRICT`，`delete_persona_profile` 未先清理 `sessions` 行触发 MySQL 外键 IntegrityError。修复：在同一事务内按序删除该底档关联的 `sessions`、`voice_consent_challenges`、`media_assets`，再删 `persona_profiles` 并清理磁盘文件（M2/M3 若需保留历史会话可改为软删/解除强引用）。新增后端测试 `tests/test_persona_profiles.py::test_delete_profile_with_dependent_session_deletes_session_and_files`；Muse-PR 的 `tests/e2e/test_m1_api.py::test_delete_profile_after_session_is_clean` 已实测通过。
+- **P2-1 verify 先鉴权再读文件**：`POST .../voice-consent/verify` 现在先执行 `get_owned_profile` 归属校验（非所有者一律 404），再做限流、读取/校验上传音频；新增「非所有者 + 非法音频 -> 404」测试。
+- **P2-2 start 限流**：`POST .../voice-consent/start` 增加用户级固定窗口限流（`CONSENT_START_LIMIT_PER_MINUTE`，默认 10/min，429 `AUTH_RATE_LIMITED`）；新增限流测试。
+- **P2-3 授权句模板 ASR 稳定性**：将模板 3 调整为与模板 1 接近的措辞（「我确认同意使用本录音进行角色音色克隆，本次校验码为 {code}。」），降低真实 ASR 相似度误拒概率；前端 422 后可重新 start 获取新授权句。
+- 复测：`pytest -o addopts="" -q` -> **74 passed**；对运行中的 8000 后端执行 Muse-PR `tests/e2e/test_m1_api.py` -> **7 passed**（含删除关联会话底档场景）。
+- 未处理项（低/跨团队，记录待后续）：`ModelSeries.featured_version_id` ORM 未声明 FK（M4 autogenerate 前补）；媒体 `?token=` access log 脱敏（部署层/M4）；`.env.example` 增加 `TRUSTED_PROXY_IPS` 由 captain 维护；启动时记录存储绝对路径可作运维增强。
+
 ## 5. 目录纪律
 
 - 仅改 `backend/` 与新增 `contracts/internal-model-api.md`；未触碰 `article/`、`frontend/`、`gpu_workers/`、`infra/`、`docs/`、根配置与根 `.env`。

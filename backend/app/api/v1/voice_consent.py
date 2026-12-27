@@ -21,6 +21,7 @@ from app.models.entities import User
 from app.resources import AppResources
 from app.services.consent_asr import ConsentAsrClient
 from app.services.consent_service import start_voice_consent, verify_voice_consent
+from app.services.persona_service import get_owned_profile
 from app.services.uploads import detect_audio_type, read_upload_limited
 
 router = APIRouter(
@@ -36,6 +37,13 @@ async def start(
     settings: Settings = Depends(get_app_settings),
     resources: AppResources = Depends(get_resources),
 ) -> dict:
+    await enforce_rate_limit(
+        settings,
+        resources.redis_cache,
+        bucket="consent_start_user",
+        subject=user.id,
+        limit=settings.consent_start_limit_per_minute,
+    )
     result = await start_voice_consent(
         db, resources.redis_cache, settings, user, str(profile_id)
     )
@@ -53,6 +61,10 @@ async def verify(
     resources: AppResources = Depends(get_resources),
     verifier: ConsentAsrClient = Depends(get_consent_verifier),
 ) -> dict:
+    # Ownership check BEFORE reading/validating uploaded audio (anti-IDOR):
+    # non-owners always get 404, never a 400 file error that leaks info.
+    await get_owned_profile(db, user, str(profile_id))
+
     await enforce_rate_limit(
         settings,
         resources.redis_cache,

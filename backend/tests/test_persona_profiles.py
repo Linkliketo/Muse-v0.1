@@ -6,7 +6,11 @@ from pathlib import Path
 
 import httpx
 
+from sqlalchemy import func, select
+
 from app.core.config import Settings
+from app.models.entities import Session
+from tests.conftest import StubConsentAsr
 from tests.helpers import (
     JPG_BYTES,
     MP3_BYTES,
@@ -18,6 +22,7 @@ from tests.helpers import (
     create_profile,
     profile_files,
     register_user,
+    verify_profile_consent,
 )
 
 
@@ -240,3 +245,39 @@ async def test_profile_endpoints_require_auth(api_client: httpx.AsyncClient) -> 
     assert response.json()["code"] == "AUTH_REQUIRED"
     media = await api_client.get("/api/v1/media/00000000-0000-4000-8000-000000000000/play")
     assert media.status_code == 401
+
+
+async def test_delete_profile_with_dependent_session_deletes_session_and_files(
+    api_client: httpx.AsyncClient,
+    api_settings: Settings,
+    db_session,
+    stub_asr: StubConsentAsr,
+) -> None:
+    headers, _ = await register_user(api_client, email="sessiondel@example.com")
+    profile = await create_profile(api_client, headers)
+    await verify_profile_consent(api_client, headers, profile["id"])
+    session_resp = await api_client.post(
+        "/api/v1/sessions",
+        headers=headers,
+        json={
+            "persona_profile_id": profile["id"],
+            "interaction_mode": "voice_direct",
+            "delivery_type": "turn_mp4",
+        },
+    )
+    assert session_resp.status_code == 201
+    session_id = session_resp.json()["data"]["id"]
+
+    # Regression for P1: FK RESTRICT on sessions used to raise 500.
+    deleted = await api_client.delete(
+        f"/api/v1/persona-profiles/{profile['id']}", headers=headers
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["data"]["deleted"] is True
+    assert not (api_settings.upload_dir / profile["portrait_file_key"]).exists()
+
+    remaining = await db_session.scalar(
+        select(func.count()).select_from(Session).where(Session.persona_profile_id == profile["id"])
+    )
+    assert remaining == 0
+    assert await db_session.get(Session, session_id) is None

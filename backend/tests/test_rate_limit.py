@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.rate_limit import enforce_rate_limit
+from tests.helpers import create_profile, register_user
 
 
 class FakeRedis:
@@ -104,3 +105,25 @@ async def _register(client: httpx.AsyncClient) -> tuple[dict, dict]:
     assert response.status_code == 201
     data = response.json()["data"]
     return {"Authorization": f"Bearer {data['access_token']}"}, data
+
+
+async def test_consent_start_is_rate_limited(
+    api_client: httpx.AsyncClient, api_app: FastAPI
+) -> None:
+    api_app.state.resources.redis_cache = FakeRedis()
+    settings: Settings = api_app.state.settings
+    settings.rate_limit_enabled = True
+    settings.register_ip_limit_per_minute = 100
+    settings.login_ip_limit_per_minute = 100
+    settings.login_account_limit_per_minute = 100
+    settings.consent_start_limit_per_minute = 1
+    settings.consent_verify_limit_per_minute = 100
+
+    headers, _ = await register_user(api_client, email="startlimit@example.com")
+    profile = await create_profile(api_client, headers)
+    url = f"/api/v1/persona-profiles/{profile['id']}/voice-consent/start"
+    first = await api_client.post(url, headers=headers)
+    assert first.status_code == 200
+    second = await api_client.post(url, headers=headers)
+    assert second.status_code == 429
+    assert second.json()["code"] == "AUTH_RATE_LIMITED"

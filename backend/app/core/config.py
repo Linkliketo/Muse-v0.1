@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     login_ip_limit_per_minute: int = 10
     login_account_limit_per_minute: int = 5
     register_ip_limit_per_minute: int = 10
+    consent_start_limit_per_minute: int = 10
     consent_verify_limit_per_minute: int = 10
     trusted_proxy_ips: str = ""
 

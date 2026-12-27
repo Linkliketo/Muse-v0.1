@@ -275,3 +275,24 @@ async def test_consent_asr_client_ignores_environment_proxy() -> None:
         assert client._client._trust_env is False
     finally:
         await client.aclose()
+
+
+async def test_non_owner_invalid_audio_still_returns_404(
+    api_client: httpx.AsyncClient,
+) -> None:
+    alice_headers, _ = await register_user(api_client, email="alice-own@example.com")
+    bob_headers, _ = await register_user(api_client, email="bob-own@example.com")
+    profile = await create_profile(api_client, alice_headers)
+    start = await _start(api_client, alice_headers, profile["id"])
+
+    # P2-1: ownership check happens before reading/validating uploaded audio.
+    response = await _verify(
+        api_client,
+        bob_headers,
+        profile["id"],
+        start["challenge_id"],
+        audio=b"not-audio",
+        filename="x.wav",
+    )
+    assert response.status_code == 404
+    assert response.json()["code"] == "RESOURCE_NOT_FOUND"

@@ -11,7 +11,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.ids import new_uuid
 from app.core.time import as_utc, utcnow
 from app.core.validation import validate_media_asset_type
-from app.models.entities import MediaAsset, PersonaProfile, User, VoiceConsentChallenge
+from app.models.entities import MediaAsset, PersonaProfile, Session, User, VoiceConsentChallenge
 from app.schemas.persona import PersonaProfileOut
 from app.services.storage import StorageService
 
@@ -163,6 +163,10 @@ async def delete_persona_profile(
     ).all()
     file_keys = [a.file_key for a in assets] + [profile.portrait_file_key, profile.ref_audio_file_key]
 
+    # Delete dependent rows in one transaction before the profile: MySQL FK
+    # fk_sessions_persona_profile_id is RESTRICT, so leaving sessions would
+    # raise IntegrityError (HTTP 500). M2/M3 may switch to soft-delete later.
+    await db.execute(delete(Session).where(Session.persona_profile_id == profile.id))
     await db.execute(
         delete(VoiceConsentChallenge).where(VoiceConsentChallenge.persona_profile_id == profile.id)
     )

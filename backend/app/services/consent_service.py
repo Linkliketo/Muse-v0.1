@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 CHALLENGE_TEMPLATES = (
     "我确认授权使用本录音进行音色克隆，本次随机校验码为 {code}。",
     "我同意将这段声音用于角色音色克隆，校验数字是 {code}。",
-    "本人已知悉并同意音色克隆授权，本次校验码为 {code}。",
+    "我确认同意使用本录音进行角色音色克隆，本次校验码为 {code}。",
 )
 
 REDIS_KEY_PREFIX = "voice_consent:"
