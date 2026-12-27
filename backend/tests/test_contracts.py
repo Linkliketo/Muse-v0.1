@@ -72,6 +72,8 @@ def test_ws_messages_schema_valid_and_accepts_contract_messages() -> None:
         {"type": "session.interrupt", "reason": "user_barge_in"},
         {"type": "session.ping", "client_time_ms": 1000},
         {"type": "session.ready", "session_id": "00000000-0000-0000-0000-000000000001"},
+        {"type": "session.pong", "client_time_ms": 1000},
+        {"type": "session.pong"},
         {"type": "reply.start", "reply_id": "reply-1"},
         {"type": "reply.text_delta", "reply_id": "reply-1", "delta": "你好", "is_final": False},
         {"type": "reply.interrupted", "reply_id": "reply-1"},
@@ -86,6 +88,8 @@ def test_ws_messages_schema_valid_and_accepts_contract_messages() -> None:
         {"type": "session.start", "sample_rate": 8000},
         {"type": "reply.done", "reply_id": "reply-1"},
         {"type": "reply.text_delta", "reply_id": "reply-1", "delta": "x"},
+        {"type": "session.pong", "client_time_ms": -1},
+        {"type": "session.pong", "extra": True},
     ]
     for message in invalid_messages:
         assert list(validator.iter_errors(message)), message

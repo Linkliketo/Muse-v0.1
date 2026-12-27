@@ -8,6 +8,7 @@
     {"$ref": "#/$defs/session_interrupt"},
     {"$ref": "#/$defs/session_ping"},
     {"$ref": "#/$defs/session_ready"},
+    {"$ref": "#/$defs/session_pong"},
     {"$ref": "#/$defs/reply_start"},
     {"$ref": "#/$defs/reply_text_delta"},
     {"$ref": "#/$defs/reply_interrupted"},
@@ -71,6 +72,20 @@
       "properties": {
         "type": {"const": "session.ready"},
         "session_id": {"type": "string", "format": "uuid"}
+      }
+    },
+    "session_pong": {
+      "title": "S -> C session.pong",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {"const": "session.pong"},
+        "client_time_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Echo of the client_time_ms value from the corresponding session.ping (server does not substitute its own clock)."
+        }
       }
     },
     "reply_start": {

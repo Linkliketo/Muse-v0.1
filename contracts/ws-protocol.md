@@ -63,13 +63,14 @@
 | --- | --- | --- | --- |
 | `session.start` | `type`, `sample_rate` (const `16000`) | `persona_profile_id` (uuid，缺省沿用会话创建值) | 首条消息，初始化流式会话 |
 | `session.interrupt` | `type` | `reason` (`"user_barge_in"`) | 用户点击打断或前端检测插话，要求停止当前回复 |
-| `session.ping` | `type`, `client_time_ms` (int ≥ 0) | — | 心跳保活，服务端回 `session.pong` |
+| `session.ping` | `type`, `client_time_ms` (int ≥ 0) | — | 心跳保活，服务端回 `session.pong`（回显同一个 `client_time_ms`） |
 
 ### 3.2 服务端 → 客户端
 
 | `type` | 必填字段 | 可选字段 | 说明 |
 | --- | --- | --- | --- |
 | `session.ready` | `type`, `session_id` | — | 初始化完成，可开始推音频 |
+| `session.pong` | `type` | `client_time_ms` (int ≥ 0) | 回应 `session.ping`：原样回显请求中的 `client_time_ms`（服务端不替换为自己的时钟；若请求缺失该字段则省略） |
 | `reply.start` | `type`, `reply_id` | — | 新一轮数字人回复开始 |
 | `reply.text_delta` | `type`, `reply_id`, `delta`, `is_final` | — | **只读旁路字幕**，不参与模型主链路；`is_final=true` 表示本轮文字结束 |
 | `reply.interrupted` | `type`, `reply_id` | — | 确认已打断，停止当前音频与画面队列 |

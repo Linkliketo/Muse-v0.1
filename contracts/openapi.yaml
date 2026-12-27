@@ -1307,6 +1307,8 @@ components:
               description: Free-form engine parameters configured by admins.
             request_timeout_ms:
               type: [object, 'null']
+              description: Object grouping stage timeouts; each sub-key value is an integer in milliseconds.
+              additionalProperties: false
               properties:
                 asr_ms: {type: integer, minimum: 1}
                 text_ms: {type: integer, minimum: 1}
