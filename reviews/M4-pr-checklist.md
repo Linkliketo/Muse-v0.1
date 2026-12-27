@@ -99,3 +99,22 @@
 3. 运行 `tests/e2e` 全量（M1 既有 7 条 + M4 新增）并记录输出。
 4. 人工走查：通行票并发/幂等/锁序、canAccess 规则、admin 鉴权/audit、合规标识、移动端 390×844 冒烟（Playwright，可用 frontend 脚本或自写只读测试）。
 5. 写出 `reviews/M4-review.md`（文件路径+行号+原因+严重级别+修改要求），通过 herdr 发 `[REVIEW]` 给作者与 captain；仅 `git add reviews tests/e2e` 提交。
+
+## 6. M4-06 软质压膜浮雕（Soft-Laminated Emboss）P0 验收清单（docs/design/soft-emboss-design.md §6）
+
+> 来源：2026-12-27 用户 P0 设计要求（commit `77680ee`）；优先级高于现有页面实现，M4 前端复审必须逐项核查，并与既有颜色/文案整改同时保留。
+
+- [ ] 全站所有矩形/圆角矩形/椭圆控件（按钮、chip/标签、Tab、输入框、文本域、select、开关、复选/单选、滑块、Alert/Toast/Modal 按钮、进度条等）**无 `border` 表达轮廓**（`border: 0` 或仅结构性 hairline 分隔，不用边框围合控件）；无 `backdrop-filter` 用于控件（无玻璃拟态/毛玻璃）。
+- [ ] 凸起控件具备**多层体积配方**（非单层弥散阴影）：外阴影右下 + 外高光左上 + inset 右下轻微暗/inset 左上亮边 + 低对比（2%–4% 明度）曲率渐变；使用统一 CSS 变量/工具类（`.soft-raised` 等），组件内不散写一套值。
+- [ ] 凹陷控件（输入框/文本域/select/槽体/选中项/按下态）：`inset` 左上压暗 + 右下提亮（深色主题低亮度），表面曲率反向；不再用外凸阴影。
+- [ ] 全局光源固定左上：凸起左上亮右下暗、凹陷反向；全站方向一致。
+- [ ] 状态反馈：默认凸起；hover 仅在 `@media (hover: hover)` 下轻抬（`translateY(-1px)` + 柔和投影增强）；`:active`/按下平滑转凹陷（`160–220ms cubic-bezier(0.22, 1, 0.36, 1)`，禁线性硬切/弹跳）；焦点为外围柔光环 `0 0 0 3px --emboss-ring` + 柔光扩散（保留 `:focus-visible`，不得恢复细描边）；`prefers-reduced-motion: reduce` 关闭位移/过渡；`forced-colors` 下保留系统 outline；禁用态降不透明度/近平面微凹且无 hover 动效。
+- [ ] 形态圆角：按钮/Tab/胶囊 9999px；卡片/弹窗 24px；输入框/气泡 14–16px；同屏凸起层级不超过两档（主按钮一档、chip/提示框更浅一档）；弹窗/浮层整体扁平同层 + 极轻曲面/克制外阴影，无悬浮卡片感；结构化内容卡片不用边框/重投影/毛玻璃。
+- [ ] 材质克制红线：无大面积黑影、无强渐变按钮（仅 2%–4% 曲率差）、无发光描边、无夸张 3D 斜面、无金属质感、无锐利浮雕线/硬切边。
+- [ ] 对比度：正文与控件文字 ≥ 4.5:1（浅色/深色两主题，主按钮文字符合 PRD）；`--emboss-surface` 与页面同色系不牺牲可读性。
+- [ ] 移动端 390×844：可交互控件命中区 **≥ 44×44px**（按钮/输入框高度 ≥44px，可点击 chip 用外层 padding/`::before` 扩大热区）；小屏外阴影模糊/偏移缩小约 30%–40%；`:active` 立即凹陷 + `touch-action: manipulation`；hover 动效仅 `hover: hover` 生效；输入框 `font-size ≥ 16px` 且 focus 光环不引起横向溢出；`100dvh` + `env(safe-area-inset-*)` 保留；底部操作区同层压膜无发光/重阴影；`overflow` 不裁剪柔光环；单元素 box-shadow ≤6 层；滚动列表不启用水滴/位移动画。
+- [ ] 竖屏 390×844 冒烟截图覆盖：首页、系列页、登录/注册、角色底档、授权核验、通行票兑换、账户、设置、管理端（模型+通行票）、工作台降级态、弹窗/Toast（截图可本地生成不入库，脚本复现）。
+- [ ] 保留此前颜色整改：无 `chip-green/red/amber/rose/lavender`、无红/绿语义色、hero 浅柔底 + 次级文字、无 AI 腔对举句、通行票文案无「码」字。
+- [ ] 前端修复验证：`npm run build`、`vitest`（含新增 emboss/颜色/文案/PassStatus/quota_config 测试）、clean build 无 Mock、真实 8000 联调（含按实际前端请求创建涌浪票 201、新票列表状态 `unused` 与筛选 200）。
+
+**审查执行方式**：静态扫描（`border`/`backdrop-filter`/`box-shadow` 层数/`chip-*`/红绿 hex/`@media (hover: hover)`/`prefers-reduced-motion`/`forced-colors`/`touch-action`/44px 命中）+ 样式 token 核对 + 用 Playwright 在 390×844 实测控件高度/对比度计算/横溢/焦点柔光环；对照截图与 `frontend/reports/M4-front.md` 证据。M4 最终 APPROVE 需同时满足 §6 清单与既有后端/契约/e2e 门禁。
