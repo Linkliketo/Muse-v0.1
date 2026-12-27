@@ -14,7 +14,7 @@ info:
     - Booleans use `is_` prefix; timestamps end with `_at` (UTC ISO-8601);
       durations carry unit suffixes (`_ms`, `_seconds`, `_hours`); enums use
       `*_type`; state columns use `status`.
-    - Data stores: MySQL 8 (default port 3306) via SQLAlchemy 2.0 async +
+    - Data stores: MySQL 5.7+ (default port 3306) via SQLAlchemy 2.0 async +
       aiomysql, Redis-Q (queue/locks, 6380) and Redis-C (cache/pubsub, 6381).
     - Realtime streaming uses WebSocket `/ws/v1/sessions/{session_id}`;
       frame format and JSON events are frozen in `contracts/ws-protocol.md`
@@ -42,7 +42,7 @@ paths:
       summary: Service health check (liveness + dependency reachability)
       description: |
         Always returns HTTP 200 while the API process is alive.
-        `data.status` is `ok` only when MySQL 8, Redis-Q and Redis-C are all
+        `data.status` is `ok` only when MySQL 5.7+, Redis-Q and Redis-C are all
         reachable, otherwise `degraded`. Connection strings and credentials are
         never returned.
       security: []

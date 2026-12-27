@@ -2,6 +2,15 @@
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.1.0 — 2026-12-27 (non-breaking doc update, MUSE-M0-CONTRACT-02)
+
+Approved by Muse-captain via herdr (server verified as MySQL 5.7.44, not 8.0):
+
+- `contracts/openapi.yaml` `info.description` and `GET /api/v1/health` description updated from `MySQL 8` to `MySQL 5.7+`.
+- Backend docs (`backend/README.md`) updated to `MySQL 5.7+` (server measured 5.7.44), documenting that MySQL 5.7 parses but does not enforce `CHECK` constraints, so M1 migrations must enforce enums/ranges/cross-field rules in the application layer while keeping explicitly named `ck_`/`pk_`/`fk_`/`uk_`/`idx_` constraints.
+- No REST path, method, field, status code, error code, WebSocket protocol or enum changed; contract stays **v0.1.0**.
+- Also note MUSE-M0-01 bug fix: `backend/app/resources.py` no longer passes PyMySQL-only `read_timeout`/`write_timeout` to `aiomysql.connect` (only `connect_timeout` + `charset=utf8mb4`), covered by `backend/tests/test_resources.py`.
+
 ## v0.1.0 — 2026-12-27 (non-breaking doc update, MUSE-M0-CONTRACT-01)
 
 Approved by Muse-captain via herdr (user instruction: replace PostgreSQL with MySQL 8):

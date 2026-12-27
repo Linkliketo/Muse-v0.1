@@ -1,4 +1,4 @@
-"""Long-lived async resources (MySQL 8 engine via aiomysql, Redis clients).
+"""Long-lived async resources (MySQL engine via aiomysql, Redis clients).
 
 Both engines/clients are lazy: creating them does not open a network connection,
 so the API process can boot and serve /api/v1/health even when infra is down.
@@ -24,13 +24,13 @@ class AppResources:
     def __init__(self, settings: Settings) -> None:
         timeout_s = settings.health_check_timeout_seconds
 
-        # aiomysql accepts integer second timeouts; asyncio.timeout in probes
-        # still enforces the precise millisecond budget.
+        # aiomysql.connect accepts connect_timeout (integer seconds) and charset;
+        # read_timeout/write_timeout are PyMySQL-only and must NOT be passed here
+        # (regression guarded by tests/test_resources.py). asyncio.timeout in the
+        # health probes still enforces the precise millisecond budget.
         connect_timeout_s = max(1, math.ceil(timeout_s))
         connect_args: dict[str, object] = {
             "connect_timeout": connect_timeout_s,
-            "read_timeout": connect_timeout_s,
-            "write_timeout": connect_timeout_s,
             "charset": "utf8mb4",
         }
         self.engine: AsyncEngine = create_async_engine(

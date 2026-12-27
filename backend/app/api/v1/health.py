@@ -1,4 +1,4 @@
-"""GET /api/v1/health: liveness plus MySQL 8 / Redis-Q / Redis-C reachability."""
+"""GET /api/v1/health: liveness plus MySQL / Redis-Q / Redis-C reachability."""
 
 from __future__ import annotations
 

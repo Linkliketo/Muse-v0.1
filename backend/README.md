@@ -1,7 +1,7 @@
 # Muse-v0.1 Backend（Muse-back 独占目录）
 
 FastAPI 业务后端（控制面）：认证与权限、模型门户、角色底档与音色授权核验、会话与配额、模型服务桥接、实时 WS 流式转发。
-技术栈：Python 3.12 + FastAPI + SQLAlchemy 2.0 async + aiomysql + Alembic + httpx + redis.asyncio + MySQL 8 + Redis-Q(6380)/Redis-C(6381)。（MUSE-M0-CONTRACT-01 起数据库由 PostgreSQL 切换为 MySQL 8，见 `contracts/CHANGELOG.md`。）
+技术栈：Python 3.12 + FastAPI + SQLAlchemy 2.0 async + aiomysql + Alembic + httpx + redis.asyncio + MySQL 5.7+（服务器实测 5.7.44）+ Redis-Q/Redis-C（用户环境端口经隧道为 16380/16381，默认 6380/6381）。（MUSE-M0-01 起数据库由 PostgreSQL 切换为 MySQL，见 `contracts/CHANGELOG.md`。）
 **本目录的 venv 不安装 PyTorch / CUDA，不直接加载模型。**
 
 ## 目录结构
@@ -10,7 +10,7 @@ FastAPI 业务后端（控制面）：认证与权限、模型门户、角色底
 backend/
 ├─ app/
 │  ├─ main.py            # FastAPI 入口、trace_id 中间件、统一错误信封
-│  ├─ resources.py       # MySQL 8 (aiomysql) engine / Redis-Q / Redis-C 长连接资源
+│  ├─ resources.py       # MySQL (aiomysql) engine / Redis-Q / Redis-C 长连接资源
 │  ├─ db.py              # SQLAlchemy DeclarativeBase（M1 起放 ORM 模型）
 │  ├─ core/config.py     # pydantic-settings 读取环境变量与根 .env（UTF-8）
 │  ├─ core/errors.py     # 错误码注册表与信封
@@ -65,7 +65,7 @@ Swagger UI：`http://127.0.0.1:8000/docs`。
 curl -i http://127.0.0.1:8000/api/v1/health
 ```
 
-- 进程存活即返回 HTTP 200；`data.status` 在 MySQL 8、Redis-Q、Redis-C 全部可达时为 `ok`，否则为 `degraded`。
+- 进程存活即返回 HTTP 200；`data.status` 在 MySQL、Redis-Q、Redis-C 全部可达时为 `ok`，否则为 `degraded`。
 - `data.db` / `data.redis.{queue,cache}` 给出 `status` 与 `latency_ms`；不返回连接串、主机、密码。
 - 数据库与 Redis 连接信息由根 `.env` 提供；真实服务器地址与账号待 captain 确认，不写进代码或 git。
 
@@ -88,10 +88,14 @@ cd /d/Sentiluna/Muse/Muse-v0.1/backend
 ```
 
 - 连接串来自 `.env` 的 `BACKEND_DATABASE_URL`（`alembic/env.py` 注入），`alembic.ini` 不含真实密码。
-- 目标数据库为 MySQL 8（InnoDB / utf8mb4，驱动 `aiomysql` + `cryptography` 以支持 MySQL 8 默认认证）。
-- M1 迁移使用 MySQL 8 等价实现，不写 PostgreSQL 专属语法：不用 JSONB（用 `JSON`）、不用 `gen_random_uuid()`（UUID 由后端生成 `UUID` 字符串存 `CHAR(36)`）、JSONB 数组长度校验等改用 MySQL 8.0.16+ 的 `CHECK` 约束或应用层校验。
-- 保留命名规范：复数 snake_case 表名、`id` UUID 主键、`<单数>_id` 外键、`is_` 布尔（`TINYINT(1)`）、`_at` 时间、`*_type` 枚举、`status` 状态、`pk_/fk_/uk_/ck_/idx_` 约束前缀、`VARCHAR(32)`+`CHECK`。
-- 连接信息待用户提供；未写入任何真实连接串。
+- 目标数据库为 **MySQL 5.7+**（用户服务器实测 **5.7.44**；InnoDB / utf8mb4，驱动 `aiomysql` + `cryptography`；本地经隧道访问，真实连接串只从根 `.env` 的 `BACKEND_DATABASE_URL` 读取）。
+- `aiomysql.connect` 仅接受 `connect_timeout`（整数秒）与 `charset` 等自身签名参数，**不得**传 PyMySQL 专属的 `read_timeout`/`write_timeout`（已修复并有 `tests/test_resources.py` 回归测试）。
+- **MySQL 5.7 重要限制：`CHECK` 约束只解析不强制执行**（8.0.16+ 才强制）。因此 M1 迁移：
+  - 仍显式命名所有约束（`pk_`/`fk_`/`uk_`/`ck_`/`idx_`），并在 ORM 模型/迁移保留 `VARCHAR(32)` + `CheckConstraint` 作为 schema 文档与未来升级 8.x 的兼容声明；
+  - 所有枚举、范围、跨字段一致性（如潮汐票时长 1-8760 小时、scope 与 allowed_targets 一致性、最后一个 admin 保护）**必须在应用层（Pydantic + 业务校验/事务）强制校验**，不能依赖数据库 CHECK 拦截；
+  - 不使用 PostgreSQL 专属语法：不用 JSONB（用 `JSON`）、不用 `gen_random_uuid()`（UUID 由后端生成 `str(uuid4())` 存 `CHAR(36)`）、不使用 PG 数组/部分索引。
+- 保留命名规范：复数 snake_case 表名、`id` UUID 主键、`<单数>_id` 外键、`is_` 布尔（`TINYINT(1)`）、`_at` 时间、`*_type` 枚举、`status` 状态、`pk_/fk_/uk_/ck_/idx_` 约束前缀。
+- 未写入任何真实连接串。
 
 ## 契约
 

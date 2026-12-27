@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     backend_port: int = 8000
     backend_cors_origins: str = "http://127.0.0.1:5173"
 
-    # --- MySQL 8 (SQLAlchemy 2.0 async + aiomysql, utf8mb4) ---
+    # --- MySQL (user server: 5.7.44; SQLAlchemy 2.0 async + aiomysql, utf8mb4) ---
     # Real connection info comes from .env (BACKEND_DATABASE_URL); never hardcode secrets.
     backend_database_url: str = (
         "mysql+aiomysql://muse@127.0.0.1:3306/muse?charset=utf8mb4"

@@ -117,21 +117,31 @@ INFO  [alembic.runtime.migration] Generating static SQL
 - `contracts/` 当前为草案，等待 captain 批准 + Muse-PR 三方一致性检查后冻结；冻结前可继续按反馈修订。
 - 提交使用 `.git/muse-git.lock` 互斥，仅 `git add backend/ contracts/`。
 
-## 6. MUSE-M0-CONTRACT-01 非破坏性变更（MySQL 8 切换）
+## 6. MUSE-M0-CONTRACT-01 非破坏性变更（数据库切换 PostgreSQL -> MySQL）
 
-Captain 批准后执行（用户指示以 MySQL 8 替代 PostgreSQL；不改任何 REST/WS 字段与路径）：
+Captain 批准后执行（用户指示以 MySQL 替代 PostgreSQL；不改任何 REST/WS 字段与路径）：
 
-- `contracts/openapi.yaml`：`info.description` 与 `/api/v1/health` 描述由 PostgreSQL 改为 MySQL 8；新增数据存储说明 bullet；`info.version` 保持 `0.1.0`；CRLF 换行保持，diff 仅 3 插入 1 删除。
+- `contracts/openapi.yaml`：`info.description` 与 `/api/v1/health` 描述由 PostgreSQL 改为 MySQL（后按 CONTRACT-02 统一为 MySQL 5.7+）；新增数据存储说明 bullet；`info.version` 保持 `0.1.0`；CRLF 换行保持，diff 仅 3 插入 1 删除。
 - `contracts/CHANGELOG.md`：新增 `v0.1.0 — non-breaking doc update (MUSE-M0-CONTRACT-01)` 记录 captain 批准与变更范围。
-- 后端驱动选定 **aiomysql**（纯 Python + PyMySQL，Windows 兼容稳妥），新增 `cryptography==44.0.0` 以支持 MySQL 8 默认 `caching_sha2_password` 认证；移除 `asyncpg`。
+- 后端驱动选定 **aiomysql**（纯 Python + PyMySQL，Windows 兼容稳妥），新增 `cryptography==44.0.0` 以支持 MySQL 默认 `caching_sha2_password` 认证；移除 `asyncpg`。
 - `backend/app/core/config.py`：默认 DSN 改为 `mysql+aiomysql://muse@127.0.0.1:3306/muse?charset=utf8mb4`（不含密码；真实连接信息待用户提供）。
 - `backend/app/resources.py`：aiomysql `connect_args` 使用整数秒 `connect_timeout`/`read_timeout`/`write_timeout` 与 `charset=utf8mb4`；健康探测仍由 `asyncio.timeout` 精确限时。
 - `backend/app/api/v1/health.py`：`_probe_postgres` 重命名为 `_probe_mysql`（查询仍为 `SELECT 1`，响应字段 `db`/`redis` 不变）。
-- `backend/alembic.ini`：占位 URL 改为 `mysql+aiomysql://muse@127.0.0.1:3306/muse?charset=utf8mb4`；M1 迁移将使用 MySQL 8 等价实现（`JSON` 代替 JSONB、应用生成 UUID 存 `CHAR(36)`、`CHECK` 按 MySQL 8.0.16+ 语法）。
-- `backend/tests/`：conftest 测试 DSN 与探针名同步；新增断言确保 openapi 文档使用 MySQL 8 且不含 PostgreSQL。
+- `backend/alembic.ini`：占位 URL 改为 `mysql+aiomysql://muse@127.0.0.1:3306/muse?charset=utf8mb4`；M1 迁移将使用 MySQL 5.7+ 等价实现（`JSON` 代替 JSONB、应用生成 UUID 存 `CHAR(36)`；MySQL 5.7 不强制 CHECK，需应用层校验）。
+- `backend/tests/`：conftest 测试 DSN 与探针名同步；新增断言确保 openapi 文档使用 MySQL 5.7+ 且不含 PostgreSQL。
 - 实测：`pytest` -> **11 passed**；设置 `BACKEND_DATABASE_URL=mysql+aiomysql://muse@127.0.0.1:3306/muse?charset=utf8mb4` 启动 uvicorn，`GET /api/v1/health` 返回 HTTP 200（`status=degraded`，本机无 MySQL/Redis 实例）。
 - 待 captain/用户：根 `.env` 与 `.env.example`（captain 所有）仍为旧 `postgresql+asyncpg://...:5432` 连接串，在连接信息确定后需同步替换为 `mysql+aiomysql://...:3306/...`，否则后端启动时读取旧 URL 会因缺少 asyncpg 驱动失败。
 
-## 7. 下一步（M1，待派单）
+## 7. BUG 修复：aiomysql connect_args（MUSE-M0-01）
+
+- 现象：用户阿里云 MySQL 已通过隧道 `127.0.0.1:13306` 可连通，但 `GET /api/v1/health` 返回 `db=down`。
+- 根因复现：`backend/app/resources.py` 的 `connect_args` 传入 `read_timeout`/`write_timeout`，而 `aiomysql.connect` 签名无此二参数（仅 PyMySQL 支持），连接直接抛 `TypeError: connect() got an unexpected keyword argument 'read_timeout'`，健康探测吞异常返回 `down`。
+- 修复：移除 `read_timeout`/`write_timeout`，仅保留 `connect_timeout`（整数秒）与 `charset=utf8mb4`；在 `resources.py` 注释标明限制。
+- 回归测试：新增 `backend/tests/test_resources.py`，monkeypatch 捕获传给 `create_async_engine` 的 `connect_args`，断言所有键均属于 `inspect.signature(aiomysql.connect).parameters`，且不含 `read_timeout`/`write_timeout`。
+- 数据库版本更正：用户服务器为 **MySQL 5.7.44（非 8.0）**，`CHECK` 约束不强制执行。README 已记录：M1 迁移保留显式约束命名与 `CheckConstraint` 声明作为文档/未来兼容，但枚举、范围、跨字段一致性必须在应用层强制校验。
+- 契约同步：MUSE-M0-CONTRACT-02（captain 批准）已将 `contracts/openapi.yaml` 的 datastore 描述与 backend 文档统一为 `MySQL 5.7+`（服务器实测 5.7.44），CHANGELOG 已记录；字段/路径未变，版本仍 `0.1.0`。
+- 实测：修复后 `pytest` 12 passed；读取根 `.env`（不提交）直连 `SELECT VERSION()` 返回 `5.7.44`；在 127.0.0.1:8010 启动服务后 `GET /api/v1/health` 返回 `200`，`data.status=ok`，`db.status=ok`，`redis.status=ok`（queue/cache 均 ok）。
+
+## 8. 下一步（M1，待派单）
 
 认证（Argon2 + JWT + refresh 轮换 + 限流）、模型种子与 `GET /models` 准入计算、`persona_profiles` CRUD（multipart 魔术字节校验、大小限制、路径遍历防护、STORAGE_ROOT 存储、IDOR 404）、voice-consent start/verify（独立 ASR 接口，不污染后端 venv）、`canAccess` 权限与通行票核心逻辑、用户隔离自动化测试。

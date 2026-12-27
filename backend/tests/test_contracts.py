@@ -48,10 +48,11 @@ def test_openapi_covers_required_contract_paths() -> None:
         assert method in paths[path], f"missing {method.upper()} {path}"
 
 
-def test_openapi_datastore_docs_use_mysql8() -> None:
+def test_openapi_datastore_docs_use_mysql57plus() -> None:
     spec = _load_openapi()
     description = spec["info"]["description"]
-    assert "MySQL 8" in description
+    assert "MySQL 5.7+" in description
+    assert "MySQL 8" not in description
     assert "PostgreSQL" not in description
     assert "PostgreSQL" not in spec["paths"]["/api/v1/health"]["get"]["description"]
 
