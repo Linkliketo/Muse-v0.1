@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import time
+
 import httpx
+from sqlalchemy import select
+
+from app.models.entities import User
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 JPG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 32
@@ -70,3 +75,52 @@ async def verify_profile_consent(
     )
     assert verify.status_code == 200, verify.text
     return verify.json()["data"]
+
+
+async def promote_to_admin(db_session, email: str) -> None:
+    user = await db_session.scalar(select(User).where(User.email == email.strip().lower()))
+    assert user is not None
+    user.role = "admin"
+    await db_session.commit()
+
+
+class FakeRedis:
+    """In-memory Redis-C stand-in (INCR/EXPIRE/TTL/GET/SET/DELETE)."""
+
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+        self.ttls: dict[str, int] = {}
+        self.values: dict[str, str] = {}
+
+    async def incr(self, key: str) -> int:
+        self.counts[key] = self.counts.get(key, 0) + 1
+        return self.counts[key]
+
+    async def expire(self, key: str, ttl: int) -> bool:
+        self.ttls[key] = ttl
+        return True
+
+    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
+        self.values[key] = value
+        if ex is not None:
+            self.ttls[key] = ex
+        return True
+
+    async def get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+    async def ttl(self, key: str) -> int:
+        if key in self.values or key in self.counts:
+            return self.ttls.get(key, -1)
+        return -2
+
+    async def delete(self, key: str) -> int:
+        removed = False
+        for store in (self.counts, self.values, self.ttls):
+            if key in store:
+                del store[key]
+                removed = True
+        return 1 if removed else 0
+
+    async def aclose(self) -> None:
+        return None

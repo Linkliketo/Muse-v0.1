@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth, health, media, models, persona_profiles, sessions, voice_consent
+from app.api.v1 import (
+    account,
+    admin,
+    auth,
+    health,
+    media,
+    models,
+    passes,
+    persona_profiles,
+    series,
+    sessions,
+    voice_consent,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -15,3 +27,7 @@ api_router.include_router(persona_profiles.router)
 api_router.include_router(voice_consent.router)
 api_router.include_router(sessions.router)
 api_router.include_router(media.router)
+api_router.include_router(passes.router)
+api_router.include_router(account.router)
+api_router.include_router(series.router)
+api_router.include_router(admin.router)

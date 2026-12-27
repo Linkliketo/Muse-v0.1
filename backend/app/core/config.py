@@ -61,6 +61,17 @@ class Settings(BaseSettings):
     voice_consent_max_attempts: int = 5
     consent_asr_timeout_seconds: float = 30.0
 
+    # --- Bootstrap admin (created at startup if missing; never logged) ---
+    bootstrap_admin_email: str = ""
+    bootstrap_admin_password: str = ""
+
+    # --- M4: passes / series subscribe / public links ---
+    public_web_base_url: str = "http://127.0.0.1:5173"
+    pass_rate_limit_per_minute: int = 5
+    pass_failure_lock_threshold: int = 10
+    pass_failure_lock_seconds: int = 1800
+    subscribe_ip_limit_per_minute: int = 20
+
     # --- Auth (used from M1 onwards) ---
     jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"

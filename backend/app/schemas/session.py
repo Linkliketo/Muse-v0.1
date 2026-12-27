@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
-from pydantic import UUID4
+from pydantic import UUID4, BaseModel
+
+from app.core.constants import AI_GENERATED, NON_COMMERCIAL_NOTICE
 
 
 class SessionCreateRequest(BaseModel):
@@ -26,3 +27,5 @@ class SessionCreated(BaseModel):
     ws_path: str | None
     locale: str
     created_at: datetime
+    is_ai_generated: bool = AI_GENERATED
+    non_commercial_notice: str = NON_COMMERCIAL_NOTICE

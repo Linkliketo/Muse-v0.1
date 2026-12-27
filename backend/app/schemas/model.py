@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel
+
+from app.core.constants import AI_GENERATED, NON_COMMERCIAL_NOTICE
 
 
 class ModelSummaryOut(BaseModel):
@@ -35,3 +38,12 @@ class ModelSummaryOut(BaseModel):
     render_mode: str = "video_mp4"
     can_use_now: bool
     required_action: Literal["none", "login", "redeem_pass", "maintenance", "coming_soon"]
+    is_ai_generated: bool = AI_GENERATED
+    non_commercial_notice: str = NON_COMMERCIAL_NOTICE
+
+
+class AdminModelOut(ModelSummaryOut):
+    engine_config: dict[str, Any] | None = None
+    request_timeout_ms: dict[str, Any] | None = None
+    created_at: datetime
+    updated_at: datetime

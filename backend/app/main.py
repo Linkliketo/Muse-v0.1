@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ from app.core.errors import (
     set_trace_id,
 )
 from app.resources import AppResources
+from app.services.bootstrap_service import ensure_bootstrap_admin
 from app.services.consent_asr import HttpConsentAsrClient
 from app.services.storage import StorageService
 
@@ -45,6 +47,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings.consent_asr_timeout_seconds,
         )
         app.state.consent_verifier = consent_verifier
+        # Startup bootstrap admin (idempotent; invalid/missing config or DB down
+        # only logs a warning and never blocks the API from starting).
+        try:
+            async with asyncio.timeout(8):
+                async with app.state.resources.session_factory() as bootstrap_session:
+                    await ensure_bootstrap_admin(bootstrap_session, resolved_settings)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("bootstrap admin step skipped: %s", type(exc).__name__)
         try:
             yield
         finally:

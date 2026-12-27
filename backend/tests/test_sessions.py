@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import ModelVersion
@@ -114,7 +115,7 @@ async def test_pass_required_and_maintenance_models_block_sessions(
         "/api/v1/sessions", headers=headers, json=await _session_body(profile["id"])
     )
     assert pass_required.status_code == 403
-    assert pass_required.json()["code"] == "ENTITLEMENT_REQUIRED"
+    assert pass_required.json()["code"] == "PASS_REQUIRED"
 
     model.access_type = "free"
     model.status = "maintenance"
@@ -147,3 +148,23 @@ async def test_session_requires_auth_and_valid_payload(api_client: httpx.AsyncCl
     )
     assert bad.status_code == 422
     assert bad.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_sessions_returns_503_model_unavailable_when_no_routable_model(
+    api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    stub_asr: StubConsentAsr,
+) -> None:
+    headers, _ = await register_user(api_client, email="gate7@example.com")
+    profile = await create_profile(api_client, headers)
+    await verify_profile_consent(api_client, headers, profile["id"])
+    models = (await db_session.scalars(select(ModelVersion))).all()
+    for model in models:
+        model.status = "archived"
+    await db_session.commit()
+
+    response = await api_client.post(
+        "/api/v1/sessions", headers=headers, json=await _session_body(profile["id"])
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == "MODEL_UNAVAILABLE"

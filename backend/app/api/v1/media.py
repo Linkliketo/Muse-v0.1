@@ -17,6 +17,11 @@ from app.services.storage import StorageService
 
 router = APIRouter(prefix="/media", tags=["media"])
 
+AI_LABEL_HEADERS = {
+    "X-AI-Generated": "true",
+    "X-Non-Commercial": "true",
+}
+
 
 class InvalidRange(ValueError):
     pass
@@ -78,6 +83,7 @@ async def play_media(
             "Content-Range": f"bytes {start}-{end}/{size}",
             "Content-Length": str(length),
             "Accept-Ranges": "bytes",
+            **AI_LABEL_HEADERS,
         }
         return StreamingResponse(
             storage.iter_range(path, start=start, length=length),
@@ -91,11 +97,11 @@ async def play_media(
             content=b"",
             status_code=200,
             media_type=asset.mime_type,
-            headers={"Accept-Ranges": "bytes", "Content-Length": "0"},
+            headers={"Accept-Ranges": "bytes", "Content-Length": "0", **AI_LABEL_HEADERS},
         )
     return StreamingResponse(
         storage.iter_range(path, start=0, length=size),
         status_code=200,
         media_type=asset.mime_type,
-        headers={"Accept-Ranges": "bytes", "Content-Length": str(size)},
+        headers={"Accept-Ranges": "bytes", "Content-Length": str(size), **AI_LABEL_HEADERS},
     )

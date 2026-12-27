@@ -93,6 +93,28 @@ export PYTHONIOENCODING=utf-8
 授权核验：`POST {MODEL_BRIDGE_BASE_URL}/v1/verify-consent`（见 `contracts/internal-model-api.md`）；18091 未就绪或超时返回 `503 MODEL_UNAVAILABLE`，不阻塞页面、不消耗/作废挑战（可重试）。
 会话闸门：当前种子模型 `muse-rivus` 默认 `free`；`pass_required` 在 M4 资格表落地前返回 `403 ENTITLEMENT_REQUIRED`（预留）。
 
+## M4 已实现接口（contract v0.2.0）
+
+- 通行票（PRD Ch8）：
+  - `POST /api/v1/passes/preview`（仅登录用户；未登录/无效 token -> 401 `PASS_LOGIN_REQUIRED`；只返回适用模型、时长、每日额度等最小字段，绝不返回批次/备注/人数；隐藏 draft/internal 模型名）。
+  - `POST /api/v1/passes/redeem`（必需请求头 `Idempotency-Key`；单事务固定锁序 `passes ... FOR UPDATE` -> 校验 -> 插入 `pass_redemptions`/`entitlements` -> `activated_count+1`；同用户+同 key 幂等重放 `is_replayed=true`；双唯一约束兜底）。
+  - 限流：preview/redeem 共用每账号 5 次/分钟（Redis-C），连续失败 10 次锁 30 分钟（`PASS_*` 错误码：404/409/410/403）。
+- 账户：`GET /api/v1/account/summary`（用户与角色、独立资格卡列表含计算状态 active/expired/revoked、当日用量、模型可达性）。
+- 系列订阅：`POST /api/v1/series/{slug}/subscribe`（公开、幂等、按 IP 限流，不返回 `unsubscribe_token`）。
+- 管理员（仅 `role=admin`，非 admin 403 `AUTH_FORBIDDEN`）：
+  - `GET /api/v1/admin/models`、`GET/PATCH /api/v1/admin/models/{id}`（上下线状态、`access_type`、`is_download_allowed`、`engine_config`、免费配额；仅传 `reason` 返回 400 `VALIDATION_ERROR`；无实际变更不写审计；每次实际变更写 `audit_logs`）。
+  - `POST /api/v1/admin/passes`（生成批次与通行票：潮汐票 `duration_hours` 1..8760 必填；默认潮汐 unlimited=true/并发3、涌浪时长168/并发1；明文与 `invite_url` 仅创建响应返回一次，列表只返回 `masked_pass`；写 `audit_logs`）。
+  - `GET /api/v1/admin/passes`（按批次/票种/状态过滤 + 分页，仅掩码）、`GET /api/v1/admin/passes/batches`（含激活计数）。
+- `POST /api/v1/sessions` 已接入 `canAccess`：免费/通行票模式、资格快照、范围覆盖、多资格取最优（潮汐直达/不限量跳过日配额；涌浪按 `daily_turns` 最高、平额最早到期；不叠加）、`PASS_REQUIRED`/`ENTITLEMENT_EXPIRED`/`QUOTA_EXCEEDED`；`maintenance/draft/internal/archived` 状态门禁优先且 `unrestricted` 不能绕过；模型不可用返回 503 `MODEL_UNAVAILABLE`。
+- 合规/AI 标识：`ModelSummary`、`SessionCreated`、`AdminModel` 均返回 `is_ai_generated=true` 与 `non_commercial_notice`；媒体播放响应头附 `X-AI-Generated: true`、`X-Non-Commercial: true`；默认 `is_download_allowed=false`；无任何支付/充值逻辑。
+- 五个 Sentiluna 系列（Mirror/Muse/Mind/Sense/World）均为 `status=released`、`access_type=free`、`is_guest_allowed=true`、`is_download_allowed=false`，各绑定一个 `*-rivus v0.1.0` 模型（`featured_version_id` 指向）；Muse 为 `is_mock=false`（真实引擎接入位），其余四个为 `is_mock=true`/`adapter_type=mock` 占位；`GET /models` 公开可访问，访客对五个模型均 `can_use_now=true`。
+
+### 管理员账号
+
+- 启动引导：设置根 `.env` 的 `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`（有效邮箱格式；密码 8+ 位含字母数字）。启动时若该邮箱不存在则创建 `role=admin` 用户；已存在不覆盖；配置非法或 DB 不可达只记 warning，不阻塞启动。
+- 运维 CLI：`.venv/Scripts/python.exe -m app.cli create-admin --email admin@sentiluna.dev --password '<strong-password>' --nickname Admin`（创建或提升为 admin，需有效邮箱格式与强密码；密码仅通过参数/环境提供，不入库明文/仓库）。
+- 联调环境管理员账号（密码通过 herdr 告知）：`admin@sentiluna.dev`、`admin-demo@example.com`（均为 role=admin；共享服务器数据库，联调测试请使用唯一前缀账号避免污染）。
+
 ## 数据库迁移（Alembic）
 
 ```bash
@@ -112,6 +134,7 @@ cd /d/Sentiluna/Muse/Muse-v0.1/backend
 - 部署可移植性：数据库/Redis/存储/模型地址/JWT 密钥全部来自环境变量或 `.env`（同时支持 `backend/.env` 与仓库根 `.env`，根 `.env` 优先）；代码内无本地绝对路径、无隧道专用配置。服务器部署只需拷贝 `backend/`（不含 `.venv`），在服务器侧生成独立 `.env`（本机 MySQL `127.0.0.1:3306`、Redis `6380/6381`），单 worker 启动：`.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18100`（服务器 8000 为既有 camera-service，禁止占用）。
 
 M1 迁移 `alembic/versions/20261227_0001_m1_core.py` 创建 `users`、`auth_sessions`、`model_series`、`model_versions`、`persona_profiles`、`media_assets`、`voice_consent_challenges`、`sessions`，并预置 5 个系列（Mirror/Muse/Mind/Sense/World，tagline 按 PRD §2.2）与 Muse 模型 `muse-rivus v0.1.0`（voice_direct、free、trial、2D video）。
+M4 迁移 `20261227_0002_m4_passes.py` 创建 `pass_batches`、`passes`、`pass_redemptions`、`entitlements`、`quota_usage_daily`、`email_subscriptions`、`audit_logs`；`20261227_0003_release_series_models.py` 发布 5 个系列模型并更新 `featured_version_id`。
 MySQL 5.7 不强制执行 CHECK：所有枚举/范围/一致性由 `backend/app/core/validation.py` + Pydantic 校验（`tests/test_validation.py` 覆盖），CHECK 仅保留显式命名作为文档与升级 8.x 兼容。
 
 ## 契约

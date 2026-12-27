@@ -97,3 +97,28 @@ async def get_current_user_any_token(
     if not token:
         raise AppError(401, ErrorCode.AUTH_REQUIRED, "authentication required")
     return await _user_from_token(db, settings, token)
+
+
+async def get_pass_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> User:
+    """Pass endpoints: any missing/invalid auth returns 401 PASS_LOGIN_REQUIRED."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise AppError(401, ErrorCode.PASS_LOGIN_REQUIRED, "login required to use passes")
+    try:
+        return await _user_from_token(db, settings, credentials.credentials)
+    except AppError as exc:
+        if exc.status_code == 401:
+            raise AppError(
+                401, ErrorCode.PASS_LOGIN_REQUIRED, "login required to use passes"
+            ) from exc
+        raise
+
+
+async def get_admin_user(user: User = Depends(get_current_user)) -> User:
+    if user.role != "admin":
+        raise AppError(403, ErrorCode.AUTH_FORBIDDEN, "admin access required")
+    return user

@@ -22,6 +22,7 @@ def test_openapi_is_valid_3_1() -> None:
     spec = _load_openapi()
     validate_openapi(spec)
     assert spec["openapi"].startswith("3.1")
+    assert spec["info"]["version"] == "0.2.0"
 
 
 def test_openapi_covers_required_contract_paths() -> None:
@@ -41,7 +42,15 @@ def test_openapi_covers_required_contract_paths() -> None:
         ("post", "/api/v1/sessions"),
         ("post", "/api/v1/sessions/{id}/turn-mp4"),
         ("get", "/api/v1/admin/models"),
+        ("get", "/api/v1/admin/models/{id}"),
         ("patch", "/api/v1/admin/models/{id}"),
+        ("post", "/api/v1/passes/preview"),
+        ("post", "/api/v1/passes/redeem"),
+        ("get", "/api/v1/account/summary"),
+        ("post", "/api/v1/series/{slug}/subscribe"),
+        ("get", "/api/v1/admin/passes"),
+        ("post", "/api/v1/admin/passes"),
+        ("get", "/api/v1/admin/passes/batches"),
     ]
     for method, path in required:
         assert path in paths, f"missing path {path}"
@@ -55,6 +64,34 @@ def test_openapi_datastore_docs_use_mysql57plus() -> None:
     assert "MySQL 8" not in description
     assert "PostgreSQL" not in description
     assert "PostgreSQL" not in spec["paths"]["/api/v1/health"]["get"]["description"]
+
+
+def test_openapi_v020_additions() -> None:
+    schemas = _load_openapi()["components"]["schemas"]
+    for schema_name in ("ModelSummary", "SessionCreated", "TurnMp4Response"):
+        required = schemas[schema_name]["required"]
+        assert "is_ai_generated" in required
+        assert "non_commercial_notice" in required
+    assert sorted(schemas["QuotaConfig"]["required"]) == [
+        "daily_turns",
+        "daily_video_seconds",
+        "max_concurrency",
+    ]
+    assert schemas["PassTicketType"]["enum"] == ["tide_pass", "swell_pass"]
+    assert schemas["PassScopeType"]["enum"] == ["restricted", "unrestricted"]
+    assert "reason" in schemas["AdminModelPatchRequest"]["properties"]
+    error_codes = schemas["ErrorResponse"]["properties"]["code"]["enum"]
+    for code in (
+        "PASS_LOGIN_REQUIRED",
+        "PASS_NOT_FOUND",
+        "PASS_ALREADY_REDEEMED",
+        "PASS_EXPIRED",
+        "PASS_EXHAUSTED",
+        "PASS_REVOKED",
+        "PASS_REQUIRED",
+        "QUOTA_EXCEEDED",
+    ):
+        assert code in error_codes
 
 
 def test_openapi_enums_and_naming_constraints() -> None:

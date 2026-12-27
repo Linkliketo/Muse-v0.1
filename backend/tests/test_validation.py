@@ -8,6 +8,11 @@ from pydantic import ValidationError
 from app.core.errors import AppError
 from app.core.validation import (
     validate_access_type,
+    validate_allowed_targets,
+    validate_pass_duration_hours,
+    validate_pass_scope_type,
+    validate_pass_status,
+    validate_pass_ticket_type,
     validate_challenge_status,
     validate_delivery_type,
     validate_delivery_types,
@@ -201,3 +206,70 @@ def test_storage_blocks_path_traversal(tmp_path) -> None:
         storage.resolve_key("/etc/passwd")
     with pytest.raises(ValueError):
         storage.resolve_key("")
+
+
+def test_pass_validators_and_scope_consistency() -> None:
+    assert validate_pass_ticket_type("tide_pass") == "tide_pass"
+    assert validate_pass_scope_type("restricted") == "restricted"
+    assert validate_pass_status("unused") == "unused"
+    with pytest.raises(AppError):
+        validate_pass_ticket_type("weekly_pass")
+    with pytest.raises(AppError):
+        validate_pass_scope_type("global")
+
+    assert validate_allowed_targets("restricted", ["series:muse", "model:muse-rivus"]) == [
+        "series:muse",
+        "model:muse-rivus",
+    ]
+    assert validate_allowed_targets("restricted", ["series:muse", "series:muse"]) == [
+        "series:muse"
+    ]
+    assert validate_allowed_targets("unrestricted", []) == []
+    for scope, targets in (
+        ("restricted", []),
+        ("unrestricted", ["series:muse"]),
+        ("restricted", ["bad-target"]),
+        ("restricted", ["model:UPPER"]),
+    ):
+        with pytest.raises(AppError):
+            validate_allowed_targets(scope, targets)
+
+    # Tide pass: duration required in 1..8760 (never perpetual).
+    assert validate_pass_duration_hours("tide_pass", 1) == 1
+    assert validate_pass_duration_hours("tide_pass", 8760) == 8760
+    for invalid in (None, 0, 8761):
+        with pytest.raises(AppError):
+            validate_pass_duration_hours("tide_pass", invalid)
+    assert validate_pass_duration_hours("swell_pass", None) == 168
+    assert validate_pass_duration_hours("swell_pass", 24) == 24
+    with pytest.raises(AppError):
+        validate_pass_duration_hours("swell_pass", 8761)
+
+
+def test_pass_code_generation_masking_and_hashing() -> None:
+    import re
+
+    from app.services.pass_codes import (
+        generate_pass_plain,
+        hash_pass_plain,
+        mask_pass_plain,
+        normalize_pass_plain,
+    )
+
+    pattern = re.compile(
+        r"^SL-MUSE-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}(?:-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}){2}$"
+    )
+    for _ in range(100):
+        plain = generate_pass_plain()
+        assert pattern.match(plain), plain
+        assert not set(plain[8:]) & set("01IOL")
+        masked = mask_pass_plain(plain)
+        assert masked.startswith("SL-MUSE-****-****-")
+        assert masked.endswith(plain[-4:])
+        assert plain not in masked
+
+    plain = "SL-MUSE-7K9P-2XQ8-M4RN"
+    assert normalize_pass_plain(f"  {plain.lower()} ") == plain
+    assert hash_pass_plain(plain) == hash_pass_plain(plain.lower())
+    assert len(hash_pass_plain(plain)) == 64
+    assert mask_pass_plain(plain) == "SL-MUSE-****-****-M4RN"
