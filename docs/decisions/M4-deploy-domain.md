@@ -35,3 +35,9 @@
 - 验证：`https://muse.linkling.cn/api/v1/health` -> 200 `status=ok`（db ok 1.0ms / redis queue+cache ok 0.4ms）。
 - 前端静态目录 `/var/www/muse-frontend` 仍为占位页，待 M1 前端审查通过后用 `infra/deploy_web.sh` 发布。
 - 服务器 `TRUSTED_PROXY_IPS=127.0.0.1,::1`（nginx 反代下按 X-Forwarded-For 限流）。
+
+## 前端发布记录（2026-12-27）
+
+- M1 前端（commit abce638 / 560ab36）`npm run build` 通过后，`dist/` 已同步到服务器 `/var/www/muse-frontend/`（`assets/index-Bce4CJQp.js` gzip 161KB）；产物无 127.0.0.1/18090/18091 硬编码。
+- 实测：`https://muse.linkling.cn/` -> 200（标题 Sentiluna · Muse）；`https://muse.linkling.cn/api/v1/models` -> 200 返回 Muse 系列模型项。
+- 注意：本机如设置了 HTTP_PROXY/HTTPS_PROXY（Clash 10090），curl 需加 `--noproxy '*'` 或配 NO_PROXY 才能直连该域名。
