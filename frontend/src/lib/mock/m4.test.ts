@@ -162,11 +162,30 @@ describe('mock M4 contract v0.2.0 flows', () => {
     expect(newest).not.toHaveProperty('pass_plain');
     expect(newest.masked_pass).toMatch(/\*\*\*\*-\*\*\*\*/);
     expect(newest.batch_id).toBe(generated.batch.id);
+    expect(newest.status).toBe('unused');
+    expect(generated.passes.every((pass) => pass.status === 'unused')).toBe(true);
 
     const filtered = await mockApi.admin.listPasses({ batch_id: generated.batch.id });
     expect(filtered.total).toBe(2);
+    const unusedOnly = await mockApi.admin.listPasses({ status: 'unused' });
+    expect(unusedOnly.items.every((item) => item.status === 'unused')).toBe(true);
+    expect(unusedOnly.total).toBeGreaterThanOrEqual(2);
     const batchList = await mockApi.admin.listPassBatches();
     expect(batchList.some((batch) => batch.id === generated.batch.id)).toBe(true);
+
+    // non-null quota_config must contain all three keys (daily_turns / daily_video_seconds / max_concurrency)
+    await expect(
+      mockApi.admin.createPassBatch({
+        batch_name: '缺并发键',
+        ticket_type: 'swell_pass',
+        scope_type: 'restricted',
+        allowed_targets: ['series:muse'],
+        quantity: 1,
+        is_unlimited_quota: false,
+        max_concurrency: 1,
+        quota_config: { daily_turns: 5, daily_video_seconds: 30 } as never,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
 
     // swell defaults: duration 168, limited quota, concurrency 1
     const swell = await mockApi.admin.createPassBatch({
@@ -175,12 +194,14 @@ describe('mock M4 contract v0.2.0 flows', () => {
       scope_type: 'unrestricted',
       allowed_targets: [],
       quantity: 1,
-      quota_config: { daily_turns: 20, daily_video_seconds: 120 },
+      quota_config: { daily_turns: 20, daily_video_seconds: 120, max_concurrency: 1 },
     });
     expect(swell.batch.duration_hours).toBe(168);
     expect(swell.batch.is_unlimited_quota).toBe(false);
     expect(swell.batch.max_concurrency).toBe(1);
     const swellItems = await mockApi.admin.listPasses({ batch_id: swell.batch.id });
     expect(swellItems.items[0]?.max_activations).toBe(1);
+    expect(swellItems.items[0]?.status).toBe('unused');
+    expect(swell.batch.quota_config).toEqual({ daily_turns: 20, daily_video_seconds: 120, max_concurrency: 1 });
   });
 });

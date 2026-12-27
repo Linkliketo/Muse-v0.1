@@ -41,7 +41,7 @@ export function Modal({ open, onClose, title, description, children, footer, cla
       <button
         type="button"
         aria-label={t('common.close')}
-        className="fixed inset-0 cursor-default bg-[rgba(11,14,26,0.45)] backdrop-blur-[3px] animate-fade-in"
+        className="fixed inset-0 cursor-default bg-[rgba(11,14,26,0.45)] animate-fade-in"
         onClick={onClose}
         tabIndex={-1}
       />
@@ -51,7 +51,7 @@ export function Modal({ open, onClose, title, description, children, footer, cla
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         className={cn(
-          'relative z-10 w-full max-h-[88dvh] overflow-y-auto rounded-t-[24px] border border-hairline bg-[var(--bg-surface-solid)] p-5 shadow-soft animate-sheet-up sm:max-w-lg sm:rounded-[24px] sm:p-6 sm:animate-dialog-in',
+          'soft-float relative z-10 w-full max-h-[88dvh] overflow-y-auto rounded-t-[24px] p-5 animate-sheet-up sm:max-w-lg sm:rounded-[24px] sm:p-6 sm:animate-dialog-in',
           className,
         )}
       >

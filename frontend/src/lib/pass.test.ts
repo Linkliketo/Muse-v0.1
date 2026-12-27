@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PASS_CHARSET,
   buildPassCsv,
@@ -16,11 +16,26 @@ describe('pass helpers', () => {
     expect(normalizePassCode('SL-MUSE-7K9P/2XQ8 M4RN')).toBe('SL-MUSE-7K9P2XQ8M4RN');
   });
 
-  it('creates unique idempotency keys', () => {
+  it('creates unique UUID v4 idempotency keys including the getRandomValues fallback', () => {
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     const a = createIdempotencyKey();
     const b = createIdempotencyKey();
     expect(a).not.toBe(b);
-    expect(a.length).toBeGreaterThan(8);
+    expect(a).toMatch(uuidPattern);
+    expect(b).toMatch(uuidPattern);
+
+    // Simulate a non-secure context where crypto.randomUUID is unavailable.
+    let seed = 0;
+    vi.stubGlobal('crypto', {
+      getRandomValues: (array: Uint8Array) => {
+        for (let i = 0; i < array.length; i += 1) array[i] = (seed + i * 17) % 256;
+        seed += 1;
+        return array;
+      },
+    });
+    const fallback = createIdempotencyKey();
+    expect(fallback).toMatch(uuidPattern);
+    vi.unstubAllGlobals();
   });
 
   it('generates plaintext with PRD format and charset without ambiguous characters', () => {
@@ -59,14 +74,14 @@ describe('pass helpers', () => {
         pass_plain: 'SL-MUSE-7K9P-2XQ8-M4RN',
         masked_pass: 'SL-MUSE-****-****-M4RN',
         invite_url: 'https://muse.linkling.cn/redeem?pass=SL-MUSE-7K9P-2XQ8-M4RN',
-        status: 'active',
+        status: 'unused',
       },
       {
         id: 'p2',
         pass_plain: 'SL-MUSE-ABCD-EFGH-JKMN',
         masked_pass: 'SL-MUSE-****-****-JKMN',
         invite_url: 'https://muse.linkling.cn/redeem?pass=SL-MUSE-ABCD-EFGH-JKMN',
-        status: 'active',
+        status: 'unused',
       },
     ];
     const csv = buildPassCsv(batch, passes);
@@ -75,5 +90,39 @@ describe('pass helpers', () => {
     expect(csv).toContain('https://muse.linkling.cn/redeem?pass=SL-MUSE-ABCD-EFGH-JKMN');
     expect(csv).toContain('"Batch, ""A"""');
     expect(csv.split('\r\n').filter(Boolean)).toHaveLength(3);
+  });
+
+  it('guards CSV cells against spreadsheet formula injection and masks non-MUSE prefixes', () => {
+    const batch: PassBatch = {
+      id: 'b1',
+      batch_name: '=cmd|"/c calc"!A0',
+      note: null,
+      ticket_type: 'swell_pass',
+      scope_type: 'unrestricted',
+      allowed_targets: [],
+      duration_hours: 24,
+      is_unlimited_quota: false,
+      max_concurrency: 1,
+      quota_config: { daily_turns: 5, daily_video_seconds: 30, max_concurrency: 1 },
+      is_canary_allowed: false,
+      quantity: 1,
+      activated_count: 0,
+      redeem_deadline_at: null,
+      created_by: 'a1',
+      created_at: '2026-12-27T00:00:00Z',
+    };
+    const passes: PassCreated[] = [
+      {
+        id: 'p1',
+        pass_plain: 'SL-OTHER-ABCD-EFGH-JKMN',
+        masked_pass: maskPassCode('SL-OTHER-ABCD-EFGH-JKMN'),
+        invite_url: 'https://muse.linkling.cn/redeem?pass=SL-OTHER-ABCD-EFGH-JKMN',
+        status: 'unused',
+      },
+    ];
+    const csv = buildPassCsv(batch, passes);
+    expect(maskPassCode('SL-OTHER-ABCD-EFGH-JKMN')).toBe('SL-OTHER-****-****-JKMN');
+    expect(csv).toContain("'=cmd");
+    expect(csv).not.toContain(',=cmd');
   });
 });

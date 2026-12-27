@@ -352,7 +352,7 @@ def main() -> None:
         width_ok = mpage.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
         assert_true(width_ok, "mobile studio must not overflow horizontally")
         stage_info = mpage.evaluate(
-            "(() => { const el = document.querySelector('main .shadow-soft'); const r = el.getBoundingClientRect(); const input = document.querySelector('main select'); return { h: r.height, vh: window.innerHeight, fs: input ? getComputedStyle(input).fontSize : null }; })()"
+            "(() => { const el = document.querySelector('main .soft-screen'); const r = el.getBoundingClientRect(); const input = document.querySelector('main select'); return { h: r.height, vh: window.innerHeight, fs: input ? getComputedStyle(input).fontSize : null }; })()"
         )
         assert_true(stage_info["h"] <= stage_info["vh"] * 0.40, f"stage too tall: {stage_info}")
         assert_true(stage_info["fs"] is not None and float(stage_info["fs"].replace("px", "")) >= 16, f"select font-size >= 16px: {stage_info}")

@@ -648,7 +648,7 @@ export function StudioPage() {
   const quotaText = summary ? String(summary.usage_today.turns_used) : '—';
 
   const statusChip = (() => {
-    if (status === 'listening' || status === 'speaking' || status === 'thinking') return 'chip-ink';
+    if (status === 'listening' || status === 'speaking' || status === 'thinking') return 'chip-tint-cyan';
     if (status === 'ready') return 'chip-neutral';
     return 'chip-outline';
   })();
@@ -689,7 +689,7 @@ export function StudioPage() {
               {t('common.loading')}
             </div>
           ) : personas.length === 0 ? (
-            <div className="mt-3 rounded-2xl border border-hairline p-3">
+            <div className="soft-flat mt-3 rounded-2xl p-3">
               <p className="text-sm font-medium text-fg">{t('studio.personaNoneTitle')}</p>
               <p className="mt-1 text-xs leading-relaxed text-fg-secondary">{t('studio.personaNoneDesc')}</p>
               <Link to="/muse/personas" className="btn btn-primary btn-sm mt-3 w-full">
@@ -716,9 +716,9 @@ export function StudioPage() {
               </select>
 
               {selectedPersona ? (
-                <div className="mt-3 rounded-2xl border border-hairline p-3">
+                <div className="soft-flat mt-3 rounded-2xl p-3">
                   <div className="flex items-center gap-3">
-                    <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-hairline bg-subtle">
+                    <div className="soft-inset relative h-11 w-11 shrink-0 overflow-hidden rounded-xl">
                       {selectedPersona.portrait_url ? (
                         <img src={withMediaToken(selectedPersona.portrait_url)} alt="" className="h-full w-full object-cover" />
                       ) : (
@@ -729,7 +729,7 @@ export function StudioPage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-fg">{selectedPersona.name}</p>
-                      <span className={cn('chip mt-0.5', selectedPersona.is_voice_consent_verified ? 'chip-neutral' : 'chip-outline')}>
+                      <span className={cn('chip mt-0.5', selectedPersona.is_voice_consent_verified ? 'chip-tint-cyan' : 'chip-tint-yellow')}>
                         {selectedPersona.is_voice_consent_verified ? t('personas.verified') : t('studio.personaUnverified')}
                       </span>
                     </div>
@@ -830,7 +830,7 @@ export function StudioPage() {
   return (
     <div className="app-viewport flex flex-col overflow-hidden bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)]">
       {/* Studio top bar */}
-      <header className="safe-top shrink-0 border-b border-hairline bg-[var(--bg-surface)] backdrop-blur-xl">
+      <header className="safe-top shrink-0 border-b border-hairline bg-[var(--bg-page-from)]">
         <div className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-1.5 px-3 md:gap-2 md:px-5">
           <button
             type="button"
@@ -849,7 +849,7 @@ export function StudioPage() {
             <span
               className={cn(
                 'chip hidden sm:inline-flex',
-                connection === 'ready' || connected ? 'chip-neutral' : 'chip-outline',
+                connection === 'ready' || connected ? 'chip-tint-cyan' : 'chip-outline',
               )}
             >
               {connection === 'ready' || connected ? (
@@ -877,7 +877,7 @@ export function StudioPage() {
 
       <div className="relative flex min-h-0 flex-1">
         {/* Desktop sidebar */}
-        <aside className="hidden min-h-0 w-[286px] shrink-0 border-r border-hairline bg-[color-mix(in_srgb,var(--bg-surface-solid)_62%,transparent)] lg:block">
+        <aside className="hidden min-h-0 w-[286px] shrink-0 border-r border-hairline bg-[var(--bg-surface)] lg:block">
           {renderSidebar()}
         </aside>
 
@@ -888,9 +888,9 @@ export function StudioPage() {
               type="button"
               aria-label={t('studio.drawerClose')}
               onClick={() => setSidebarOpen(false)}
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] animate-fade-in lg:hidden"
+              className="fixed inset-0 z-40 bg-black/45 animate-fade-in lg:hidden"
             />
-            <aside className="animate-drawer-left fixed inset-y-0 left-0 z-50 w-[82%] max-w-[320px] border-r border-hairline bg-[var(--bg-surface-solid)] shadow-soft lg:hidden">
+            <aside className="soft-float animate-drawer-left fixed inset-y-0 left-0 z-50 w-[82%] max-w-[320px] rounded-r-[24px] lg:hidden">
               {renderSidebar()}
             </aside>
           </>
@@ -901,18 +901,18 @@ export function StudioPage() {
           {/* Stage */}
           <div className="shrink-0 px-3 pt-3 md:px-6 md:pt-5">
             <div className="mx-auto w-full max-w-[820px]">
-              <div className="shadow-soft relative aspect-[16/10] max-h-[34dvh] w-full overflow-hidden rounded-[20px] border border-hairline bg-[#0b0e1a] md:aspect-video md:max-h-[min(47dvh,520px)]">
+              <div className="soft-screen relative aspect-[16/10] max-h-[34dvh] w-full overflow-hidden rounded-[20px] md:aspect-video md:max-h-[min(47dvh,520px)]">
                 {stageContent}
 
                 {/* AI-generated badge (always on) */}
-                <span className="pointer-events-none absolute right-3 top-3 z-10 inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
+                <span className="stage-chip pointer-events-none absolute right-3 top-3 z-10 inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium">
                   {t('studio.aiBadge')}
                 </span>
 
                 {/* Optional read-only subtitle overlay */}
                 {subtitlesOn && mode === 'realtime_stream' && (connected || status !== 'idle') ? (
                   <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10">
-                    <div className="max-w-[92%] rounded-2xl bg-black/50 px-3.5 py-2 text-white backdrop-blur-md">
+                    <div className="stage-chip max-w-[92%] rounded-2xl px-3.5 py-2">
                       <p className="text-[10px] uppercase tracking-[0.12em] text-white/60">{t('studio.subtitleLabel')}</p>
                       <p className="mt-0.5 max-h-16 overflow-y-auto text-[13px] leading-relaxed md:text-sm">
                         {subtitle || t('studio.subtitleEmpty')}
@@ -924,16 +924,13 @@ export function StudioPage() {
 
               {/* Mode bar + subtitle toggle */}
               <div className="mt-2.5 flex items-center justify-between gap-2">
-                <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label={t('studio.modeSwitchAria')}>
+                <div className="soft-tab-slot inline-flex rounded-full p-1" role="group" aria-label={t('studio.modeSwitchAria')}>
                   <button
                     type="button"
                     onClick={() => handleModeChange('realtime_stream')}
                     aria-pressed={mode === 'realtime_stream'}
                     disabled={recorder.isRecording || generating}
-                    className={cn(
-                      'inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
-                      mode === 'realtime_stream' ? 'bg-[var(--bg-surface-solid)] text-fg shadow-sm' : 'text-fg-secondary',
-                    )}
+                    className="soft-tab inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
                   >
                     <AudioLines aria-hidden="true" size={14} strokeWidth={1.5} />
                     <span className="sm:hidden">{t('studio.modeRealtimeShort')}</span>
@@ -944,10 +941,7 @@ export function StudioPage() {
                     onClick={() => handleModeChange('turn_mp4')}
                     aria-pressed={mode === 'turn_mp4'}
                     disabled={recorder.isRecording || generating}
-                    className={cn(
-                      'inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
-                      mode === 'turn_mp4' ? 'bg-[var(--bg-surface-solid)] text-fg shadow-sm' : 'text-fg-secondary',
-                    )}
+                    className="soft-tab inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
                   >
                     <Video aria-hidden="true" size={14} strokeWidth={1.5} />
                     <span className="sm:hidden">{t('studio.modeTurnShort')}</span>
@@ -1087,7 +1081,7 @@ export function StudioPage() {
                   ) : null}
 
                   {generating ? (
-                    <div className="mt-4 rounded-2xl border border-hairline bg-subtle p-4">
+                    <div className="soft-inset mt-4 rounded-2xl p-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 text-sm text-fg">
                           <Spinner />
@@ -1172,7 +1166,7 @@ export function StudioPage() {
 
           {/* Bottom dock */}
           {mode === 'realtime_stream' ? (
-            <div className="safe-bottom shrink-0 border-t border-hairline bg-[var(--bg-surface)] px-3 pt-3 backdrop-blur-xl md:px-6">
+            <div className="safe-bottom shrink-0 border-t border-hairline bg-[var(--bg-page-from)] px-3 pt-3 md:px-6">
               <div className="mx-auto w-full max-w-[760px]">
                 <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
                   <div className="flex min-w-0 flex-1 items-center gap-2 md:max-w-xs">
@@ -1226,7 +1220,7 @@ export function StudioPage() {
                       aria-label={recorder.isRecording ? t('studio.micStop') : t('studio.micStart')}
                       className={cn(
                         'btn btn-primary h-14 w-14 shrink-0 rounded-full p-0',
-                        recorder.isRecording && 'ring-2 ring-[var(--text-tertiary)] ring-offset-2 ring-offset-[var(--bg-page-from)]',
+                        recorder.isRecording && 'is-recording',
                       )}
                     >
                       {recorder.isRecording ? (
@@ -1271,13 +1265,13 @@ export function StudioPage() {
             type="button"
             aria-label={t('studio.settingsCloseAria')}
             onClick={() => setSettingsOpen(false)}
-            className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px] animate-fade-in"
+            className="fixed inset-0 z-40 bg-black/40 animate-fade-in"
           />
           <aside
             role="dialog"
             aria-modal="true"
             aria-label={t('studio.settingsTitle')}
-            className="safe-bottom animate-sheet-up fixed inset-x-0 bottom-0 z-50 max-h-[70dvh] overflow-y-auto rounded-t-[24px] border-t border-hairline bg-[var(--bg-surface-solid)] p-5 shadow-soft md:inset-y-0 md:left-auto md:right-0 md:w-[340px] md:max-h-none md:rounded-none md:border-l md:border-t-0 md:p-6 md:animate-fade-in"
+            className="soft-float safe-bottom animate-sheet-up fixed inset-x-0 bottom-0 z-50 max-h-[70dvh] overflow-y-auto rounded-t-[24px] p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[340px] md:max-h-none md:rounded-none md:p-6 md:animate-fade-in"
           >
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-lg font-medium text-fg">{t('studio.settingsTitle')}</h2>
@@ -1307,12 +1301,7 @@ export function StudioPage() {
                       type="button"
                       onClick={() => setReplyLocale(value)}
                       aria-pressed={replyLocale === value}
-                      className={cn(
-                        'inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm transition-colors',
-                        replyLocale === value
-                          ? 'border-transparent bg-ink text-ink-fg'
-                          : 'border-hairline text-fg-secondary hover:text-fg',
-                      )}
+                      className="soft-choice inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-sm"
                     >
                       {replyLocale === value ? <Check aria-hidden="true" size={13} strokeWidth={2} /> : null}
                       {label}
@@ -1406,7 +1395,7 @@ function IdleStage({ title, desc, overlay = false }: { title: string; desc: stri
     <div
       className={cn(
         'flex h-full w-full flex-col items-center justify-center px-6 text-center',
-        overlay ? 'absolute inset-0 bg-[rgba(11,14,26,0.55)] backdrop-blur-[2px]' : 'relative',
+        overlay ? 'absolute inset-0 bg-[rgba(11,14,26,0.62)]' : 'relative',
       )}
       style={overlay ? undefined : { background: DARK_STAGE_BG }}
     >
@@ -1439,8 +1428,7 @@ function ModeCard({
       disabled={disabled}
       aria-pressed={active}
       className={cn(
-        'flex w-full min-h-11 items-start gap-2.5 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
-        active ? 'border-[var(--text-primary)] bg-subtle' : 'border-hairline hover:border-[var(--btn-secondary-border)]',
+        'soft-choice flex w-full min-h-11 items-start gap-2.5 rounded-2xl p-3 text-left disabled:opacity-50',
       )}
     >
       <span className={cn('mt-0.5 shrink-0', active ? 'text-fg' : 'text-fg-tertiary')}>{icon}</span>
@@ -1460,7 +1448,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       <div
         className={cn(
           'max-w-[88%] rounded-[20px] px-4 py-3 text-sm leading-relaxed md:max-w-[80%]',
-          isUser ? 'rounded-br-md bg-ink text-ink-fg' : 'card-hairline rounded-bl-md text-fg',
+          isUser ? 'soft-ink rounded-br-md' : 'soft-flat rounded-bl-md text-fg',
         )}
       >
         <div className={cn('mb-1 flex flex-wrap items-center gap-1.5 text-[11px]', isUser ? 'text-ink-fg/70' : 'text-fg-tertiary')}>
@@ -1502,13 +1490,10 @@ function StudioToggleRow({
         aria-checked={checked}
         aria-label={label}
         onClick={() => onChange(!checked)}
-        className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full"
+        className="soft-switch inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full"
       >
-        <span className={cn('flex h-6 w-11 items-center rounded-full p-0.5 transition-colors', checked ? 'bg-ink' : 'border border-hairline bg-subtle')}>
-          <span
-            className={cn('block h-5 w-5 rounded-full shadow-sm transition-transform', checked ? 'translate-x-5' : 'translate-x-0')}
-            style={{ background: checked ? 'var(--btn-primary-fg)' : 'var(--text-tertiary)' }}
-          />
+        <span className="soft-switch-track">
+          <span className="soft-switch-thumb" />
         </span>
       </button>
     </div>

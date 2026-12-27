@@ -70,11 +70,14 @@ export interface RefreshRequest {
 
 /* --------------------------------- Models -------------------------------- */
 
-/** contracts/openapi.yaml#/components/schemas/QuotaConfig */
+/**
+ * contracts/openapi.yaml#/components/schemas/QuotaConfig.
+ * All three keys are required when a non-null quota_config is supplied.
+ */
 export interface QuotaConfig {
-  daily_turns?: number;
-  daily_video_seconds?: number;
-  max_concurrency?: number;
+  daily_turns: number;
+  daily_video_seconds: number;
+  max_concurrency: number;
   [key: string]: unknown;
 }
 
@@ -197,7 +200,7 @@ export interface TurnMp4Result {
 
 export type TicketType = 'tide_pass' | 'swell_pass';
 export type PassScopeType = 'restricted' | 'unrestricted';
-export type PassStatus = 'active' | 'used' | 'partial' | 'expired' | 'revoked';
+export type PassStatus = 'unused' | 'partial' | 'used' | 'revoked' | 'expired';
 export type EntitlementStatus = 'active' | 'expired' | 'revoked';
 
 /** POST /passes/preview and /passes/redeem body. */

@@ -81,7 +81,7 @@ export function AccountPage() {
           <div className="flex items-center gap-4">
             <span
               aria-hidden="true"
-              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-hairline bg-subtle text-xl font-medium text-fg"
+              className="soft-inset flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-medium text-fg"
             >
               {userInitial(user)}
             </span>
@@ -143,11 +143,11 @@ export function AccountPage() {
           <h2 className="text-lg font-medium text-fg">{t('account.usage')}</h2>
           <p className="mt-1 text-xs text-fg-tertiary">{t('account.usageDate', { date: usage.usage_date })}</p>
           <div className="mt-4 grid grid-cols-2 gap-3">
-            <div className="rounded-2xl border border-hairline p-4">
+            <div className="soft-flat rounded-2xl p-4">
               <p className="text-xs font-medium text-fg-tertiary">{t('account.todayTurns')}</p>
               <p className="mt-1 text-2xl font-medium text-fg">{usage.turns_used}</p>
             </div>
-            <div className="rounded-2xl border border-hairline p-4">
+            <div className="soft-flat rounded-2xl p-4">
               <p className="text-xs font-medium text-fg-tertiary">{t('account.todayVideo')}</p>
               <p className="mt-1 text-2xl font-medium text-fg">{usage.video_seconds_used}</p>
             </div>
@@ -212,10 +212,10 @@ function EntitlementCard({
   return (
     <article className="card-hairline rounded-[20px] p-5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className={`chip ${item.ticket_type === 'tide_pass' ? 'chip-ink' : 'chip-outline'}`}>
+        <span className={`chip ${item.ticket_type === 'tide_pass' ? 'chip-tint-blue' : 'chip-tint-pink'}`}>
           {item.ticket_type === 'tide_pass' ? t('account.tideBadge') : t('account.swellBadge')}
         </span>
-        <span className={`chip ${isRevoked || isExpired ? 'chip-outline' : 'chip-neutral'}`}>
+        <span className={`chip ${isRevoked || isExpired ? 'chip-reject' : 'chip-tint-cyan'}`}>
           {isRevoked ? t('account.revoked') : isExpired ? t('account.expired') : t('account.active')}
         </span>
         {!isExpired && !isRevoked ? <span className="chip chip-neutral">{t('account.daysLeft', { count: daysLeft })}</span> : null}

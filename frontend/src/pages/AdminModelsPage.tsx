@@ -286,7 +286,7 @@ export function AdminModelsPage() {
       >
         {pending?.kind === 'access' && pending.next === 'free' ? (
           <div className="space-y-3">
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-hairline bg-subtle px-3.5 py-3">
+            <label className="soft-inset flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl px-3.5 py-3">
               <input
                 type="checkbox"
                 checked={pending.guestAllowed}
@@ -295,7 +295,7 @@ export function AdminModelsPage() {
                     current && current.kind === 'access' ? { ...current, guestAllowed: event.target.checked } : current,
                   )
                 }
-                className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--text-primary)]"
+                className="soft-checkbox mt-0.5"
                 disabled={pendingBusy}
               />
               <span className="text-sm leading-relaxed text-fg">{t('admin.confirmGuestLabel')}</span>
@@ -356,16 +356,13 @@ function AccessControl({ model, busy, onAccessChange }: { model: AdminModel; bus
   const { t, locale } = useI18n();
   const name = localizedModelName(model, locale);
   return (
-    <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label={t('admin.accessSelectLabel', { name })}>
+    <div className="soft-tab-slot inline-flex rounded-full p-1" role="group" aria-label={t('admin.accessSelectLabel', { name })}>
       <button
         type="button"
         onClick={() => onAccessChange(model, 'free')}
         aria-pressed={model.access_type === 'free'}
         disabled={busy}
-        className={cn(
-          'inline-flex min-h-11 items-center rounded-full px-3 text-xs font-medium transition-colors',
-          model.access_type === 'free' ? 'bg-ink text-ink-fg' : 'text-fg-secondary hover:text-fg',
-        )}
+        className="soft-tab inline-flex min-h-11 items-center rounded-full px-3 text-xs font-medium"
       >
         {t('admin.accessFree')}
       </button>
@@ -374,10 +371,7 @@ function AccessControl({ model, busy, onAccessChange }: { model: AdminModel; bus
         onClick={() => onAccessChange(model, 'pass_required')}
         aria-pressed={model.access_type === 'pass_required'}
         disabled={busy}
-        className={cn(
-          'inline-flex min-h-11 items-center rounded-full px-3 text-xs font-medium transition-colors',
-          model.access_type === 'pass_required' ? 'bg-ink text-ink-fg' : 'text-fg-secondary hover:text-fg',
-        )}
+        className="soft-tab inline-flex min-h-11 items-center rounded-full px-3 text-xs font-medium"
       >
         {t('admin.accessPass')}
       </button>
@@ -399,16 +393,10 @@ function GuestSwitch({ model, busy, onToggleGuest }: { model: AdminModel; busy: 
         aria-label={t('admin.guestToggleLabel', { name })}
         disabled={busy || !isFree}
         onClick={() => onToggleGuest(model)}
-        className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
+        className="soft-switch inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
       >
-        <span className={cn('flex h-6 w-11 items-center rounded-full p-0.5 transition-colors', allowed ? 'bg-ink' : 'border border-hairline bg-subtle')}>
-          <span
-            className={cn(
-              'block h-5 w-5 rounded-full shadow-sm transition-transform',
-              allowed ? 'translate-x-5' : 'translate-x-0',
-            )}
-            style={{ background: allowed ? 'var(--btn-primary-fg)' : 'var(--text-tertiary)' }}
-          />
+        <span className="soft-switch-track">
+          <span className="soft-switch-thumb" />
         </span>
       </button>
       <span className="text-xs text-fg-secondary">{allowed ? t('admin.guestAllowed') : t('admin.guestBlocked')}</span>
@@ -437,13 +425,10 @@ function DownloadSwitch({
         aria-label={t('admin.downloadToggleLabel', { name })}
         disabled={busy}
         onClick={() => onToggleDownload(model)}
-        className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
+        className="soft-switch inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
       >
-        <span className={cn('flex h-6 w-11 items-center rounded-full p-0.5 transition-colors', allowed ? 'bg-ink' : 'border border-hairline bg-subtle')}>
-          <span
-            className={cn('block h-5 w-5 rounded-full shadow-sm transition-transform', allowed ? 'translate-x-5' : 'translate-x-0')}
-            style={{ background: allowed ? 'var(--btn-primary-fg)' : 'var(--text-tertiary)' }}
-          />
+        <span className="soft-switch-track">
+          <span className="soft-switch-thumb" />
         </span>
       </button>
       <span className="text-xs text-fg-secondary">

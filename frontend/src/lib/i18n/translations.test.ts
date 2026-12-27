@@ -44,7 +44,15 @@ describe('M4 UX copy rules', () => {
     expect(enUS['redeem.title']).toContain('Pass');
     expect(enUS['redeem.passTypeTide']).toContain('Tide Pass');
     expect(enUS['redeem.passTypeSwell']).toContain('Swell Pass');
+    expect(zhCN['adminPasses.status.unused']).toBe('未使用');
+    expect(enUS['adminPasses.status.unused']).toBe('Unused');
+    expect('adminPasses.status.active' in zhCN).toBe(false);
     expect(JSON.stringify(zhCN)).not.toContain('体验码');
+  });
+
+  it('carries the exact research-group attribution in both locales', () => {
+    expect(zhCN['home.footerAttribution']).toBe('CUG刘袁缘课题组');
+    expect(enUS['home.footerAttribution']).toBe('CUG Liu Yuanyuan Research Group');
   });
 
   it('avoids the "不是…是/而是" AI-tone contrast pattern', () => {

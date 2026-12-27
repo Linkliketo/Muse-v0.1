@@ -6,7 +6,6 @@ import { useAuth } from '../lib/auth/AuthContext';
 import { userDisplayName } from '../lib/auth/display';
 import { useI18n, type Locale } from '../lib/i18n/I18nContext';
 import { useTheme, type ThemeMode } from '../lib/theme/ThemeContext';
-import { cn } from '../lib/cn';
 import type { TranslationKey } from '../lib/i18n/translations';
 
 type SettingsTab = 'appearance' | 'conversation' | 'privacy' | 'security';
@@ -117,10 +116,7 @@ export function SettingsPage() {
           type="button"
           onClick={() => navigate(`/settings/${item.id}`)}
           aria-current={tab === item.id ? 'page' : undefined}
-          className={cn(
-            'flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-full px-4 text-sm transition-colors lg:w-full',
-            tab === item.id ? 'bg-ink text-ink-fg' : 'text-fg-secondary hover:bg-subtle hover:text-fg',
-          )}
+          className="soft-tab flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-full px-4 text-sm lg:w-full"
         >
           {t(item.labelKey)}
           <ChevronRight aria-hidden="true" size={15} strokeWidth={1.5} className="hidden lg:block" />
@@ -150,7 +146,7 @@ export function SettingsPage() {
       <div className="grid gap-5 lg:grid-cols-[236px_minmax(0,1fr)] lg:items-start">
         <nav
           aria-label={t('settings.title')}
-          className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0"
+          className="soft-tab-slot no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto rounded-[24px] px-4 py-1.5 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-1.5"
         >
           {tabs}
         </nav>
@@ -210,7 +206,7 @@ export function SettingsPage() {
                 </SettingBlock>
               </div>
 
-              <div className="mt-7 rounded-2xl border border-hairline bg-subtle px-4 py-3 text-sm">
+              <div className="soft-inset mt-7 rounded-2xl px-4 py-3 text-sm">
                 <p className="text-xs font-medium text-fg-tertiary">{t('settings.currentAccount')}</p>
                 <p className="mt-1 text-fg">
                   {isAuthenticated && user ? t('settings.signedInAs', { email: user.email }) : t('settings.notSignedIn')}
@@ -317,7 +313,7 @@ export function SettingsPage() {
               </div>
 
               {USE_MOCK ? (
-                <div className="mt-7 flex flex-col gap-2 border-t border-hairline pt-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="mt-7 flex flex-col gap-2 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-xs leading-relaxed text-fg-tertiary">{t('settings.mockNote')}</p>
                   <button type="button" onClick={resetMock} className="btn btn-ghost btn-sm shrink-0">
                     {t('settings.resetMock')}
@@ -420,12 +416,7 @@ function OptionButton({
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      className={cn(
-        'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm transition-colors',
-        selected
-          ? 'border-transparent bg-ink text-ink-fg'
-          : 'border-hairline text-fg-secondary hover:border-[var(--btn-secondary-border)] hover:text-fg',
-      )}
+      className="soft-choice inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3.5 text-sm disabled:opacity-50"
     >
       {children}
     </button>
@@ -455,21 +446,10 @@ function ToggleRow({
         aria-checked={checked}
         aria-label={label}
         onClick={() => onChange(!checked)}
-        className="relative mt-0.5 inline-flex h-11 w-14 shrink-0 items-center justify-center rounded-full"
+        className="soft-switch relative mt-0.5 inline-flex h-11 w-14 shrink-0 items-center justify-center rounded-full"
       >
-        <span
-          className={cn(
-            'flex h-6 w-11 items-center rounded-full p-0.5 transition-colors duration-200',
-            checked ? 'bg-ink' : 'bg-subtle border border-hairline',
-          )}
-        >
-          <span
-            className={cn(
-              'block h-5 w-5 rounded-full bg-[var(--bg-surface-solid)] shadow-sm transition-transform duration-200',
-              checked ? 'translate-x-5' : 'translate-x-0',
-            )}
-            style={checked ? { background: 'var(--btn-primary-fg)' } : undefined}
-          />
+        <span className="soft-switch-track">
+          <span className="soft-switch-thumb" />
         </span>
       </button>
     </div>

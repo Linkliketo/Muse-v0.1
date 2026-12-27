@@ -12,6 +12,7 @@ import type {
   PassBatch,
   PassBatchCreateRequest,
   PassCreated,
+  ModelVersion,
   PassListItem,
   PassStatus,
   TicketType,
@@ -109,7 +110,7 @@ function buildRequest(
     if (turns === null || seconds === null || turns < 0 || seconds < 0 || (turns === 0 && seconds === 0)) {
       return { ok: false, error: t('adminPasses.quotaInvalid') };
     }
-    quotaConfig = { daily_turns: turns, daily_video_seconds: seconds };
+    quotaConfig = { daily_turns: turns, daily_video_seconds: seconds, max_concurrency: maxConcurrency };
   }
 
   return {
@@ -133,7 +134,10 @@ function buildRequest(
 }
 
 function statusChipClass(status: PassStatus): string {
-  return status === 'active' ? 'chip-neutral' : 'chip-outline';
+  if (status === 'unused') return 'chip-tint-blue';
+  if (status === 'partial') return 'chip-tint-yellow';
+  if (status === 'used') return 'chip-reject';
+  return 'chip-reject';
 }
 
 function formatDuration(hours: number, t: Translate): string {
@@ -150,6 +154,7 @@ export function AdminPassesPage() {
   const { t, formatDate } = useI18n();
   const [passes, setPasses] = useState<PassListItem[]>([]);
   const [batches, setBatches] = useState<PassBatch[]>([]);
+  const [models, setModels] = useState<ModelVersion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<'' | TicketType>('');
@@ -167,12 +172,14 @@ export function AdminPassesPage() {
       if (!silent) setLoading(true);
       setError(null);
       try {
-        const [passResponse, batchList] = await Promise.all([
+        const [passResponse, batchList, modelList] = await Promise.all([
           api.admin.listPasses({ limit: 200 }),
           api.admin.listPassBatches(),
+          api.models.list(),
         ]);
         setPasses(passResponse.items);
         setBatches(batchList);
+        setModels(modelList);
       } catch (err) {
         setError(errorText(err, t));
       } finally {
@@ -338,7 +345,7 @@ export function AdminPassesPage() {
               onChange={(event) => setFilterStatus(event.target.value as '' | PassStatus)}
             >
               <option value="">{t('adminPasses.filterAll')}</option>
-              {(['active', 'partial', 'used', 'expired', 'revoked'] as PassStatus[]).map((status) => (
+              {(['unused', 'partial', 'used', 'expired', 'revoked'] as PassStatus[]).map((status) => (
                 <option key={status} value={status}>
                   {t(`adminPasses.status.${status}` as TranslationKey)}
                 </option>
@@ -349,7 +356,7 @@ export function AdminPassesPage() {
         </div>
 
         {!loading && filteredPasses.length === 0 ? (
-          <p className="rounded-2xl border border-hairline px-4 py-6 text-sm text-fg-secondary">{t('adminPasses.empty')}</p>
+          <p className="soft-flat rounded-2xl px-4 py-6 text-sm text-fg-secondary">{t('adminPasses.empty')}</p>
         ) : null}
 
         {filteredPasses.length > 0 ? (
@@ -378,7 +385,7 @@ export function AdminPassesPage() {
                         </p>
                       </td>
                       <td className="px-3 py-3.5">
-                        <span className={cn('chip', item.ticket_type === 'tide_pass' ? 'chip-ink' : 'chip-outline')}>
+                        <span className={cn('chip', item.ticket_type === 'tide_pass' ? 'chip-tint-blue' : 'chip-tint-pink')}>
                           {item.ticket_type === 'tide_pass' ? t('adminPasses.tideBadge') : t('adminPasses.swellBadge')}
                         </span>
                       </td>
@@ -409,9 +416,9 @@ export function AdminPassesPage() {
             {/* Mobile cards */}
             <div className="grid gap-3 md:hidden">
               {filteredPasses.map((item) => (
-                <article key={item.id} className="rounded-2xl border border-hairline p-4">
+                <article key={item.id} className="soft-flat rounded-2xl p-4">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={cn('chip', item.ticket_type === 'tide_pass' ? 'chip-ink' : 'chip-outline')}>
+                    <span className={cn('chip', item.ticket_type === 'tide_pass' ? 'chip-tint-blue' : 'chip-tint-pink')}>
                       {item.ticket_type === 'tide_pass' ? t('adminPasses.tideBadge') : t('adminPasses.swellBadge')}
                     </span>
                     <span className={cn('chip', statusChipClass(item.status))}>
@@ -496,7 +503,7 @@ export function AdminPassesPage() {
         {generationResult ? (
           <div className="space-y-4">
             <Alert variant="warning">{t('adminPasses.generatedDesc', { count: generationResult.passes.length })}</Alert>
-            <dl className="grid gap-1.5 rounded-2xl border border-hairline bg-subtle px-4 py-3 text-xs text-fg-secondary sm:grid-cols-2">
+            <dl className="soft-inset grid gap-1.5 rounded-2xl px-4 py-3 text-xs text-fg-secondary sm:grid-cols-2">
               <div className="flex justify-between gap-3">
                 <dt className="text-fg-tertiary">{t('adminPasses.batchName')}</dt>
                 <dd className="text-fg">{generationResult.batch.batch_name}</dd>
@@ -521,7 +528,7 @@ export function AdminPassesPage() {
 
             <ul className="max-h-72 space-y-2 overflow-y-auto">
               {generationResult.passes.slice(0, 20).map((item) => (
-                <li key={item.id} className="rounded-2xl border border-hairline p-3">
+                <li key={item.id} className="soft-flat rounded-2xl p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-fg-tertiary">{t('adminPasses.maskedLabel')}</span>
                     <span className="font-mono text-xs text-fg">{item.masked_pass}</span>
@@ -533,7 +540,7 @@ export function AdminPassesPage() {
                   <div className="mt-2">
                     <span className="text-[11px] text-fg-tertiary">{t('adminPasses.inviteLabel')}</span>
                     <div className="mt-1 flex items-center gap-2">
-                      <code className="min-w-0 flex-1 truncate rounded-lg bg-subtle px-2 py-1.5 font-mono text-[11px] text-fg-secondary">
+                      <code className="soft-inset min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 font-mono text-[11px] text-fg-secondary">
                         {item.invite_url}
                       </code>
                       <button
@@ -627,12 +634,7 @@ export function AdminPassesPage() {
                           aria-checked={selected}
                           onClick={() => toggleTarget(target)}
                           disabled={submitting}
-                          className={cn(
-                            'inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm transition-colors',
-                            selected
-                              ? 'border-transparent bg-ink text-ink-fg'
-                              : 'border-hairline text-fg-secondary hover:text-fg',
-                          )}
+                          className="soft-choice inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-sm"
                         >
                           {selected ? <Check aria-hidden="true" size={13} strokeWidth={2} /> : null}
                           {series.name}
@@ -640,6 +642,32 @@ export function AdminPassesPage() {
                       );
                     })}
                   </div>
+                  {models.length > 0 ? (
+                    <div className="mt-3">
+                      <p className="field-label">{t('adminPasses.scopeModelTargetsLabel')}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {models.map((model) => {
+                          const target = `model:${model.model_key}`;
+                          const selected = form.allowedTargets.includes(target);
+                          return (
+                            <button
+                              key={target}
+                              type="button"
+                              role="checkbox"
+                              aria-checked={selected}
+                              onClick={() => toggleTarget(target)}
+                              disabled={submitting}
+                              className="soft-choice inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-xs"
+                            >
+                              {selected ? <Check aria-hidden="true" size={13} strokeWidth={2} /> : null}
+                              <span>{model.display_name_zh}</span>
+                              <span className="font-mono opacity-70">{model.model_key}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -714,13 +742,13 @@ export function AdminPassesPage() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-hairline bg-subtle p-4">
+            <div className="soft-inset rounded-2xl p-4">
               <label className="flex min-h-11 cursor-pointer items-start gap-3">
                 <input
                   type="checkbox"
                   checked={form.isUnlimitedQuota}
                   onChange={(event) => updateForm({ isUnlimitedQuota: event.target.checked })}
-                  className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--text-primary)]"
+                  className="soft-checkbox mt-0.5"
                   disabled={submitting}
                 />
                 <span className="text-sm leading-relaxed text-fg">{t('adminPasses.unlimitedQuota')}</span>
@@ -782,7 +810,7 @@ export function AdminPassesPage() {
                   type="checkbox"
                   checked={form.isCanaryAllowed}
                   onChange={(event) => updateForm({ isCanaryAllowed: event.target.checked })}
-                  className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--text-primary)]"
+                  className="soft-checkbox mt-0.5"
                   disabled={submitting}
                 />
                 <span className="text-sm leading-relaxed text-fg">{t('adminPasses.canaryAllowed')}</span>
@@ -814,12 +842,7 @@ function ScopeOption({
       onClick={onClick}
       disabled={disabled}
       aria-pressed={selected}
-      className={cn(
-        'inline-flex min-h-11 items-center justify-center rounded-2xl border px-3 text-center text-xs leading-snug transition-colors disabled:opacity-50',
-        selected
-          ? 'border-transparent bg-ink text-ink-fg'
-          : 'border-hairline text-fg-secondary hover:text-fg',
-      )}
+      className="soft-choice inline-flex min-h-11 items-center justify-center rounded-2xl px-3 text-center text-xs leading-snug disabled:opacity-50"
     >
       {children}
     </button>

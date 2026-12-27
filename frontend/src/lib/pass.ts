@@ -16,9 +16,26 @@ export function normalizePassCode(raw: string): string {
   return cleaned;
 }
 
+function uuidV4FromBytes(bytes: Uint8Array): string {
+  const copy = new Uint8Array(bytes);
+  copy[6] = (copy[6] & 0x0f) | 0x40;
+  copy[8] = (copy[8] & 0x3f) | 0x80;
+  const hex = Array.from(copy, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Client-generated UUID v4 for the Idempotency-Key header (contract requires format uuid).
+ * Falls back to crypto.getRandomValues when crypto.randomUUID is unavailable (non-secure contexts).
+ */
 export function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    return uuidV4FromBytes(crypto.getRandomValues(new Uint8Array(16)));
+  }
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return uuidV4FromBytes(bytes);
 }
 
 export const PASS_CHARSET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -41,7 +58,12 @@ export function generatePassPlain(): string {
 }
 
 export function maskPassCode(plain: string): string {
-  return `${plain.slice(0, 8)}****-****-${plain.slice(-4)}`;
+  const parts = plain.split('-');
+  if (parts.length >= 4) {
+    const prefix = parts.slice(0, parts.length - 3).join('-');
+    return `${prefix}-****-****-${parts[parts.length - 1]}`;
+  }
+  return `****-****-${plain.slice(-4)}`;
 }
 
 export function describePassScope(scopeType: PassScopeType, allowedTargets: string[]): string {
@@ -59,7 +81,9 @@ export function describePassScope(scopeType: PassScopeType, allowedTargets: stri
 }
 
 function csvField(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value);
+  let text = value === null || value === undefined ? '' : String(value);
+  // Guard against spreadsheet formula injection (Excel/Sheets interpret leading = + - @ tab/CR).
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
 }

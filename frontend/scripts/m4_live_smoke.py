@@ -110,8 +110,8 @@ def main() -> None:
         ap.get_by_role("tab", name="Muse").click()
         ap.wait_for_timeout(250)
         hero_tag = ap.locator(".chip-muse").first
-        tag_style = hero_tag.evaluate("el => ({ cls: el.className, color: getComputedStyle(el).color })")
-        check("chip-rose" not in tag_style["cls"] and tag_style["color"] != "rgb(154, 61, 98)", "hero Muse tag soft/monochrome")
+        tag_style = hero_tag.evaluate("el => { const s = getComputedStyle(el); return { cls: el.className, color: s.color, bg: s.backgroundColor, bgImage: s.backgroundImage }; }")
+        check("chip-rose" not in tag_style["cls"] and tag_style["color"] != "rgb(154, 61, 98)" and (tag_style["bg"] != "rgba(0, 0, 0, 0)" or tag_style.get("bgImage", "none") != "none"), "hero Muse tag soft/monochrome")
         assert_no_semantic_classes(ap, "live-home")
         shot(ap, "m4-live-01-home.jpg", full_page=True)
 
@@ -238,6 +238,9 @@ def main() -> None:
         plains = sorted(set(v for v in re.findall(r"SL-MUSE-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", dialog_text)))
         check(len(plains) == 1 and plains[0] == plain_from_api, "one-time plaintext in modal must match API response")
         plain = plains[0]
+        tide_created = create_body.get("data", {}).get("passes", [])[0]
+        check(tide_created.get("status") == "unused", f"new live pass status must be unused: {tide_created.get('status')}")
+        tide_masked = tide_created.get("masked_pass", "")
         check("/redeem?pass=SL-MUSE-" in dialog_text, "invite URL shown in generation result")
         assert_no_semantic_classes(ad, "live-admin-pass-result")
         shot(ad, "m4-live-07-admin-pass-generated.jpg")
@@ -247,7 +250,69 @@ def main() -> None:
         list_text = ad.locator("main").inner_text()
         check(plain not in list_text, "live pass list must not contain plaintext")
         check("SL-MUSE-****" in list_text, "live pass list shows masked pass")
+        check("未使用" in list_text, "live newly generated pass shows 未使用 status")
+        check(tide_masked in list_text, "live list shows newly generated tide masked pass")
         shot(ad, "m4-live-08-admin-passes-list.jpg", full_page=True)
+
+        # Generate a Swell Pass with default limited quota (quota_config must include all 3 keys)
+        print("  generating swell pass (limited quota, default settings)", flush=True)
+        swell_batch_name = f"M4 联调涌浪 {ts}"
+        ad.get_by_role("button", name="生成涌浪票（标准限期限量）").click()
+        ad.wait_for_selector("h2:has-text('生成涌浪票批次')", timeout=5000)
+        ad.locator("#pass-batch-name").fill(swell_batch_name)
+        ad.locator("#pass-quantity").fill("1")
+        with ad.expect_response(lambda r: r.url.endswith("/api/v1/admin/passes") and r.request.method == "POST") as swell_info:
+            ad.get_by_role("button", name="生成通行票").click()
+        swell_resp = swell_info.value
+        swell_request = swell_resp.request.post_data_json
+        swell_text = swell_resp.text()
+        print("  POST /admin/passes (swell) ->", swell_resp.status, flush=True)
+        check(swell_resp.status == 201, f"admin passes swell create expected 201, got {swell_resp.status}: {swell_text[:200]}")
+        check(swell_request.get("ticket_type") == "swell_pass", "swell request ticket_type")
+        check(swell_request.get("is_unlimited_quota") is False, "swell default is_unlimited_quota=false")
+        quota_sent = swell_request.get("quota_config") or {}
+        check(
+            all(key in quota_sent for key in ["daily_turns", "daily_video_seconds", "max_concurrency"]),
+            f"swell quota_config must include all three required keys: {quota_sent}",
+        )
+        check(
+            quota_sent["max_concurrency"] == swell_request.get("max_concurrency") == 1,
+            "swell quota_config.max_concurrency matches top-level max_concurrency",
+        )
+        swell_body = json.loads(swell_text)
+        swell_created = swell_body["data"]["passes"][0]
+        check(swell_created.get("status") == "unused", "new swell pass status must be unused")
+        swell_masked = swell_created.get("masked_pass", "")
+        ad.wait_for_selector("h2:has-text('批次已生成')", timeout=8000)
+        shot(ad, "m4-live-09-admin-swell-generated.jpg")
+        ad.get_by_role("button", name="完成").click()
+        ad.wait_for_timeout(800)
+        ad.wait_for_selector(f"text={swell_batch_name}", timeout=6000)
+
+        # UI status filter (client-side) + direct API check with contract enum status=unused
+        ad.get_by_label("状态筛选").select_option("unused")
+        ad.wait_for_timeout(400)
+        filtered_table_text = ad.locator("table").inner_text()
+        check("未使用" in filtered_table_text, "unused filter shows 未使用 rows")
+        check(tide_masked in filtered_table_text and swell_masked in filtered_table_text, "unused filter includes new tide + swell passes")
+        check("已用完" not in filtered_table_text, "unused filter excludes used seed pass")
+        shot(ad, "m4-live-10-admin-passes-unused-filter.jpg", full_page=True)
+        admin_token = ad.evaluate("JSON.parse(localStorage.getItem('sentiluna.auth.v1')).accessToken")
+        unused_resp = requests.get(
+            f"{API}/admin/passes",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            params={"status": "unused", "limit": 200},
+            timeout=10,
+        )
+        print("  GET /admin/passes?status=unused ->", unused_resp.status_code, flush=True)
+        check(unused_resp.status_code == 200, f"GET /admin/passes?status=unused expected 200, got {unused_resp.status_code}")
+        unused_data = unused_resp.json().get("data", {})
+        check(
+            unused_data.get("total", 0) >= 2
+            and all(item.get("status") == "unused" for item in unused_data.get("items", [])),
+            "status=unused API filter returns only unused passes including new tide + swell",
+        )
+        check(tide_masked in json.dumps(unused_data, ensure_ascii=False) and swell_masked in json.dumps(unused_data, ensure_ascii=False), "unused API list includes new tide + swell masked passes")
         admin_ctx.close()
 
         # 4. User redeems the generated pass (preview modal -> confirm -> account)
@@ -264,7 +329,7 @@ def main() -> None:
         dialog = up.get_by_role("dialog")
         check("潮汐票" in dialog.inner_text() and "Muse" in dialog.inner_text(), "preview modal shows tide + applicable model")
         assert_no_semantic_classes(up, "live-redeem-modal")
-        shot(up, "m4-live-09-redeem-preview.jpg")
+        shot(up, "m4-live-11-redeem-preview.jpg")
         with up.expect_response(lambda r: r.url.endswith("/api/v1/passes/redeem") and r.request.method == "POST") as redeem_info:
             up.get_by_role("button", name="确认激活").click()
         redeem_resp = redeem_info.value
@@ -277,14 +342,14 @@ def main() -> None:
         entitlement_id = redeem_body["data"]["entitlement"]["id"]
         up.wait_for_selector("text=通行票已激活", timeout=6000)
         assert_no_semantic_classes(up, "live-redeem-success")
-        shot(up, "m4-live-10-redeem-success.jpg")
+        shot(up, "m4-live-12-redeem-success.jpg")
 
         up.goto(f"{BASE}/account", wait_until="networkidle")
         up.wait_for_timeout(700)
         acc_text = up.locator("main").inner_text()
         check("潮汐票" in acc_text and "SL-MUSE-****" in acc_text, "account shows redeemed entitlement card")
         assert_no_semantic_classes(up, "live-account-entitlement")
-        shot(up, "m4-live-11-account-entitlement.jpg", full_page=True)
+        shot(up, "m4-live-13-account-entitlement.jpg", full_page=True)
 
         # idempotent replay + duplicate different key via real API (token from page localStorage, never printed)
         token = up.evaluate("JSON.parse(localStorage.getItem('sentiluna.auth.v1')).accessToken")

@@ -649,7 +649,7 @@ export const mockApi = {
         duration_hours: def.duration_hours,
         is_unlimited_quota: def.is_unlimited_quota,
         max_concurrency: def.max_concurrency,
-        quota_config: { ...def.quota_config },
+        quota_config: def.quota_config ? { ...def.quota_config } : null,
         scope_type: def.scope_type,
         allowed_targets: [...def.allowed_targets],
         applicable_models: buildApplicableModels(state, def.scope_type, def.allowed_targets),
@@ -677,7 +677,7 @@ export const mockApi = {
         allowed_targets: [...def.allowed_targets],
         is_unlimited_quota: def.is_unlimited_quota,
         max_concurrency: def.max_concurrency,
-        quota_config: { ...def.quota_config },
+        quota_config: def.quota_config ? { ...def.quota_config } : null,
         starts_at: now.toISOString(),
         expires_at: new Date(now.getTime() + def.duration_hours * 3600 * 1000).toISOString(),
         source_masked_pass: maskPassCode(def.pass_plain),
@@ -829,14 +829,14 @@ export const mockApi = {
           pass_plain: plain,
           masked_pass: masked,
           invite_url: `${origin}/redeem?pass=${plain}`,
-          status: 'active',
+          status: 'unused',
         });
         listItems.push({
           id,
           batch_id: batchId,
           masked_pass: masked,
           ticket_type: normalized.ticket_type,
-          status: 'active',
+          status: 'unused',
           max_activations: normalized.max_activations,
           activated_count: 0,
           duration_hours: normalized.duration_hours,
@@ -928,10 +928,22 @@ function validatePassBatchInput(input: PassBatchCreateRequest): NormalizedPassBa
   const isUnlimited = input.is_unlimited_quota ?? isTide;
   const quotaConfig = input.quota_config ?? null;
   if (quotaConfig) {
-    for (const value of Object.values(quotaConfig)) {
-      if (typeof value === 'number' && (!Number.isInteger(value) || value < 0)) {
-        fail(isZh() ? '额度配置必须是非负整数。' : 'Quota values must be non-negative integers.');
+    // Contract QuotaConfig: all three keys are required when non-null.
+    for (const key of ['daily_turns', 'daily_video_seconds', 'max_concurrency'] as const) {
+      const value = (quotaConfig as Record<string, unknown>)[key];
+      if (typeof value !== 'number' || !Number.isInteger(value)) {
+        fail(
+          isZh()
+            ? `quota_config.${key} 必填且为整数。`
+            : `quota_config.${key} is required and must be an integer.`,
+        );
       }
+    }
+    if (quotaConfig.daily_turns < 0 || quotaConfig.daily_video_seconds < 0) {
+      fail(isZh() ? '每日额度不能为负数。' : 'Daily quota values must be non-negative.');
+    }
+    if (quotaConfig.max_concurrency < 1 || quotaConfig.max_concurrency > 10) {
+      fail(isZh() ? 'quota_config.max_concurrency 需为 1–10。' : 'quota_config.max_concurrency must be 1–10.');
     }
   }
   return {

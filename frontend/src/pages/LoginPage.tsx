@@ -154,13 +154,13 @@ export function LoginPage() {
         </p>
 
         {USE_MOCK ? (
-          <div className="rounded-2xl border border-hairline bg-subtle p-3.5">
+          <div className="soft-flat rounded-2xl p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-medium text-fg-secondary">{t('auth.mockTitle')}</p>
               <span className="chip chip-outline">{t('common.mockBadge')}</span>
             </div>
             <div className="mt-2 grid gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[color-mix(in_srgb,var(--bg-surface-solid)_70%,transparent)] px-3 py-2">
+              <div className="soft-inset flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-fg">{t('auth.mockUserLabel')}</p>
                   <p className="truncate font-mono text-[11px] text-fg-tertiary">
@@ -171,7 +171,7 @@ export function LoginPage() {
                   {t('auth.fillDemo')}
                 </button>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[color-mix(in_srgb,var(--bg-surface-solid)_70%,transparent)] px-3 py-2">
+              <div className="soft-inset flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-fg">{t('auth.mockAdminLabel')}</p>
                   <p className="truncate font-mono text-[11px] text-fg-tertiary">

@@ -4,11 +4,11 @@ Sentiluna 模型门户与 Muse 语音直通数字人体验平台的 React 前端
 
 - M0：工程骨架、主题/i18n、全部 P0 页面与 Mock 流程、WS 帧/消息协议封装（已验收）
 - M1：门户模型列表、登录/注册/401 自动 refresh、角色底档上传与管理、音色授权朗读核验已接通真实 FastAPI 后端；模型服务未接入时工作台明确显示「模型服务待接入 / 高算力服务暂未上线」，不伪造结果
-- M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站状态色改为墨白单色，清理 AI 腔对举文案
+- M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站控件采用软质压膜浮雕（Soft-Laminated Emboss）风格；状态/开放/Free/系列标签采用 §7 低饱和淡彩胶囊，仅拒绝/不可用状态使用墨色；清理 AI 腔对举文案；全站页脚署名「CUG刘袁缘课题组」
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind CSS 4（CSS-first token）+ React Router 7 + Lucide 线性图标
 - 主要依赖：`clsx`、`tailwind-merge`、`lucide-react`
 - 单元测试：Vitest（API 客户端 refresh 重试、WS 协议帧/消息、PCM 工具、i18n 字典与文案规范、通行票流程/幂等键、管理端鉴权、M4 Mock 契约）
-- 端到端冒烟脚本：`scripts/m0_smoke.py`、`scripts/m4_smoke.py`（Mock）；`scripts/m1_live_smoke.py`、`scripts/m4_live_smoke.py`（真实后端）
+- 端到端冒烟脚本：`scripts/m0_smoke.py`、`scripts/m4_smoke.py`、`scripts/soft_emboss_screens.py`（Mock）；`scripts/m1_live_smoke.py`、`scripts/m4_live_smoke.py`（真实后端）
 
 ## 启动与构建
 
@@ -56,7 +56,7 @@ npm run dev
 - 授权核验录音：`MediaRecorder` 以 `echoCancellation/noiseSuppression/autoGainControl` 采集，提交前在浏览器内解码并转成 16-bit PCM WAV（`lib/media/audioConvert.ts`），兼容真实 ASR 桥。
 - 角色底档参考录音：上传仅接受 WAV / MP3 / OGG；现场录音同样在浏览器内转 WAV 后上传（服务端按魔术字节校验）。
 - 模型服务未接入时：Studio 顶部告警显示「模型服务待接入 / 高算力服务暂未上线」，不会产生 Mock 回复或伪造 MP4；`/sessions` + WS 未就绪时同样不伪造结果。
-- 尚未在真实后端实现（按契约扩展 / M2、M3、M4 推进）：`/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/sessions/{id}/turn-mp4`、`/ws/v1/sessions/{id}`。这些页面在真实模式下会给出明确的“接口待上线/契约扩展”或模型不可用提示，不会报未捕获异常。
+- M4 的 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/admin/passes*` 已按冻结契约 v0.2.0 接通真实后端；M2/M3 的 `/sessions/{id}/turn-mp4` 与 `/ws/v1/sessions/{id}` 音画链路尚未接入，工作台会明确显示「模型服务待接入 / 高算力服务暂未上线」或不可用提示，不伪造结果。
 
 ### 测试账号
 
@@ -103,7 +103,8 @@ frontend/
 │  ├─ m0_smoke.py              # Mock 全流程 + 移动端约束断言
 │  ├─ m1_live_smoke.py         # 真实后端 M1 联调（注册/门户/底档/refresh/授权 ASR/登录）
 │  ├─ m4_smoke.py              # M4 页面/颜色/文案/管理端/通行票/Mock 联调
-│  └─ m4_live_smoke.py         # 真实后端 v0.2.0 联调（5 系列/订阅/账户/管理端/通行票闭环）
+│  ├─ m4_live_smoke.py         # 真实后端 v0.2.0 联调（5 系列/订阅/账户/管理端/通行票闭环）
+│  └─ soft_emboss_screens.py   # M4-06 软质压膜浮雕 + §7 淡彩 + 390×844 浅/深色截图与样式断言
 ├─ reports/
 │  ├─ M0-front.md / M1-front.md / M4-front.md
 │  └─ screenshots/             # 本地生成（根 .gitignore 忽略 *.jpg，可脚本复现）
@@ -143,7 +144,7 @@ frontend/
 7. WS 二进制帧 12 字节大端头（`0x01/0x02/0x03`）；10 类文本消息按 `ws-messages.schema.json` **严格校验必填字段**：`reply.text_delta.is_final`、`reply.done.audio_duration_ms` 均为必填；`session.pong` 回显 `client_time_ms`；处理 close code `4400/4401/4403`，重连仅重发 `session.start`，不重复创建会话/扣配额。
 8. 媒体元素 URL 通过 `withMediaToken()` 自动附加 `?token=<access_token>`（`/api/v1/media/{asset_id}/play`）。
 
-> 待契约补充（M4）：冻结版 `openapi.yaml` 尚未包含 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*` 的真实后端实现；前端在真实模式下对这些能力给出待上线提示，Mock 模式保留完整演示。
+> 契约 v0.2.0（冻结）：已包含 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/admin/passes*`，前端已全部接通真实后端并通过 `m4_live_smoke.py` 回归；M2/M3 音画链路的 `/sessions/{id}/turn-mp4` 与 `/ws/v1/sessions/{id}` 仍待后端接入，前端在真实模式下明确显示不可用，不伪造结果。
 
 ## 移动端竖屏与可访问性
 
@@ -156,10 +157,14 @@ frontend/
 - Studio 视频区移动端 `max-height: 34dvh`、桌面 `min(47dvh, 520px)`；固定展示「AI 生成」角标与非商业科研预览声明。
 - 动效遵循 `prefers-reduced-motion`；Mood Orb 6–8s 呼吸、≤12px 指针视差、800ms 系列色过渡。
 
-## M4 颜色与文案规范（用户反馈整改）
+## M4 设计规范：软质压膜浮雕 + §7 淡彩 + 文案（用户反馈整改）
 
-- 全站状态不使用红/绿/琥珀等语义色：`chip-green/red/amber/rose/lavender` 已移除，改为 `chip-neutral`（bg-subtle + 发丝边框）、`chip-outline`（发丝边框）与 `chip-ink`（墨白反色）三种单色胶囊，通过文案、图标与小圆点区分；`Alert` 四种 variant 全部改为单色底 + 不同图标；`.btn-danger` 改为单色描边；账户进度条/趋势与 Studio 录制指示全部单色。
-- 5 系列马卡龙色仅用于系列身份（系列 Tab 圆点、家族生态节点、档位条）与 Mood Orb；首页 hero 的 Muse 标签使用 `.chip-muse`（浅色 `#FCE5EF` 柔底 + 次级文字，深色低饱和粉底 + 次级文字），不再使用深玫红 `chip-rose`。
+规范来源：`docs/design/soft-emboss-design.md`（§1–6 软质压膜浮雕，§7 淡彩补充优先级最高）。
+
+- 控件统一「软质压膜浮雕」：移除所有控件轮廓 border 与 backdrop-filter（玻璃拟态），改用多层体积阴影（外阴影 + 外高光 + 内阴影/内高光 + 2–4% 曲率渐变），光源固定左上；凸起默认、hover 轻抬、按下平滑转凹陷；输入框/选中/按下为凹陷；焦点为外围柔光环（非细描边）；`@media (hover: hover)` 门控悬停、`prefers-reduced-motion` 关闭位移动画、`forced-colors` 保留系统 outline；移动端 390×844 阴影扩散缩小 30–40%，触控热区 ≥44px。
+- 组件基元：`.soft-raised`、`.soft-inset`、`.soft-flat`、`.soft-chip`、`.soft-choice`、`.soft-tab-slot/.soft-tab`、`.soft-switch*`、`.soft-checkbox`、`.soft-float`、`.soft-screen`、`.soft-ink`、`.stage-chip`；卡片/弹窗/输入/按钮/标签/Tab/开关/复选框全部改用该体系。
+- §7 低饱和淡彩胶囊（`chip-green/red/amber/rose/lavender` 等旧语义色已移除，无高饱和纯绿/纯红）：`已上线 · 体验开放` = 淡青 `chip-tint-cyan`；`Free · 免费体验` = 淡黄 `chip-tint-yellow`；通行票/角色授权/生效中等 = 同色系淡彩；系列标签用 PRD 五色马卡龙（Mirror 蓝 / Muse 粉 / Mind 紫 / Sense 青 / World 黄）；淡彩胶囊使用同色系低透明阴影与内高光，浅/深色文字对比度均 ≥ 4.5:1（脚本实测 5.4–8.1:1）。墨色仅用于拒绝/不可用状态（`chip-reject`：已下线、维护中、已用完、已过期、已作废等）；主 CTA 仍为墨白胶囊（浅色墨底白字 / 深色月白底墨字）。首页 Hero 的 Muse 标签使用 `.chip-muse` 柔底 + 次级文字，不再使用深玫红 `chip-rose`。
+- 全站页脚（`SiteFooter`）在「非商业科研预览」声明旁展示署名淡彩胶囊：中文逐字为「CUG刘袁缘课题组」，英文为「CUG Liu Yuanyuan Research Group」；390×844 下可换行、不溢出。
 - 清理“不是…是/而是…”AI 腔：`home.demoTitle` 改为「声音直达，表情随声而生」/「Voice straight through, expression follows」；`admin.forbiddenDesc` 改为「仅管理员可访问管理后台」/「Administrator access is required for the admin area.」；单元测试对 zh/en 文案做正则防回归。
 - 通行票相关中文文案不含“码”字：统一「通行票 / 输入通行票 / 潮汐票 / 涌浪票」；列表脱敏字段为「脱敏展示」；英语统一 Pass / Tide Pass / Swell Pass。
 
@@ -167,7 +172,7 @@ frontend/
 
 需要 Python Playwright（`python -m playwright install chromium`）。使用 webapp-testing 的 `with_server.py` 启动 Vite 后运行。
 
-### Mock 全流程（`scripts/m0_smoke.py`，M1 已扩展）
+### Mock 全流程（`scripts/m0_smoke.py`，M1/M4 已扩展）
 
 ```bash
 python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/m0_smoke.py
@@ -188,11 +193,16 @@ python <webapp-testing>/scripts/with_server.py --server "npm run dev" --port 517
 ### M4 冒烟测试
 
 ```bash
-# Mock 全流程：五系列公开/墨白单色/无 AI 腔/订阅/通行票弹窗/管理员生成批次/CSV/移动端
+# Mock 全流程：五系列公开/淡彩+浮雕/无 AI 腔/订阅/通行票弹窗/管理员生成批次/CSV/移动端/页脚署名
 python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/m4_smoke.py
+
+# M4-06 软质压膜浮雕 + §7 淡彩 + 390×844 浅/深色截图与样式断言
+python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/soft_emboss_screens.py
 
 # 真实后端联调（需 backend 8000 与管理员账号：脚本读取 root .env 的 BOOTSTRAP_ADMIN_* 或环境变量 M4_ADMIN_EMAIL/M4_ADMIN_PASSWORD）
 python <webapp-testing>/scripts/with_server.py --server "npm run dev" --port 5173 -- python scripts/m4_live_smoke.py
 ```
 
-`m4_live_smoke.py` 覆盖：公开 `/models` 5 系列 released/free、`/muse` 未登录仍跳登录、`/series/world/subscribe` 200、注册 201、`/account/summary` 200、管理员登录 200、`PATCH /admin/models/{id}` 下载开关（验证后还原）、`POST /admin/passes` 201（一次性明文/邀请链接/CSV/脱敏列表）、`POST /passes/preview` 200、`POST /passes/redeem` 200（带 `Idempotency-Key`）、同键重放 `is_replayed=true`、新键重复兑换 409 `PASS_ALREADY_REDEEMED`、个人中心资格卡展示、非管理员 `/admin/passes` 403。
+`m4_live_smoke.py` 覆盖：公开 `/models` 5 系列 released/free、`/muse` 未登录仍跳登录、`/series/world/subscribe` 200、注册 201、`/account/summary` 200、管理员登录 200、`PATCH /admin/models/{id}` 下载开关（验证后还原）、`POST /admin/passes` 201（潮汐票 + 涌浪票，含 `quota_config.daily_turns/daily_video_seconds/max_concurrency`、一次性明文/邀请链接/CSV/脱敏列表）、`GET /admin/passes?status=unused` 200 且列表状态为「未使用」、`POST /passes/preview` 200、`POST /passes/redeem` 200（带 UUID `Idempotency-Key`）、同键重放 `is_replayed=true`、新键重复兑换 409 `PASS_ALREADY_REDEEMED`、个人中心资格卡展示、非管理员 `/admin/passes` 403。
+
+`soft_emboss_screens.py` 覆盖：390×844 首页/系列页/登录/注册/工作台/角色底档/授权核验/通行票/确认弹窗/个人中心/设置/管理端模型/管理端通行票/生成弹窗（浅色与深色），并逐页断言：控件与卡片无 border、无 backdrop-filter、盒阴影含多层 `inset` 浮雕配方、输入框为凹陷且聚焦有柔光环、无横向溢出、主要触控目标 ≥44px、淡彩胶囊文字对比度 ≥4.5:1 且非拒绝状态无黑底白字、页脚中文署名逐字一致且不溢出。

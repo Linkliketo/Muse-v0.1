@@ -1,6 +1,6 @@
 """M4 UX/completeness smoke test (Mock mode via `npm run dev:mock`, 127.0.0.1:5173).
 
-Covers: all five series public with Free/live monochrome badges, hero soft Muse tag, AI-tone copy cleanup,
+Covers: all five series public with Free/live pastel emboss badges, hero soft Muse tag, AI-tone copy cleanup,
 non-commercial footer, no red/green semantic classes, series subscribe, Studio download note + AI badge,
 redeem modal + no "码" copy, account summary layout, settings theme persistence + logout,
 admin models download toggle, admin pass generation validation + one-time plaintext + CSV download + list,
@@ -96,13 +96,14 @@ def main() -> None:
         hero_tag = page.locator(".chip-muse").first
         check(hero_tag.is_visible(), "hero Muse tag visible")
         tag_style = hero_tag.evaluate(
-            "el => { const s = getComputedStyle(el); return { color: s.color, bg: s.backgroundColor, cls: el.className }; }"
+            "el => { const s = getComputedStyle(el); return { color: s.color, bg: s.backgroundColor, bgImage: s.backgroundImage, cls: el.className }; }"
         )
         check("chip-rose" not in tag_style["cls"], "hero Muse tag must not use chip-rose")
         check(tag_style["color"] != "rgb(154, 61, 98)", f"hero Muse tag color must not be deep rose: {tag_style['color']}")
-        check(tag_style["bg"] != "rgba(0, 0, 0, 0)", "hero Muse tag should have a soft background")
+        check(tag_style["bg"] != "rgba(0, 0, 0, 0)" or tag_style.get("bgImage", "none") != "none", "hero Muse tag should have a soft background")
         page.wait_for_timeout(250)
         check("不是文字接龙" not in page.locator("main").inner_text(), "AI-tone phrase removed (zh)")
+        check("CUG刘袁缘课题组" in page.locator("footer").inner_text(), "footer carries exact zh attribution CUG刘袁缘课题组")
         assert_no_semantic_classes(page, "home")
         shot(page, "m4-02-home-all-series.jpg", full_page=True)
 
@@ -113,6 +114,7 @@ def main() -> None:
         check("Voice straight through, expression follows" in page.locator("main").inner_text(), "AI-tone phrase fixed (en)")
         check("Not a text relay" not in page.locator("main").inner_text(), "old EN AI-tone phrase removed")
         check("Free · Open access" in page.locator("main").inner_text(), "EN Free badge present for all series")
+        check("CUG Liu Yuanyuan Research Group" in page.locator("footer").inner_text(), "footer carries EN attribution")
         header.get_by_role("button", name="切换到简体中文").click()
         page.wait_for_timeout(350)
 

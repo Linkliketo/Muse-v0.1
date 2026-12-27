@@ -48,7 +48,7 @@ export interface MockPassDefinition {
   duration_hours: number;
   is_unlimited_quota: boolean;
   max_concurrency: number;
-  quota_config: QuotaConfig;
+  quota_config: QuotaConfig | null;
   /** Pre-set lifecycle for demo error paths. */
   forced_status?: 'expired' | 'revoked';
 }
@@ -86,7 +86,7 @@ export const MOCK_PASSES: MockPassDefinition[] = [
     duration_hours: 168,
     is_unlimited_quota: true,
     max_concurrency: 3,
-    quota_config: {},
+    quota_config: null,
   },
   {
     pass_plain: 'SL-MUSE-SWLG-2XQ8-M4RN',
@@ -96,7 +96,7 @@ export const MOCK_PASSES: MockPassDefinition[] = [
     duration_hours: 72,
     is_unlimited_quota: false,
     max_concurrency: 1,
-    quota_config: { daily_turns: 50, daily_video_seconds: 300 },
+    quota_config: { daily_turns: 50, daily_video_seconds: 300, max_concurrency: 1 },
   },
   {
     pass_plain: 'SL-MUSE-EXPD-2XQ8-M4RN',
@@ -106,7 +106,7 @@ export const MOCK_PASSES: MockPassDefinition[] = [
     duration_hours: 48,
     is_unlimited_quota: false,
     max_concurrency: 1,
-    quota_config: { daily_turns: 20, daily_video_seconds: 120 },
+    quota_config: { daily_turns: 20, daily_video_seconds: 120, max_concurrency: 1 },
     forced_status: 'expired',
   },
   {
@@ -117,7 +117,7 @@ export const MOCK_PASSES: MockPassDefinition[] = [
     duration_hours: 120,
     is_unlimited_quota: false,
     max_concurrency: 2,
-    quota_config: { daily_turns: 80, daily_video_seconds: 600 },
+    quota_config: { daily_turns: 80, daily_video_seconds: 600, max_concurrency: 2 },
   },
   {
     pass_plain: 'SL-MUSE-REVK-2XQ8-M4RN',
@@ -127,7 +127,7 @@ export const MOCK_PASSES: MockPassDefinition[] = [
     duration_hours: 168,
     is_unlimited_quota: true,
     max_concurrency: 3,
-    quota_config: {},
+    quota_config: null,
     forced_status: 'revoked',
   },
 ];
@@ -336,7 +336,7 @@ export function createInitialState(): MockState {
       duration_hours: 72,
       is_unlimited_quota: false,
       max_concurrency: 1,
-      quota_config: { daily_turns: 50, daily_video_seconds: 300 },
+      quota_config: { daily_turns: 50, daily_video_seconds: 300, max_concurrency: 1 },
       is_canary_allowed: false,
       quantity: 6,
       activated_count: 1,
@@ -391,7 +391,7 @@ export function createInitialState(): MockState {
       allowed_targets: ['series:muse'],
       is_unlimited_quota: false,
       max_concurrency: 2,
-      quota_config: { daily_turns: 80, daily_video_seconds: 600 },
+      quota_config: { daily_turns: 80, daily_video_seconds: 600, max_concurrency: 2 },
       starts_at: createdAt,
       expires_at: usedEntitlementExpiry,
       source_masked_pass: 'SL-MUSE-****-****-M4RN',

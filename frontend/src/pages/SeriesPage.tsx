@@ -7,7 +7,7 @@ import { SERIES, isSeriesSlug } from '../lib/constants/series';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { localizedModelDescription, localizedModelName, modelsForSeries } from '../lib/models';
 import { MoodOrb } from '../components/MoodOrb';
-import { AccessChip, StatusChip } from '../components/ModelBadges';
+import { AccessChip, SeriesChip, StatusChip } from '../components/ModelBadges';
 import { Alert } from '../components/ui/Alert';
 import { ModelAction } from '../components/ModelAction';
 import { Spinner } from '../components/ui/Spinner';
@@ -89,7 +89,10 @@ export function SeriesPage() {
             />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-[0.16em] text-fg-tertiary">{t('seriesPage.eyebrow')}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-medium uppercase tracking-[0.16em] text-fg-tertiary">{t('seriesPage.eyebrow')}</p>
+              <SeriesChip slug={series.slug}>{isZh ? series.positionZh : series.positionEn}</SeriesChip>
+            </div>
             <h1 className="mt-2 font-serif text-[38px] leading-none text-fg md:text-[54px]">{series.name}</h1>
             <p className="mt-4 text-lg font-medium leading-snug text-fg md:text-[22px]">
               {locale === 'zh-CN' ? series.taglineZh : series.taglineEn}

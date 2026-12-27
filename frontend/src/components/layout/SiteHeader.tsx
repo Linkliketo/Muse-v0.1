@@ -14,7 +14,6 @@ import {
 import { useAuth } from '../../lib/auth/AuthContext';
 import { userDisplayName, userInitial } from '../../lib/auth/display';
 import { useI18n } from '../../lib/i18n/I18nContext';
-import { cn } from '../../lib/cn';
 import { LanguageButton, ThemeButton } from '../AppearanceControls';
 
 function BrandMark() {
@@ -85,25 +84,22 @@ export function SiteHeader() {
     window.location.assign('/');
   };
 
-  const navLinkClass = (active: boolean) =>
-    cn(
-      'inline-flex min-h-11 items-center rounded-full px-4 text-sm transition-colors',
-      active ? 'bg-subtle text-fg' : 'text-fg-secondary hover:text-fg',
-    );
+  const navLinkClass = () =>
+    'soft-tab inline-flex min-h-11 items-center rounded-full px-4 text-sm';
 
   return (
-    <header className="safe-top sticky top-0 z-40 border-b border-hairline bg-[color-mix(in_srgb,var(--bg-page-from)_82%,transparent)] backdrop-blur-xl">
+    <header className="safe-top sticky top-0 z-40 border-b border-hairline bg-[var(--bg-page-from)]">
       <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-2 px-4 md:h-[72px] md:px-6">
         <div className="flex min-w-0 items-center gap-6">
           <BrandMark />
           <nav aria-label={t('nav.menu')} className="hidden items-center gap-1 lg:flex">
-            <Link to="/#series" className={navLinkClass(currentPath === '/')}>
+            <Link to="/#series" className={navLinkClass()} aria-current={currentPath === '/' ? 'page' : undefined}>
               {seriesLabel}
             </Link>
-            <Link to="/muse" className={navLinkClass(currentPath.startsWith('/muse'))}>
+            <Link to="/muse" className={navLinkClass()} aria-current={currentPath.startsWith('/muse') ? 'page' : undefined}>
               {t('nav.studio')}
             </Link>
-            <Link to="/redeem" className={navLinkClass(currentPath.startsWith('/redeem'))}>
+            <Link to="/redeem" className={navLinkClass()} aria-current={currentPath.startsWith('/redeem') ? 'page' : undefined}>
               {redeemLabel}
             </Link>
           </nav>
@@ -125,7 +121,7 @@ export function SiteHeader() {
               >
                 <span
                   aria-hidden="true"
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-hairline bg-subtle text-sm font-medium text-fg"
+                  className="soft-inset flex h-8 w-8 items-center justify-center rounded-full text-sm font-medium text-fg"
                 >
                   {userInitial(user)}
                 </span>
@@ -134,7 +130,7 @@ export function SiteHeader() {
               {userMenuOpen ? (
                 <div
                   role="menu"
-                  className="glass-card animate-fade-up absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-2xl p-1.5 shadow-soft"
+                  className="soft-float animate-fade-up absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-2xl p-1.5"
                 >
                   <div className="px-3 py-2">
                     <p className="truncate text-sm font-medium text-fg">{userDisplayName(user)}</p>
@@ -144,7 +140,7 @@ export function SiteHeader() {
                   <Link
                     role="menuitem"
                     to="/account"
-                    className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm text-fg-secondary hover:bg-subtle hover:text-fg"
+                    className="soft-tab flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm"
                   >
                     <UserRound aria-hidden="true" size={17} strokeWidth={1.5} />
                     {t('nav.account')}
@@ -152,7 +148,7 @@ export function SiteHeader() {
                   <Link
                     role="menuitem"
                     to="/settings"
-                    className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm text-fg-secondary hover:bg-subtle hover:text-fg"
+                    className="soft-tab flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm"
                   >
                     <Settings aria-hidden="true" size={17} strokeWidth={1.5} />
                     {t('nav.settings')}
@@ -161,7 +157,7 @@ export function SiteHeader() {
                     <Link
                       role="menuitem"
                       to="/admin/models"
-                      className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm text-fg-secondary hover:bg-subtle hover:text-fg"
+                      className="soft-tab flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm"
                     >
                       <LayoutDashboard aria-hidden="true" size={17} strokeWidth={1.5} />
                       {t('nav.admin')}
@@ -172,7 +168,7 @@ export function SiteHeader() {
                     role="menuitem"
                     type="button"
                     onClick={handleLogout}
-                    className="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left text-sm text-fg-secondary hover:bg-subtle hover:text-fg"
+                    className="soft-tab flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left text-sm"
                   >
                     <LogOut aria-hidden="true" size={17} strokeWidth={1.5} />
                     {t('nav.logout')}
@@ -208,26 +204,26 @@ export function SiteHeader() {
       </div>
 
       {mobileOpen ? (
-        <div className="animate-fade-up border-t border-hairline bg-[var(--bg-surface-solid)] px-4 pb-4 pt-3 lg:hidden">
+        <div className="soft-flat animate-fade-up rounded-b-[24px] px-4 pb-4 pt-3 lg:hidden">
           <nav aria-label={t('nav.menu')} className="flex flex-col gap-1">
             <Link
               to="/#series"
               onClick={() => setMobileOpen(false)}
-              className="flex min-h-12 items-center rounded-xl px-3 text-[15px] text-fg hover:bg-subtle"
+              className="soft-tab flex min-h-12 items-center rounded-xl px-3 text-[15px]"
             >
               {seriesLabel}
             </Link>
             <Link
               to="/muse"
               onClick={() => setMobileOpen(false)}
-              className="flex min-h-12 items-center rounded-xl px-3 text-[15px] text-fg hover:bg-subtle"
+              className="soft-tab flex min-h-12 items-center rounded-xl px-3 text-[15px]"
             >
               {t('nav.studio')}
             </Link>
             <Link
               to="/redeem"
               onClick={() => setMobileOpen(false)}
-              className="flex min-h-12 items-center gap-2 rounded-xl px-3 text-[15px] text-fg hover:bg-subtle"
+              className="soft-tab flex min-h-12 items-center gap-2 rounded-xl px-3 text-[15px]"
             >
               <Ticket aria-hidden="true" size={17} strokeWidth={1.5} />
               {redeemLabel}
@@ -238,7 +234,7 @@ export function SiteHeader() {
                 <div className="flex items-center gap-3 rounded-xl px-3 py-2">
                   <span
                     aria-hidden="true"
-                    className="flex h-9 w-9 items-center justify-center rounded-full border border-hairline bg-subtle text-sm font-medium text-fg"
+                    className="soft-inset flex h-9 w-9 items-center justify-center rounded-full text-sm font-medium text-fg"
                   >
                     {userInitial(user)}
                   </span>
@@ -250,7 +246,7 @@ export function SiteHeader() {
                 <Link
                   to="/muse/personas"
                   onClick={() => setMobileOpen(false)}
-                  className="flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px] text-fg hover:bg-subtle"
+                  className="soft-tab flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px]"
                 >
                   <UserRound aria-hidden="true" size={17} strokeWidth={1.5} />
                   {t('nav.personas')}
@@ -258,7 +254,7 @@ export function SiteHeader() {
                 <Link
                   to="/account"
                   onClick={() => setMobileOpen(false)}
-                  className="flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px] text-fg hover:bg-subtle"
+                  className="soft-tab flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px]"
                 >
                   <UserRound aria-hidden="true" size={17} strokeWidth={1.5} />
                   {t('nav.account')}
@@ -266,7 +262,7 @@ export function SiteHeader() {
                 <Link
                   to="/settings"
                   onClick={() => setMobileOpen(false)}
-                  className="flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px] text-fg hover:bg-subtle"
+                  className="soft-tab flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px]"
                 >
                   <Settings aria-hidden="true" size={17} strokeWidth={1.5} />
                   {t('nav.settings')}
@@ -275,7 +271,7 @@ export function SiteHeader() {
                   <Link
                     to="/admin/models"
                     onClick={() => setMobileOpen(false)}
-                    className="flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px] text-fg hover:bg-subtle"
+                    className="soft-tab flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-[15px]"
                   >
                     <ShieldCheck aria-hidden="true" size={17} strokeWidth={1.5} />
                     {t('nav.admin')}
@@ -284,7 +280,7 @@ export function SiteHeader() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-left text-[15px] text-fg-secondary hover:bg-subtle"
+                  className="soft-tab flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-left text-[15px]"
                 >
                   <LogOut aria-hidden="true" size={17} strokeWidth={1.5} />
                   {t('nav.logout')}

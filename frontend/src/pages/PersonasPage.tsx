@@ -170,7 +170,7 @@ export function PersonasPage() {
 
         {!loading && profiles.length === 0 ? (
           <div className="card-hairline flex flex-col items-start gap-3 rounded-[24px] p-6 md:p-8">
-            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-hairline bg-subtle text-fg-secondary">
+            <span className="soft-inset flex h-12 w-12 items-center justify-center rounded-full text-fg-secondary">
               <AudioLines aria-hidden="true" size={22} strokeWidth={1.5} />
             </span>
             <h3 className="text-lg font-medium text-fg">{t('personas.listEmpty')}</h3>
@@ -245,7 +245,7 @@ function PersonaCard({
   return (
     <article className="card-hairline flex flex-col rounded-[20px] p-4 md:p-5">
       <div className="flex gap-4">
-        <div className="relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-2xl border border-hairline bg-subtle">
+        <div className="soft-inset relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-2xl">
           <span
             aria-hidden="true"
             className="absolute inset-0 flex items-center justify-center bg-subtle text-2xl font-medium text-fg-tertiary"
@@ -266,12 +266,12 @@ function PersonaCard({
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-base font-medium text-fg">{profile.name}</h3>
             {verified ? (
-              <span className="chip chip-ink">
+              <span className="chip chip-tint-cyan">
                 <CheckCircle2 aria-hidden="true" size={12} strokeWidth={1.75} />
                 {t('personas.verified')}
               </span>
             ) : (
-              <span className="chip chip-outline">
+              <span className="chip chip-tint-yellow">
                 <ShieldAlert aria-hidden="true" size={12} strokeWidth={1.75} />
                 {t('personas.unverified')}
               </span>
@@ -486,7 +486,7 @@ function PersonaForm({
           <div>
             <p className="field-label">{t('personas.portraitLabel')}</p>
             <div className="flex items-start gap-4">
-              <div className="relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl border border-hairline bg-subtle">
+              <div className="soft-inset relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl">
                 {portraitPreviewUrl ? (
                   <img src={portraitPreviewUrl} alt={t('personas.portraitLabel')} className="h-full w-full object-cover" />
                 ) : (
@@ -523,15 +523,12 @@ function PersonaForm({
           {/* Reference audio */}
           <div>
             <p className="field-label">{t('personas.audioLabel')}</p>
-            <div className="mb-2 inline-flex rounded-full bg-subtle p-1">
+            <div className="soft-tab-slot mb-2 inline-flex rounded-full p-1">
               <button
                 type="button"
                 onClick={() => handleModeChange('upload')}
                 aria-pressed={audioMode === 'upload'}
-                className={cn(
-                  'inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
-                  audioMode === 'upload' ? 'bg-[var(--bg-surface-solid)] text-fg' : 'text-fg-secondary',
-                )}
+                className="soft-tab inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
                 disabled={submitting}
               >
                 <Upload aria-hidden="true" size={13} strokeWidth={1.5} />
@@ -541,10 +538,7 @@ function PersonaForm({
                 type="button"
                 onClick={() => handleModeChange('record')}
                 aria-pressed={audioMode === 'record'}
-                className={cn(
-                  'inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
-                  audioMode === 'record' ? 'bg-[var(--bg-surface-solid)] text-fg' : 'text-fg-secondary',
-                )}
+                className="soft-tab inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
                 disabled={submitting}
               >
                 <Mic aria-hidden="true" size={13} strokeWidth={1.5} />
@@ -600,7 +594,7 @@ function PersonaForm({
               </div>
             )}
 
-            <div className="mt-3 rounded-2xl border border-hairline px-3 py-2.5">
+            <div className="soft-inset mt-3 rounded-2xl px-3 py-2.5">
               {audioBlob ? (
                 <>
                   <p className="text-xs font-medium text-fg-secondary">

@@ -14,7 +14,7 @@ import { useI18n } from '../lib/i18n/I18nContext';
 import { localizedModelDescription, localizedModelName, modelsForSeries, pickFeaturedModel } from '../lib/models';
 import { cn } from '../lib/cn';
 import { MoodOrb } from '../components/MoodOrb';
-import { AccessChip, StatusChip } from '../components/ModelBadges';
+import { AccessChip, SeriesChip, StatusChip } from '../components/ModelBadges';
 import { Spinner } from '../components/ui/Spinner';
 import { Alert } from '../components/ui/Alert';
 import { ModelAction } from '../components/ModelAction';
@@ -158,7 +158,7 @@ export function HomePage() {
                 <div
                   role="tablist"
                   aria-label={t('home.seriesEyebrow')}
-                  className="tab-scroll no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 pb-1 md:mx-0 md:justify-center md:px-0"
+                  className="soft-tab-slot tab-scroll no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1.5 py-1.5 md:mx-0 md:justify-center"
                   style={{ WebkitMaskImage: 'linear-gradient(to right, #000 88%, transparent 100%)', maskImage: 'linear-gradient(to right, #000 88%, transparent 100%)' }}
                 >
                   {SERIES_LIST.map((series) => {
@@ -172,12 +172,7 @@ export function HomePage() {
                         aria-selected={active}
                         aria-controls={`series-panel-${series.slug}`}
                         onClick={() => setSelected(series.slug)}
-                        className={cn(
-                          'inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium transition-all duration-200',
-                          active
-                            ? 'bg-[var(--bg-surface-solid)] text-fg shadow-[0_2px_12px_rgba(28,35,70,0.08)]'
-                            : 'text-fg-secondary hover:text-fg',
-                        )}
+                        className="soft-tab inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium"
                       >
                         <span
                           aria-hidden="true"
@@ -217,7 +212,7 @@ export function HomePage() {
 
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="chip chip-neutral">{isZh ? currentSeries.positionZh : currentSeries.positionEn}</span>
+                    <SeriesChip slug={currentSeries.slug}>{isZh ? currentSeries.positionZh : currentSeries.positionEn}</SeriesChip>
                     {featured ? <StatusChip status={featured.status} /> : null}
                     {featured ? <AccessChip accessType={featured.access_type} /> : null}
                   </div>
@@ -306,7 +301,7 @@ export function HomePage() {
             {!error && seriesModels.length > 0 ? (
               <div key={`models-${selected}`} className="animate-fade-up grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {seriesModels.map((model) => (
-                  <article key={model.id} className="card-hairline flex flex-col rounded-[20px] p-5 transition-transform duration-200 hover:-translate-y-0.5">
+                  <article key={model.id} className="card-hairline flex flex-col rounded-[20px] p-5">
                     <div className="mb-3 flex flex-wrap items-center gap-2">
                       <StatusChip status={model.status} />
                     </div>
@@ -375,13 +370,13 @@ export function HomePage() {
             </div>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {TIER_ORDER.map((tier, index) => (
-                <div key={tier} className="rounded-2xl border border-hairline px-4 py-3">
+                <div key={tier} className="soft-flat rounded-2xl px-4 py-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs uppercase tracking-wide text-fg-secondary">{tier}</span>
                     <span className="font-mono text-[11px] text-fg-tertiary">{tier === 'rivus' ? '01' : tier === 'flumen' ? '02' : tier === 'lacus' ? '03' : '04'}</span>
                   </div>
                   <p className="mt-1 text-sm font-medium text-fg">{TIER_LABEL[tier][isZh ? 'zh' : 'en']}</p>
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-subtle">
+                  <div className="soft-inset mt-3 h-1.5 overflow-hidden rounded-full">
                     <div
                       className="h-full rounded-full"
                       style={{

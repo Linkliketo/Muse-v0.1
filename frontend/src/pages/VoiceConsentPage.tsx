@@ -235,7 +235,7 @@ export function VoiceConsentPage() {
 
       {/* Persona strip */}
       <div className="glass-card mt-5 flex flex-wrap items-center gap-3 rounded-[20px] p-4">
-        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-hairline bg-subtle">
+        <div className="soft-inset relative h-12 w-12 shrink-0 overflow-hidden rounded-xl">
           {profile.portrait_url ? (
             <img src={withMediaToken(profile.portrait_url)} alt={profile.name} className="h-full w-full object-cover" />
           ) : (
@@ -246,7 +246,7 @@ export function VoiceConsentPage() {
           <p className="truncate text-sm font-medium text-fg">{t('consent.personaLabel', { name: profile.name })}</p>
           <p className="mt-0.5 truncate font-mono text-[11px] text-fg-tertiary">{profile.id}</p>
         </div>
-        <span className={cn('chip', profile.is_voice_consent_verified ? 'chip-ink' : 'chip-outline')}>
+        <span className={cn('chip', profile.is_voice_consent_verified ? 'chip-tint-cyan' : 'chip-tint-yellow')}>
           {profile.is_voice_consent_verified ? (
             <>
               <ShieldCheck aria-hidden="true" size={12} strokeWidth={1.75} />
@@ -266,12 +266,12 @@ export function VoiceConsentPage() {
           <li key={label} className="flex shrink-0 items-center gap-1.5">
             <span
               className={cn(
-                'inline-flex min-h-8 items-center gap-2 rounded-full border px-3 text-xs',
+                'inline-flex min-h-8 items-center gap-2 rounded-full px-3 text-xs',
                 index === currentStep && !verified
-                  ? 'border-transparent bg-ink text-ink-fg'
+                  ? 'soft-inset font-medium text-fg'
                   : index <= currentStep
-                    ? 'border-transparent bg-subtle text-fg'
-                    : 'border-hairline text-fg-tertiary',
+                    ? 'soft-chip text-fg-secondary'
+                    : 'soft-flat text-fg-tertiary',
               )}
             >
               <span className="font-mono">{index + 1}</span>
@@ -284,7 +284,7 @@ export function VoiceConsentPage() {
 
       {verified ? (
         <section className="glass-card animate-fade-up mt-5 rounded-[24px] p-6 text-center md:p-8">
-          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-hairline bg-subtle text-fg">
+          <span className="soft-inset mx-auto flex h-16 w-16 items-center justify-center rounded-full text-fg">
             <CheckCircle2 aria-hidden="true" size={30} strokeWidth={1.5} />
           </span>
           <h2 className="mt-4 text-2xl font-medium text-fg">{t('consent.successTitle')}</h2>
@@ -345,7 +345,7 @@ export function VoiceConsentPage() {
                   ) : null}
                   {USE_MOCK ? <span className="chip chip-outline">{t('consent.challengeGenerated')}</span> : null}
                 </div>
-                <blockquote className="mt-3 rounded-2xl border border-hairline bg-subtle px-4 py-5 text-[17px] leading-loose text-fg md:px-6 md:text-xl">
+                <blockquote className="soft-inset mt-3 rounded-2xl px-4 py-5 text-[17px] leading-loose text-fg md:px-6 md:text-xl">
                   <ChallengeSentence text={challenge.challenge_text} />
                 </blockquote>
                 <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('consent.challengeNote')}</p>
@@ -375,14 +375,14 @@ export function VoiceConsentPage() {
             {verifyError ? <Alert variant="error" title={t('consent.failTitle')} className="mt-4">{verifyError}</Alert> : null}
             {notice ? <Alert variant="info" className="mt-4">{notice}</Alert> : null}
 
-            <div className="mt-4 rounded-2xl border border-hairline px-4 py-4">
+            <div className="soft-flat mt-4 rounded-2xl px-4 py-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'flex h-10 w-10 items-center justify-center rounded-full border border-hairline',
-                      recorder.isRecording ? 'bg-ink text-ink-fg' : 'bg-subtle text-fg-secondary',
+                      'flex h-10 w-10 items-center justify-center rounded-full',
+                      recorder.isRecording ? 'soft-ink' : 'soft-chip text-fg-secondary',
                     )}
                   >
                     <Mic size={18} strokeWidth={1.5} />
@@ -474,7 +474,7 @@ function ChallengeSentence({ text }: { text: string }) {
         /^\d{4}$/.test(part) ? (
           <span
             key={index}
-            className="mx-0.5 inline-flex items-center rounded-xl bg-ink px-2 py-0.5 align-baseline font-mono text-[1.18em] font-medium tracking-[0.12em] text-ink-fg"
+            className="soft-inset mx-0.5 inline-flex items-center rounded-xl px-2 py-0.5 align-baseline font-mono text-[1.18em] font-medium tracking-[0.12em] text-fg"
             aria-label={part.split('').join(' ')}
           >
             {part}

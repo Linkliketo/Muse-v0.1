@@ -17,7 +17,7 @@ export function ProtectedRoute({ children, requireAdmin = false }: { children: R
   if (requireAdmin && !isAdmin) {
     return (
       <section className="mx-auto flex w-full max-w-2xl flex-col items-center px-4 py-20 text-center md:px-6">
-        <span className="mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-hairline bg-subtle text-fg-secondary">
+        <span className="soft-inset mb-5 flex h-14 w-14 items-center justify-center rounded-full text-fg-secondary">
           <ShieldAlert aria-hidden="true" size={24} strokeWidth={1.5} />
         </span>
         <h1 className="text-2xl font-semibold text-fg md:text-3xl">{t('admin.forbiddenTitle')}</h1>
