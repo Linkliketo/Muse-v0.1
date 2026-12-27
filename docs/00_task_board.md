@@ -15,9 +15,9 @@
 | --- | --- | --- | --- | --- | --- |
 | MUSE-M0-00 | Muse-captain | git init、.gitignore、.env.example、docker-compose.yml、OWNERS.md、docs/ | P0 | docs/tasks/M0-00-infra.md | IN_PROGRESS |
 | MUSE-M0-01 | Muse-back | `contracts/openapi.yaml` + `contracts/ws-protocol.md` + JSON Schema；`backend/` 骨架 `/api/v1/health` 200 | P0 | docs/tasks/M0-01-back.md | CAPTAIN_ACCEPT（契约 v0.1.0 冻结，commit 57e0192） |
-| MUSE-M0-02 | Muse-front | `frontend/` Vite+TS+Tailwind 骨架、主题/i18n、路由、API/WS 封装、Mock 页面，`npm run build` 通过 | P0 | docs/tasks/M0-02-front.md | IN_PROGRESS（待交付报告） |
+| MUSE-M0-02 | Muse-front | `frontend/` Vite+TS+Tailwind 骨架、主题/i18n、路由、API/WS 封装、Mock 页面，`npm run build` 通过 | P0 | docs/tasks/M0-02-front.md | PR_REVIEW（commit b306bd6, 4af1140；报告 frontend/reports/M0-front.md） |
 | MUSE-M0-03 | Muse-model | 环境探测报告（原生 Windows/WSL2、Python/CUDA、显卡）、模型与权重下载清单、`gpu_workers/` 目录骨架 | P0 | docs/tasks/M0-03-model.md | CAPTAIN_ACCEPT（PR APPROVE，commit b55c585） |
-| MUSE-M0-04 | Muse-PR | M0 门禁审查：无越权文件、无密钥入库、契约三方一致、backend health 200、frontend build 通过 | P0 | docs/tasks/M0-04-pr.md | IN_PROGRESS（契约预审 APPROVE；待 frontend 汇总） |
+| MUSE-M0-04 | Muse-PR | M0 门禁审查：无越权文件、无密钥入库、契约三方一致、backend health 200、frontend build 通过 | P0 | docs/tasks/M0-04-pr.md | IN_PROGRESS（contract/back/model APPROVE；frontend 复审中 -> reviews/M0-review.md） |
 
 ### M0 关键决策
 
