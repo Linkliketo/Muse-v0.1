@@ -109,6 +109,7 @@ cd /d/Sentiluna/Muse/Muse-v0.1/backend
   - 不使用 PostgreSQL 专属语法：不用 JSONB（用 `JSON`）、不用 `gen_random_uuid()`（UUID 由后端生成 `str(uuid4())` 存 `CHAR(36)`）、不使用 PG 数组/部分索引。
 - 保留命名规范：复数 snake_case 表名、`id` UUID 主键、`<单数>_id` 外键、`is_` 布尔（`TINYINT(1)`）、`_at` 时间、`*_type` 枚举、`status` 状态、`pk_/fk_/uk_/ck_/idx_` 约束前缀。
 - 未写入任何真实连接串。
+- 部署可移植性：数据库/Redis/存储/模型地址/JWT 密钥全部来自环境变量或 `.env`（同时支持 `backend/.env` 与仓库根 `.env`，根 `.env` 优先）；代码内无本地绝对路径、无隧道专用配置。服务器部署只需拷贝 `backend/`（不含 `.venv`），在服务器侧生成独立 `.env`（本机 MySQL `127.0.0.1:3306`、Redis `6380/6381`），单 worker 启动：`.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18100`（服务器 8000 为既有 camera-service，禁止占用）。
 
 M1 迁移 `alembic/versions/20261227_0001_m1_core.py` 创建 `users`、`auth_sessions`、`model_series`、`model_versions`、`persona_profiles`、`media_assets`、`voice_consent_challenges`、`sessions`，并预置 5 个系列（Mirror/Muse/Mind/Sense/World，tagline 按 PRD §2.2）与 Muse 模型 `muse-rivus v0.1.0`（voice_direct、free、trial、2D video）。
 MySQL 5.7 不强制执行 CHECK：所有枚举/范围/一致性由 `backend/app/core/validation.py` + Pydantic 校验（`tests/test_validation.py` 覆盖），CHECK 仅保留显式命名作为文档与升级 8.x 兼容。

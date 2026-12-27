@@ -66,10 +66,11 @@ class Settings(BaseSettings):
     jwt_access_token_expire_minutes: int = 30
     jwt_refresh_token_expire_days: int = 7
 
-    # --- Storage (outside repo) ---
-    storage_root: Path = Path("D:/Sentiluna/data")
-    upload_dir: Path = Path("D:/Sentiluna/data/uploads")
-    output_dir: Path = Path("D:/Sentiluna/data/outputs")
+    # --- Storage (outside repo in production; always set via .env/env vars) ---
+    # Defaults are intentionally relative/cross-platform; no local absolute paths.
+    storage_root: Path = Path("data")
+    upload_dir: Path = Path("data/uploads")
+    output_dir: Path = Path("data/outputs")
     max_upload_size_mb: int = 50
 
     # --- Model services (Muse-model owns; backend is the only caller) ---
