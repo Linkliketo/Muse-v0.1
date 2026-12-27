@@ -22,8 +22,11 @@ import type {
 } from './types';
 import { mockApi } from '../mock/api';
 
-/** Default true for M0 local Mock pages; set VITE_USE_MOCK=false to use the FastAPI backend. */
-export const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'true') !== 'false';
+/**
+ * Production/local default is the real FastAPI backend (`false`).
+ * Opt into Mock only explicitly: `npm run dev:mock` (vite --mode mock) or VITE_USE_MOCK=true.
+ */
+export const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'false') === 'true';
 
 /**
  * Typed API surface. Every endpoint path and payload matches contract §5 /

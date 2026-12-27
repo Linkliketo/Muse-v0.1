@@ -237,6 +237,8 @@ export function withMediaToken(url: string | null | undefined): string {
   try {
     const absolute = /^https?:\/\//i.test(url);
     const parsed = new URL(url, window.location.origin);
+    // Never leak the access token to a third-party origin via an absolute media URL.
+    if (absolute && parsed.origin !== window.location.origin) return url;
     const matchesApi = parsed.pathname.startsWith('/api/') || (apiPath !== '' && parsed.pathname.startsWith(`${apiPath}/`));
     if (!matchesApi) return url;
     parsed.searchParams.set('token', token);

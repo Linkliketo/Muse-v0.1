@@ -35,12 +35,25 @@ const CODE_TO_KEY: Record<string, TranslationKey> = {
   FILE_TOO_LARGE: 'errors.fileTooLarge',
 };
 
-const MESSAGE_FIRST_CODES = new Set(['CONSENT_VERIFICATION_FAILED']);
+const CJK_PATTERN = /[\u3400-\u9fff]/;
 
-/** Map contract error codes to localized UI copy, falling back to server message. */
+function currentUiIsChinese(): boolean {
+  const lang = typeof document !== 'undefined' ? document.documentElement.lang : '';
+  return !lang || lang.toLowerCase().startsWith('zh');
+}
+
+/**
+ * Map contract error codes to localized UI copy, falling back to server message.
+ * CONSENT_VERIFICATION_FAILED may carry a specific localized reason from the backend,
+ * but only use it when its language matches the current UI locale.
+ */
 export function errorText(error: unknown, t: Translate): string {
   if (!isApiError(error)) return t('errors.generic');
-  if (MESSAGE_FIRST_CODES.has(error.code) && error.message) return error.message;
+  if (error.code === 'CONSENT_VERIFICATION_FAILED') {
+    const message = error.message.trim();
+    if (message && CJK_PATTERN.test(message) === currentUiIsChinese()) return message;
+    return t('errors.consentVerifyFailed');
+  }
   const key = CODE_TO_KEY[error.code];
   if (key) return t(key);
   if (error.message) return error.message;

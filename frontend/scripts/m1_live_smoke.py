@@ -178,7 +178,8 @@ def main() -> None:
         # 1. Live portal
         print("[1] Live portal / models", flush=True)
         page.goto(f"{BASE}/", wait_until="networkidle")
-        page.wait_for_selector("text=Muse · Rivus", timeout=8000)
+        page.wait_for_selector("#series-panel-muse", timeout=8000)
+        page.wait_for_selector("#series-panel-muse >> text=Free · 免费体验", timeout=8000)
         check("Muse" in page.locator("h1").inner_text() or "感于万象" in page.locator("h1").inner_text(), "home hero rendered")
         check(page.get_by_role("tab", name="World").is_visible(), "World tab present")
         check(page.get_by_text("Free · 免费体验").first.is_visible(), "live free chip visible")
