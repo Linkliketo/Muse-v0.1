@@ -718,7 +718,7 @@ export function StudioPage() {
               {selectedPersona ? (
                 <div className="soft-flat mt-3 rounded-2xl p-3">
                   <div className="flex items-center gap-3">
-                    <div className="soft-inset relative h-11 w-11 shrink-0 overflow-hidden rounded-xl">
+                    <div className="soft-flat relative h-11 w-11 shrink-0 overflow-hidden rounded-xl">
                       {selectedPersona.portrait_url ? (
                         <img src={withMediaToken(selectedPersona.portrait_url)} alt="" className="h-full w-full object-cover" />
                       ) : (
@@ -924,7 +924,7 @@ export function StudioPage() {
 
               {/* Mode bar + subtitle toggle */}
               <div className="mt-2.5 flex items-center justify-between gap-2">
-                <div className="soft-tab-slot inline-flex rounded-full p-1" role="group" aria-label={t('studio.modeSwitchAria')}>
+                <div className="inline-flex rounded-full p-1" role="group" aria-label={t('studio.modeSwitchAria')}>
                   <button
                     type="button"
                     onClick={() => handleModeChange('realtime_stream')}
@@ -1081,7 +1081,7 @@ export function StudioPage() {
                   ) : null}
 
                   {generating ? (
-                    <div className="soft-inset mt-4 rounded-2xl p-4">
+                    <div className="soft-flat mt-4 rounded-2xl p-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 text-sm text-fg">
                           <Spinner />

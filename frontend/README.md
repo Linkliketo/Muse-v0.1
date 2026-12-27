@@ -4,7 +4,7 @@ Sentiluna 模型门户与 Muse 语音直通数字人体验平台的 React 前端
 
 - M0：工程骨架、主题/i18n、全部 P0 页面与 Mock 流程、WS 帧/消息协议封装（已验收）
 - M1：门户模型列表、登录/注册/401 自动 refresh、角色底档上传与管理、音色授权朗读核验已接通真实 FastAPI 后端；模型服务未接入时工作台明确显示「模型服务待接入 / 高算力服务暂未上线」，不伪造结果
-- M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站控件采用软质压膜浮雕（Soft-Laminated Emboss）风格；状态/开放/Free/系列标签采用 §7 低饱和淡彩胶囊，仅拒绝/不可用状态使用墨色；清理 AI 腔对举文案；全站页脚署名「CUG刘袁缘课题组」
+- M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站控件采用软质压膜浮雕（Soft-Laminated Emboss）风格，仅「重要信息提示 + 可点按控件」带浮雕，外层容器/卡片/弹窗/分段外框全部平面；移动端按压为平→凸（无凹陷），桌面保留凸→悬停轻抬→按下凹陷；状态/开放/Free/系列标签采用 §7 低饱和淡彩胶囊，仅拒绝/不可用状态使用墨色；清理 AI 腔对举文案；全站页脚署名「CUG刘袁缘课题组」
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind CSS 4（CSS-first token）+ React Router 7 + Lucide 线性图标
 - 主要依赖：`clsx`、`tailwind-merge`、`lucide-react`
 - 单元测试：Vitest（API 客户端 refresh 重试、WS 协议帧/消息、PCM 工具、i18n 字典与文案规范、通行票流程/幂等键、管理端鉴权、M4 Mock 契约）
@@ -159,10 +159,15 @@ frontend/
 
 ## M4 设计规范：软质压膜浮雕 + §7 淡彩 + 文案（用户反馈整改）
 
-规范来源：`docs/design/soft-emboss-design.md`（§1–6 软质压膜浮雕，§7 淡彩补充优先级最高）。
+规范来源：`docs/design/soft-emboss-design.md`（§1–6 软质压膜浮雕，§7 淡彩补充优先级最高，§8 浮雕作用范围与移动端按压优先级最高）。
 
-- 控件统一「软质压膜浮雕」：移除所有控件轮廓 border 与 backdrop-filter（玻璃拟态），改用多层体积阴影（外阴影 + 外高光 + 内阴影/内高光 + 2–4% 曲率渐变），光源固定左上；凸起默认、hover 轻抬、按下平滑转凹陷；输入框/选中/按下为凹陷；焦点为外围柔光环（非细描边）；`@media (hover: hover)` 门控悬停、`prefers-reduced-motion` 关闭位移动画、`forced-colors` 保留系统 outline；移动端 390×844 阴影扩散缩小 30–40%，触控热区 ≥44px。
-- 组件基元：`.soft-raised`、`.soft-inset`、`.soft-flat`、`.soft-chip`、`.soft-choice`、`.soft-tab-slot/.soft-tab`、`.soft-switch*`、`.soft-checkbox`、`.soft-float`、`.soft-screen`、`.soft-ink`、`.stage-chip`；卡片/弹窗/输入/按钮/标签/Tab/开关/复选框全部改用该体系。
+- 控件「软质压膜浮雕」：移除所有控件轮廓 border 与 backdrop-filter（玻璃拟态），改用多层体积阴影（外阴影 + 外高光 + 内阴影/内高光 + 2–4% 曲率渐变），光源固定左上；焦点为外围柔光环（非细描边）；`prefers-reduced-motion` 关闭位移动画、`forced-colors` 保留系统 outline；移动端 390×844 阴影扩散缩小 30–40%，触控热区 ≥44px。桌面端（`@media (hover: hover) and (pointer: fine) and (min-width: 768px)`）保留凸起默认 → hover 轻抬 → 按下凹陷；移动端改为平面默认 → 按下/选中凸起（见 §8 条目）。
+- 组件基元：`.soft-raised`、`.soft-inset`、`.soft-flat`、`.soft-chip`、`.soft-choice`、`.soft-tab`、`.soft-switch*`、`.soft-checkbox`、`.soft-float`、`.soft-screen`、`.soft-ink`、`.stage-chip`；输入/按钮/标签/Tab/开关/复选框改用该体系。
+- §8 浮雕作用范围与移动端按压：
+  - 浮雕只用于「重要信息提示」（状态/提示胶囊、Alert/Toast、关键标签）与「可点按控件」（按钮、Tab/选项、输入框、开关、复选框）；外层容器/框架一律平面（无外阴影/内阴影/高光）：`.glass-card`、`.card-hairline`、`.soft-flat`、`.soft-float`（弹窗/抽屉/下拉/移动菜单）、`.soft-screen`、`.soft-ink` 均为 `box-shadow: none` 同层表面；`soft-tab-slot` 外槽类已从全部 TSX 移除，分段控件容器为平面透明。
+  - 首页系列选择条：`role="tablist"` 容器无 `soft-tab-slot`（平面透明，仅保留横向滚动与间距）；未选中 Tab 为平面纯文字+系列色点，选中 Tab 轻微凸起（chip 阴影）。
+  - 触屏/窄屏（`(hover: none)`、`(pointer: coarse)` 或 `max-width: 767px` 任一命中，390×844）：可点按控件默认平面 → 点按/选中直接轻微凸起（`140ms`，无位移、无凹陷态）；输入框/文本域保持默认凹陷材质不参与；focus 柔光环保留。
+  - 桌面（`@media (hover: hover) and (pointer: fine) and (min-width: 768px)`）：按钮/选项默认凸起 → 悬停轻抬 → 按下平滑转凹陷 → 松开回凸起；未选中 Tab 默认平面、悬停凸起、按下凹陷、选中凸起；输入框默认凹陷 + focus 柔光环；所有 hover 规则均由 `hover:hover + pointer:fine + min-width:768px` 门控。
 - §7 低饱和淡彩胶囊（`chip-green/red/amber/rose/lavender` 等旧语义色已移除，无高饱和纯绿/纯红）：`已上线 · 体验开放` = 淡青 `chip-tint-cyan`；`Free · 免费体验` = 淡黄 `chip-tint-yellow`；通行票/角色授权/生效中等 = 同色系淡彩；系列标签用 PRD 五色马卡龙（Mirror 蓝 / Muse 粉 / Mind 紫 / Sense 青 / World 黄）；淡彩胶囊使用同色系低透明阴影与内高光，浅/深色文字对比度均 ≥ 4.5:1（脚本实测 5.4–8.1:1）。墨色仅用于拒绝/不可用状态（`chip-reject`：已下线、维护中、已用完、已过期、已作废等）；主 CTA 仍为墨白胶囊（浅色墨底白字 / 深色月白底墨字）。首页 Hero 的 Muse 标签使用 `.chip-muse` 柔底 + 次级文字，不再使用深玫红 `chip-rose`。
 - 全站页脚（`SiteFooter`）在「非商业科研预览」声明旁展示署名淡彩胶囊：中文逐字为「CUG刘袁缘课题组」，英文为「CUG Liu Yuanyuan Research Group」；390×844 下可换行、不溢出。
 - 清理“不是…是/而是…”AI 腔：`home.demoTitle` 改为「声音直达，表情随声而生」/「Voice straight through, expression follows」；`admin.forbiddenDesc` 改为「仅管理员可访问管理后台」/「Administrator access is required for the admin area.」；单元测试对 zh/en 文案做正则防回归。
@@ -205,4 +210,4 @@ python <webapp-testing>/scripts/with_server.py --server "npm run dev" --port 517
 
 `m4_live_smoke.py` 覆盖：公开 `/models` 5 系列 released/free、`/muse` 未登录仍跳登录、`/series/world/subscribe` 200、注册 201、`/account/summary` 200、管理员登录 200、`PATCH /admin/models/{id}` 下载开关（验证后还原）、`POST /admin/passes` 201（潮汐票 + 涌浪票，含 `quota_config.daily_turns/daily_video_seconds/max_concurrency`、一次性明文/邀请链接/CSV/脱敏列表）、`GET /admin/passes?status=unused` 200 且列表状态为「未使用」、`POST /passes/preview` 200、`POST /passes/redeem` 200（带 UUID `Idempotency-Key`）、同键重放 `is_replayed=true`、新键重复兑换 409 `PASS_ALREADY_REDEEMED`、个人中心资格卡展示、非管理员 `/admin/passes` 403。
 
-`soft_emboss_screens.py` 覆盖：390×844 首页/系列页/登录/注册/工作台/角色底档/授权核验/通行票/确认弹窗/个人中心/设置/管理端模型/管理端通行票/生成弹窗（浅色与深色），并逐页断言：控件与卡片无 border、无 backdrop-filter、盒阴影含多层 `inset` 浮雕配方、输入框为凹陷且聚焦有柔光环、无横向溢出、主要触控目标 ≥44px、淡彩胶囊文字对比度 ≥4.5:1 且非拒绝状态无黑底白字、页脚中文署名逐字一致且不溢出。
+`soft_emboss_screens.py` 覆盖：390×844 首页/系列页/登录/注册/工作台/角色底档/授权核验/通行票/确认弹窗/个人中心/设置/管理端模型/管理端通行票/生成弹窗（浅色与深色）+ 桌面首页，并逐页断言：控件无 border、全页无 backdrop-filter；§8 外层容器/卡片/弹窗/列表全部平面（`box-shadow: none`）且全站无 `soft-tab-slot`；首页 tablist 无外槽、未选中 Tab 平面、选中 Tab 凸起；移动端按钮/Tab/选项默认平面 → 按住 `:active` 直接凸起（outer layer ≥2、无位移、过渡 ≤160ms、非凹陷），松开回平面；桌面按钮/Tab 保留凸起/平面 → 悬停轻抬 → 按下 inset（outer=0）→ 松开回凸起；输入框默认凹陷 + focus 柔光环；无横向溢出、主要触控目标 ≥44px；淡彩胶囊文字对比度 ≥4.5:1 且非拒绝状态无黑底白字；页脚中文署名逐字一致且不溢出；产出触屏按压态截图 `m4-emboss-mobile-23-touch-btn-active.jpg`、`24-touch-tab-active.jpg`。

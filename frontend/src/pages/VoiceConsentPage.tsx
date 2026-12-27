@@ -235,7 +235,7 @@ export function VoiceConsentPage() {
 
       {/* Persona strip */}
       <div className="glass-card mt-5 flex flex-wrap items-center gap-3 rounded-[20px] p-4">
-        <div className="soft-inset relative h-12 w-12 shrink-0 overflow-hidden rounded-xl">
+        <div className="soft-flat relative h-12 w-12 shrink-0 overflow-hidden rounded-xl">
           {profile.portrait_url ? (
             <img src={withMediaToken(profile.portrait_url)} alt={profile.name} className="h-full w-full object-cover" />
           ) : (
@@ -268,7 +268,7 @@ export function VoiceConsentPage() {
               className={cn(
                 'inline-flex min-h-8 items-center gap-2 rounded-full px-3 text-xs',
                 index === currentStep && !verified
-                  ? 'soft-inset font-medium text-fg'
+                  ? 'soft-flat font-medium text-fg'
                   : index <= currentStep
                     ? 'soft-chip text-fg-secondary'
                     : 'soft-flat text-fg-tertiary',
@@ -284,7 +284,7 @@ export function VoiceConsentPage() {
 
       {verified ? (
         <section className="glass-card animate-fade-up mt-5 rounded-[24px] p-6 text-center md:p-8">
-          <span className="soft-inset mx-auto flex h-16 w-16 items-center justify-center rounded-full text-fg">
+          <span className="soft-flat mx-auto flex h-16 w-16 items-center justify-center rounded-full text-fg">
             <CheckCircle2 aria-hidden="true" size={30} strokeWidth={1.5} />
           </span>
           <h2 className="mt-4 text-2xl font-medium text-fg">{t('consent.successTitle')}</h2>
@@ -345,7 +345,7 @@ export function VoiceConsentPage() {
                   ) : null}
                   {USE_MOCK ? <span className="chip chip-outline">{t('consent.challengeGenerated')}</span> : null}
                 </div>
-                <blockquote className="soft-inset mt-3 rounded-2xl px-4 py-5 text-[17px] leading-loose text-fg md:px-6 md:text-xl">
+                <blockquote className="soft-flat mt-3 rounded-2xl px-4 py-5 text-[17px] leading-loose text-fg md:px-6 md:text-xl">
                   <ChallengeSentence text={challenge.challenge_text} />
                 </blockquote>
                 <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('consent.challengeNote')}</p>
@@ -474,7 +474,7 @@ function ChallengeSentence({ text }: { text: string }) {
         /^\d{4}$/.test(part) ? (
           <span
             key={index}
-            className="soft-inset mx-0.5 inline-flex items-center rounded-xl px-2 py-0.5 align-baseline font-mono text-[1.18em] font-medium tracking-[0.12em] text-fg"
+            className="soft-flat mx-0.5 inline-flex items-center rounded-xl px-2 py-0.5 align-baseline font-mono text-[1.18em] font-medium tracking-[0.12em] text-fg"
             aria-label={part.split('').join(' ')}
           >
             {part}

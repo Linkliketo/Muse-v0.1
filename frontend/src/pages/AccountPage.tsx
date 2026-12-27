@@ -81,7 +81,7 @@ export function AccountPage() {
           <div className="flex items-center gap-4">
             <span
               aria-hidden="true"
-              className="soft-inset flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-medium text-fg"
+              className="soft-flat flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-medium text-fg"
             >
               {userInitial(user)}
             </span>

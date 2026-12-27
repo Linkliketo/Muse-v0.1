@@ -158,7 +158,7 @@ export function HomePage() {
                 <div
                   role="tablist"
                   aria-label={t('home.seriesEyebrow')}
-                  className="soft-tab-slot tab-scroll no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1.5 py-1.5 md:mx-0 md:justify-center"
+                  className="tab-scroll no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1.5 py-1.5 md:mx-0 md:justify-center"
                   style={{ WebkitMaskImage: 'linear-gradient(to right, #000 88%, transparent 100%)', maskImage: 'linear-gradient(to right, #000 88%, transparent 100%)' }}
                 >
                   {SERIES_LIST.map((series) => {
@@ -376,7 +376,7 @@ export function HomePage() {
                     <span className="font-mono text-[11px] text-fg-tertiary">{tier === 'rivus' ? '01' : tier === 'flumen' ? '02' : tier === 'lacus' ? '03' : '04'}</span>
                   </div>
                   <p className="mt-1 text-sm font-medium text-fg">{TIER_LABEL[tier][isZh ? 'zh' : 'en']}</p>
-                  <div className="soft-inset mt-3 h-1.5 overflow-hidden rounded-full">
+                  <div className="soft-flat mt-3 h-1.5 overflow-hidden rounded-full">
                     <div
                       className="h-full rounded-full"
                       style={{

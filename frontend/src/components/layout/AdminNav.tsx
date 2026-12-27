@@ -9,7 +9,7 @@ export function AdminNav() {
     { to: '/admin/passes', label: t('admin.navPasses'), Icon: Ticket },
   ];
   return (
-    <nav aria-label={t('admin.title')} className="soft-tab-slot no-scrollbar -mx-1 mb-6 flex gap-1.5 overflow-x-auto rounded-full px-1.5 py-1.5">
+    <nav aria-label={t('admin.title')} className="no-scrollbar -mx-1 mb-6 flex gap-1.5 overflow-x-auto rounded-full px-1.5 py-1.5">
       {items.map(({ to, label, Icon }) => (
         <NavLink
           key={to}

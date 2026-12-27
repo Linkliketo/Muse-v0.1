@@ -170,7 +170,7 @@ export function PersonasPage() {
 
         {!loading && profiles.length === 0 ? (
           <div className="card-hairline flex flex-col items-start gap-3 rounded-[24px] p-6 md:p-8">
-            <span className="soft-inset flex h-12 w-12 items-center justify-center rounded-full text-fg-secondary">
+            <span className="soft-flat flex h-12 w-12 items-center justify-center rounded-full text-fg-secondary">
               <AudioLines aria-hidden="true" size={22} strokeWidth={1.5} />
             </span>
             <h3 className="text-lg font-medium text-fg">{t('personas.listEmpty')}</h3>
@@ -245,7 +245,7 @@ function PersonaCard({
   return (
     <article className="card-hairline flex flex-col rounded-[20px] p-4 md:p-5">
       <div className="flex gap-4">
-        <div className="soft-inset relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-2xl">
+        <div className="soft-flat relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-2xl">
           <span
             aria-hidden="true"
             className="absolute inset-0 flex items-center justify-center bg-subtle text-2xl font-medium text-fg-tertiary"
@@ -486,7 +486,7 @@ function PersonaForm({
           <div>
             <p className="field-label">{t('personas.portraitLabel')}</p>
             <div className="flex items-start gap-4">
-              <div className="soft-inset relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl">
+              <div className="soft-flat relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl">
                 {portraitPreviewUrl ? (
                   <img src={portraitPreviewUrl} alt={t('personas.portraitLabel')} className="h-full w-full object-cover" />
                 ) : (
@@ -523,7 +523,7 @@ function PersonaForm({
           {/* Reference audio */}
           <div>
             <p className="field-label">{t('personas.audioLabel')}</p>
-            <div className="soft-tab-slot mb-2 inline-flex rounded-full p-1">
+            <div className="mb-2 inline-flex rounded-full p-1">
               <button
                 type="button"
                 onClick={() => handleModeChange('upload')}
@@ -594,7 +594,7 @@ function PersonaForm({
               </div>
             )}
 
-            <div className="soft-inset mt-3 rounded-2xl px-3 py-2.5">
+            <div className="soft-flat mt-3 rounded-2xl px-3 py-2.5">
               {audioBlob ? (
                 <>
                   <p className="text-xs font-medium text-fg-secondary">

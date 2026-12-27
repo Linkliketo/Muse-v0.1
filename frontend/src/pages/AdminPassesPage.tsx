@@ -503,7 +503,7 @@ export function AdminPassesPage() {
         {generationResult ? (
           <div className="space-y-4">
             <Alert variant="warning">{t('adminPasses.generatedDesc', { count: generationResult.passes.length })}</Alert>
-            <dl className="soft-inset grid gap-1.5 rounded-2xl px-4 py-3 text-xs text-fg-secondary sm:grid-cols-2">
+            <dl className="soft-flat grid gap-1.5 rounded-2xl px-4 py-3 text-xs text-fg-secondary sm:grid-cols-2">
               <div className="flex justify-between gap-3">
                 <dt className="text-fg-tertiary">{t('adminPasses.batchName')}</dt>
                 <dd className="text-fg">{generationResult.batch.batch_name}</dd>
@@ -540,7 +540,7 @@ export function AdminPassesPage() {
                   <div className="mt-2">
                     <span className="text-[11px] text-fg-tertiary">{t('adminPasses.inviteLabel')}</span>
                     <div className="mt-1 flex items-center gap-2">
-                      <code className="soft-inset min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 font-mono text-[11px] text-fg-secondary">
+                      <code className="soft-flat min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 font-mono text-[11px] text-fg-secondary">
                         {item.invite_url}
                       </code>
                       <button
@@ -742,7 +742,7 @@ export function AdminPassesPage() {
               </div>
             </div>
 
-            <div className="soft-inset rounded-2xl p-4">
+            <div className="soft-flat rounded-2xl p-4">
               <label className="flex min-h-11 cursor-pointer items-start gap-3">
                 <input
                   type="checkbox"

@@ -286,7 +286,7 @@ export function AdminModelsPage() {
       >
         {pending?.kind === 'access' && pending.next === 'free' ? (
           <div className="space-y-3">
-            <label className="soft-inset flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl px-3.5 py-3">
+            <label className="soft-flat flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl px-3.5 py-3">
               <input
                 type="checkbox"
                 checked={pending.guestAllowed}
@@ -356,7 +356,7 @@ function AccessControl({ model, busy, onAccessChange }: { model: AdminModel; bus
   const { t, locale } = useI18n();
   const name = localizedModelName(model, locale);
   return (
-    <div className="soft-tab-slot inline-flex rounded-full p-1" role="group" aria-label={t('admin.accessSelectLabel', { name })}>
+    <div className="inline-flex rounded-full p-1" role="group" aria-label={t('admin.accessSelectLabel', { name })}>
       <button
         type="button"
         onClick={() => onAccessChange(model, 'free')}

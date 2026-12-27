@@ -181,7 +181,7 @@ export function RedeemPage() {
               <span
                 className={cn(
                   'inline-flex min-h-8 items-center gap-2 rounded-full px-3 text-xs',
-                  active ? 'soft-inset font-medium text-fg' : done ? 'soft-chip text-fg-secondary' : 'soft-flat text-fg-tertiary',
+                  active ? 'soft-flat font-medium text-fg' : done ? 'soft-chip text-fg-secondary' : 'soft-flat text-fg-tertiary',
                 )}
               >
                 <span className="font-mono">{index + 1}</span>
@@ -246,7 +246,7 @@ export function RedeemPage() {
           </form>
 
           {USE_MOCK ? (
-            <div className="soft-inset mt-6 rounded-2xl p-3.5">
+            <div className="soft-flat mt-6 rounded-2xl p-3.5">
               <p className="text-xs font-medium text-fg-secondary">{t('redeem.mockHint')}</p>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 {MOCK_CODE_CHIPS.map((item) => (
@@ -269,12 +269,12 @@ export function RedeemPage() {
 
       {step === 'success' && result ? (
         <section className="glass-card animate-fade-up rounded-[24px] p-6 text-center md:p-8">
-          <span className="soft-inset mx-auto flex h-14 w-14 items-center justify-center rounded-full text-fg">
+          <span className="soft-flat mx-auto flex h-14 w-14 items-center justify-center rounded-full text-fg">
             <CheckCircle2 aria-hidden="true" size={26} strokeWidth={1.5} />
           </span>
           <h2 className="mt-4 text-2xl font-medium text-fg">{t('redeem.successTitle')}</h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-fg-secondary">{t('redeem.successDesc')}</p>
-          <div className="soft-inset mx-auto mt-5 inline-flex flex-wrap items-center justify-center gap-2 rounded-full px-4 py-2 text-sm">
+          <div className="soft-flat mx-auto mt-5 inline-flex flex-wrap items-center justify-center gap-2 rounded-full px-4 py-2 text-sm">
             <span className={`chip ${result.entitlement.ticket_type === 'tide_pass' ? 'chip-tint-blue' : 'chip-tint-pink'}`}>
               {result.entitlement.ticket_type === 'tide_pass' ? t('redeem.passTypeTide') : t('redeem.passTypeSwell')}
             </span>
@@ -326,7 +326,7 @@ export function RedeemPage() {
         {preview ? (
           <>
             {error ? <Alert variant="error" className="mb-4">{error}</Alert> : null}
-            <dl className="soft-inset divide-y divide-[var(--border-hairline)] rounded-2xl px-4">
+            <dl className="soft-flat divide-y divide-[var(--border-hairline)] rounded-2xl px-4">
               <InfoRow label={t('redeem.codeLabel')}>
                 <span className="font-mono text-sm">{normalizePassCode(code)}</span>
               </InfoRow>

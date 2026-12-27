@@ -121,7 +121,7 @@ export function SiteHeader() {
               >
                 <span
                   aria-hidden="true"
-                  className="soft-inset flex h-8 w-8 items-center justify-center rounded-full text-sm font-medium text-fg"
+                  className="soft-flat flex h-8 w-8 items-center justify-center rounded-full text-sm font-medium text-fg"
                 >
                   {userInitial(user)}
                 </span>
@@ -234,7 +234,7 @@ export function SiteHeader() {
                 <div className="flex items-center gap-3 rounded-xl px-3 py-2">
                   <span
                     aria-hidden="true"
-                    className="soft-inset flex h-9 w-9 items-center justify-center rounded-full text-sm font-medium text-fg"
+                    className="soft-flat flex h-9 w-9 items-center justify-center rounded-full text-sm font-medium text-fg"
                   >
                     {userInitial(user)}
                   </span>

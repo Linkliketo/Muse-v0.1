@@ -146,7 +146,7 @@ export function SettingsPage() {
       <div className="grid gap-5 lg:grid-cols-[236px_minmax(0,1fr)] lg:items-start">
         <nav
           aria-label={t('settings.title')}
-          className="soft-tab-slot no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto rounded-[24px] px-4 py-1.5 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-1.5"
+          className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto rounded-[24px] px-4 py-1.5 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-1.5"
         >
           {tabs}
         </nav>
@@ -206,7 +206,7 @@ export function SettingsPage() {
                 </SettingBlock>
               </div>
 
-              <div className="soft-inset mt-7 rounded-2xl px-4 py-3 text-sm">
+              <div className="soft-flat mt-7 rounded-2xl px-4 py-3 text-sm">
                 <p className="text-xs font-medium text-fg-tertiary">{t('settings.currentAccount')}</p>
                 <p className="mt-1 text-fg">
                   {isAuthenticated && user ? t('settings.signedInAs', { email: user.email }) : t('settings.notSignedIn')}

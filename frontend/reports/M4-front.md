@@ -1,12 +1,12 @@
-# MUSE-M4 交付报告：M4 完整度、PR 修复、MUSE-M4-06 软质压膜浮雕与 §7 淡彩
+# MUSE-M4 交付报告：M4 完整度、PR 修复、MUSE-M4-06 浮雕/淡彩、MUSE-M4-07 §8 范围与按压
 
-- 任务：`MUSE-M4-02`（M4 主线）+ `MUSE-M4-05`（五系列全部上线公开）+ M4 PR 修复（2 个 P1 + P2）+ `MUSE-M4-06`（软质压膜浮雕、§7 淡彩、全站页脚署名）
+- 任务：`MUSE-M4-02`（M4 主线）+ `MUSE-M4-05`（五系列全部上线公开）+ M4 PR 修复（2 个 P1 + P2）+ `MUSE-M4-06`（软质压膜浮雕、§7 淡彩、全站页脚署名）+ `MUSE-M4-07`（§8 浮雕作用范围与移动端按压）
 - 负责角色：Muse-front
 - 修改范围：仅 `frontend/`（未触碰 `backend/`、`gpu_workers/`、`contracts/`、`article/`、根配置）
 - 契约基线：`contracts/openapi.yaml` v0.2.0（captain 冻结，commit `c7bcc63`）
-- 设计基线：`docs/design/soft-emboss-design.md` §1–6（软质压膜浮雕）+ §7（2026-12-27 用户第二轮颜色反馈，优先级最高）
+- 设计基线：`docs/design/soft-emboss-design.md` §1–6（软质压膜浮雕）+ §7（2026-12-27 用户第二轮颜色反馈，优先级最高）+ §8（2026-12-27 用户第三轮反馈：浮雕作用范围与移动端按压，优先级最高）
 - 真实后端：`127.0.0.1:8000`（Muse-back M4 commit `752066f`，健康检查 ok）+ 前端 `5173`（`VITE_USE_MOCK=false`）
-- 状态：M4 页面、真实 API 联调、PR P1/P2 修复、软质压膜浮雕、§7 淡彩、页脚署名、Mock/真实回归全部完成
+- 状态：M4 页面、真实 API 联调、PR P1/P2 修复、软质压膜浮雕、§7 淡彩、页脚署名、§8 范围/按压整改、Mock/真实回归全部完成
 
 ## 1. 交付物
 
@@ -110,12 +110,29 @@
   - 390×844 浅/深色均可见、可换行、宽度不超出视口；不改变既有「中国地质大学（CUG）课题组」说明。
 - 颜色整改第一阶段历史说明（M4 初版曾将全站收紧为墨白单色，包括删除 `chip-green/red/amber/rose/lavender`、Alert 单色、hero `.chip-muse` 柔底等）已被本节 §7 取代；其中「移除旧语义色、hero 不用 `chip-rose`、Alert 不再用红绿、CTA 墨白」等约束继续保留。
 
-### 2.10 文案整改（去 AI 腔）
+### 2.10 MUSE-M4-07：§8 浮雕作用范围与移动端按压整改
+
+- 外层容器全部改平面（`box-shadow: none`，同色系极淡表面，无外阴影/高光/内阴影）：
+  - `.glass-card`、`.card-hairline`、`.soft-flat`、`.soft-float`（弹窗/抽屉/下拉/移动菜单）、`.soft-screen`（工作台舞台）、`.soft-ink`（用户气泡/录制徽标）统一为平面同层表面；TSX 中容器/头像/步骤/代码块等 `.soft-inset` 全部替换为 `.soft-flat`（`.soft-inset` 仅保留为输入井材质 CSS，不再包裹内容）。
+  - 所有 `soft-tab-slot` 外槽类从 TSX 彻底移除（HomePage Tablist、AdminNav、Settings 侧栏、AdminModels 分段、Personas 音频模式、Studio 模式切换），容器透明无阴影；HomePage `role="tablist"` 容器只保留 `tab-scroll no-scrollbar flex gap-1 overflow-x-auto` 横向滚动与间距。
+- 首页系列选择条：未选中 Tab 平面纯文字 + 系列色点（`box-shadow: none`）；选中 Tab 轻微凸起（`--emboss-chip-shadow`）；不做凹槽槽体。
+- 移动端/触屏/窄屏基础规则（命中 `(hover: none)`、`(pointer: coarse)` 或 `max-width: 767px`）：
+  - 可点按控件（`.btn`、`.soft-tab`、`.soft-choice`、`.soft-raised`、可点击 `.chip`、开关滑钮）默认平面（无凸起阴影）；点按 `:active` 或选中态直接轻微凸起（`140ms`，仅背景明度 + box-shadow，`transform: none`），不经过凹陷态；
+  - 输入框/文本域 `.field` 保持默认凹陷材质与 `16px` 字号，不参与按压规则；focus 柔光环两端保留；
+  - 移动端 390×844 实测：按钮/Tab/选项默认 `box-shadow: none` → 按住 `:active` 为 outer layer ≥2 的凸起阴影、`transform: none`、过渡 `0.14s` → 松开回平面；无 inset-only 按压态。
+- 桌面（`@media (hover: hover) and (pointer: fine) and (min-width: 768px)`）：
+  - 按钮/选项默认凸起 → 悬停上移 1px 并增强柔和投影 → 按下平滑转 `--emboss-inset-shadow`（outer layer 0）→ 松开回凸起；选中选项保持凸起；
+  - 未选中 Tab 默认平面 → 悬停凸起 → 按下凹陷 → 松开回悬停/选中态；选中 Tab 默认凸起；
+  - 所有 hover 规则统一由 `hover:hover + pointer:fine + min-width:768px` 门控，不存在裸 `@media (hover: hover)`；按下过渡 `80ms`，悬停 `200ms`。
+- 更新 `scripts/soft_emboss_screens.py`：新增 §8 断言（外层容器 flat、全站无 `soft-tab-slot`、tablist 无槽、未选中 Tab 平面/选中凸起、移动端触屏 `:active` 凸起且过渡 ≤160ms/无位移、桌面鼠标 press inset 回归、输入框凹陷 + focus 柔光环），并产出触屏按压态截图 `m4-emboss-mobile-23-touch-btn-active.jpg`、`m4-emboss-mobile-24-touch-tab-active.jpg`。
+### 2.11 文案整改（去 AI 腔）
 
 - `home.demoTitle`：中文「声音直达，表情随声而生」；英文「Voice straight through, expression follows」。
 - `admin.forbiddenDesc`：中文「仅管理员可访问管理后台。」；英文「Administrator access is required for the admin area.」。
 - 全站 zh/en 排查对举否定句式；`translations.test.ts` 增加正则断言防止回归（`不是…是/而是`、`Not a … —`）。
 - 通行票文案无“码”：`translations.test.ts` 断言所有 `redeem.*` 与 `adminPasses.*` 中文 key 不含“码”，并断言「通行票/潮汐票/涌浪票」与英文 Pass/Tide Pass/Swell Pass 存在。
+
+
 
 ## 3. 契约 v0.2.0 对齐清单
 
@@ -172,6 +189,7 @@ M4-06 截图（本地 `reports/screenshots/`，`soft_emboss_screens.py` 复现�
 - 桌面：`m4-emboss-desktop-home.jpg`。
 - 390×844 浅色：`m4-emboss-mobile-01-home.jpg`、`02-home-tab-mind.jpg`、`04-series-mind.jpg`、`05-login-focus.jpg`、`06-register.jpg`、`07-studio.jpg`、`08-personas.jpg`、`09-persona-form.jpg`、`10-consent.jpg`、`11-redeem.jpg`、`12-redeem-modal.jpg`、`13-account.jpg`、`14-settings.jpg`、`15-admin-models.jpg`、`16-admin-passes.jpg`、`17-admin-pass-modal.jpg`。
 - 390×844 深色：`m4-emboss-mobile-18-home-dark.jpg`、`19-account-dark.jpg`、`20-redeem-modal-dark.jpg`、`21-settings-dark.jpg`、`22-admin-passes-dark.jpg`。
+- 390×844 触屏按压态：`m4-emboss-mobile-23-touch-btn-active.jpg`（按钮平→凸）、`m4-emboss-mobile-24-touch-tab-active.jpg`（未选中 Tab 平→凸）。
 - Mock 回归截图：`m4-01-account.jpg`、`m4-02-home-all-series.jpg` 等原有 `m4_*.jpg` 亦已重新生成。
 
 ## 5. 构建与测试结果
@@ -200,9 +218,9 @@ M4-06 截图（本地 `reports/screenshots/`，`soft_emboss_screens.py` 复现�
 
 - `scripts/m0_smoke.py`（`npm run dev:mock`）：`M0 SMOKE PASSED`（已适配 5 系列公开、通行票确认弹窗、压膜样式后的 `main .soft-screen` 舞台选择器）。
 - `scripts/m4_smoke.py`（`npm run dev:mock`）：`M4 SMOKE PASSED`（五系列公开/淡彩胶囊/页脚署名中英文验证/无 AI 腔/订阅/下载提示/通行票弹窗/账户/设置主题持久化与退出/管理员下载开关/通行票批次校验 + CSV + 脱敏列表/非管理员 403/移动端 390×844 无溢出、16px 输入、44px 热区、弹窗不超宽）。
-- `scripts/soft_emboss_screens.py`（`npm run dev:mock`）：`SOFT EMBOSS QA PASSED`；覆盖 390×844 浅/深色 22 张截图与桌面 home，逐页断言：
+- `scripts/soft_emboss_screens.py`（`npm run dev:mock`）：`SOFT EMBOSS QA PASSED`；覆盖 390×844 浅/深色截图（含 23/24 触屏按压态）与桌面 home，逐页断言：
   - `.btn/.field/.chip/.soft-*` 与卡片 `border` 全为 `0px`，全页无任何 `backdrop-filter`（无玻璃拟态）；
-  - `.btn`/`.chip`/卡片/输入框盒阴影为多层 `inset` 压膜配方；输入框默认凹陷，聚焦后 `outline: none` + 柔光环（阴影层数增加且对比变化）；
+  - §8：外层容器/卡片/弹窗/列表 `.soft-flat/.glass-card/.card-hairline/.soft-float/.soft-screen/.soft-ink` 全部 `box-shadow: none`；全站无 `soft-tab-slot`；首页 tablist 无槽且 `box-shadow: none`；未选中 Tab 平面、选中 Tab 凸起；触屏上下文 `hover:none`/`pointer:coarse` 为 true（390×844 非 desktop 媒体查询），按钮/Tab/选项默认平面，按住 `:active` outer layer ≥2、非 inset-only、`transform: none`、过渡 `0.14s`（≤160ms），松开回平面；桌面上下文按钮默认凸起→悬停凸起→按下 inset（outer=0）→松开凸起，未选中 Tab 平面→悬停凸起→按下 inset→松开凸起；输入框默认凹陷、聚焦后 `outline: none` + 柔光环；
   - 390×844 无横向溢出；`.btn/.field/switch` 高度 ≥44px；
   - 淡彩胶囊：`已上线` / `Free` / 系列标签浅色与深色均为同色系淡彩渐变 + 同色阴影，非拒绝胶囊无黑底白字；`chip-reject` 浅色白字/深色月白字；对比度均 ≥4.5:1（输出实测值）；
   - 页脚 `CUG刘袁缘课题组` 逐字存在且淡彩胶囊宽度 ≤ 视口宽度，浅/深色均不溢出。

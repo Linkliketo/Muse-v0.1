@@ -1,14 +1,19 @@
-"""M4-06 soft-emboss design QA: mobile 390x844 screenshots for all key pages + computed-style assertions.
+"""M4-06/M4-07 design QA: mobile 390x844 screenshots + soft-emboss / §7 pastel / §8 scope & touch-press assertions.
 
 Checks (docs/design/soft-emboss-design.md):
-- controls/cards/inputs/chips/tabs have 0px border outline, no backdrop-filter;
-- box-shadow carries multi-layer emboss recipe (outer dark + outer light + inset layers);
-- inputs are inset; focus-visible/focus shows a soft ring via box-shadow without border/outline;
-- no horizontal overflow at 390x844; touch targets >= 44px for primary controls;
-- captures mobile screenshots: home, series, login, register, studio, personas, consent, redeem,
-  redeem modal, account, settings, admin models, admin passes, admin passes modal, dark home + desktop home.
+- §1-6: controls/cards/inputs/chips/tabs have 0px border outline, no backdrop-filter; emboss uses multi-layer
+  shadows; inputs stay recessed with a focus ring; 390x844 no overflow; touch targets >=44px;
+- §7: status/access/series chips are low-saturation pastel (no black capsules except reject); contrast >=4.5:1;
+  footer attribution `CUG刘袁缘课题组`; light + dark themes;
+- §8: emboss only on important info hints + clickable controls; outer containers (cards, modal/panel shells,
+  segmented/tablist wrappers, list containers) are flat (box-shadow: none); HomePage tablist has no
+  `soft-tab-slot`; unselected tabs are flat, selected tab raised;
+  desktop (hover:hover + pointer:fine + >=768px): raised default -> hover lift -> press inset -> release raised;
+  touch/narrow (390x844, hover:none/pointer:coarse): clickable controls default flat, press/selected directly
+  raised (transition <=160ms) with NO inset press; inputs/textarea remain recessed; focus ring visible on both.
 
-Run in Mock mode: python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/soft_emboss_screens.py
+Run in Mock mode:
+  python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/soft_emboss_screens.py
 """
 from __future__ import annotations
 
@@ -16,7 +21,7 @@ import os
 import sys
 from pathlib import Path
 
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Locator, Page, sync_playwright
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -24,12 +29,42 @@ except Exception:
     pass
 
 BASE = os.environ.get("BASE_URL", "http://127.0.0.1:5173")
-OUT = Path(__file__).resolve().parent.parent / "reports" / "screenshots"
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "reports" / "screenshots"
 OUT.mkdir(parents=True, exist_ok=True)
 
 PERSONA_ID = "00000000-0000-4000-8000-000000000101"
 
 STYLE_PROBE = """() => {
+  const splitLayers = (s) => {
+    if (!s || s === 'none') return [];
+    const out = []; let depth = 0, cur = '';
+    for (const ch of s) {
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  };
+  const outerCount = (s) => splitLayers(s).filter((l) => !/\\binset\\b/.test(l)).length;
+  const describe = (el) => {
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    const shadow = cs.boxShadow;
+    return {
+      cls: String(el.className),
+      border: cs.borderTopWidth,
+      outline: cs.outlineStyle,
+      shadow,
+      outer: outerCount(shadow),
+      inset: /\\binset\\b/.test(shadow),
+      transform: cs.transform,
+      transitionDuration: cs.transitionDuration,
+      bgImage: cs.backgroundImage,
+      color: cs.color,
+    };
+  };
   const controls = Array.from(document.querySelectorAll(
     '.btn, .field, .chip, .card-hairline, .glass-card, .soft-flat, .soft-raised, .soft-chip, .soft-inset, .soft-choice, .soft-tab, .soft-tab-slot, .soft-float, .soft-switch-track, .soft-switch-thumb, .soft-checkbox'
   ));
@@ -38,33 +73,70 @@ STYLE_PROBE = """() => {
   for (const el of controls) {
     const cs = getComputedStyle(el);
     const bw = [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth];
-    if (bw.some((w) => parseFloat(w) > 0.01)) badBorders.push({ tag: el.tagName, cls: el.className, bw });
+    if (bw.some((w) => parseFloat(w) > 0.01)) badBorders.push({ tag: el.tagName, cls: String(el.className).slice(0, 60), bw });
     const bf = cs.backdropFilter || cs.webkitBackdropFilter || 'none';
-    if (bf && bf !== 'none') badBackdrop.push({ tag: el.tagName, cls: el.className, bf });
+    if (bf && bf !== 'none') badBackdrop.push({ tag: el.tagName, cls: String(el.className).slice(0, 60), bf });
   }
   const allBackdrop = Array.from(document.querySelectorAll('*')).filter((el) => {
     const cs = getComputedStyle(el);
     const bf = cs.backdropFilter || cs.webkitBackdropFilter || 'none';
     return bf && bf !== 'none';
-  }).map((el) => ({ tag: el.tagName, cls: el.className, bf: getComputedStyle(el).backdropFilter }));
-  const pick = (sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const cs = getComputedStyle(el);
-    return { border: cs.borderTopWidth, shadow: cs.boxShadow, bgImage: cs.backgroundImage, outline: cs.outlineStyle };
-  };
+  }).map((el) => ({ tag: el.tagName, cls: String(el.className).slice(0, 50), bf: getComputedStyle(el).backdropFilter }));
+  const containers = Array.from(document.querySelectorAll(
+    '.soft-flat, .soft-float, .glass-card, .card-hairline, .soft-screen, .soft-ink, .soft-inset, .soft-tab-slot'
+  ));
+  const badContainers = containers.filter((el) => getComputedStyle(el).boxShadow !== 'none').map((el) => ({
+    cls: String(el.className).slice(0, 70),
+    shadow: getComputedStyle(el).boxShadow.slice(0, 100),
+  }));
+  const tablist = document.querySelector('[role="tablist"]');
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  const selectedTab = tabs.find((t) => t.getAttribute('aria-selected') === 'true');
+  const unselectedTab = tabs.find((t) => t.getAttribute('aria-selected') !== 'true');
   return {
+    isDesktop: window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)').matches,
+    hoverNone: window.matchMedia('(hover: none)').matches,
+    coarse: window.matchMedia('(pointer: coarse)').matches,
     controlCount: controls.length,
+    containerCount: containers.length,
     badBorders: badBorders.slice(0, 5),
     badBackdrop: badBackdrop.slice(0, 5),
     allBackdrop: allBackdrop.slice(0, 5),
-    btn: pick('.btn'),
-    chip: pick('.chip'),
-    card: pick('.card-hairline, .glass-card, .soft-flat'),
-    field: pick('.field'),
+    badContainers: badContainers.slice(0, 8),
+    tabSlotCount: document.querySelectorAll('.soft-tab-slot').length,
+    tablist: tablist ? { cls: String(tablist.className), shadow: getComputedStyle(tablist).boxShadow } : null,
+    selectedTab: describe(selectedTab),
+    unselectedTab: describe(unselectedTab),
+    btn: describe(document.querySelector('.btn')),
+    chip: describe(document.querySelector('.chip')),
+    field: describe(document.querySelector('.field')),
   };
 }"""
 
+READ_STYLE_JS = """(el) => {
+  const cs = getComputedStyle(el);
+  const shadow = cs.boxShadow;
+  const layers = [];
+  let depth = 0, cur = '';
+  for (const ch of shadow) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) { layers.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  if (cur.trim()) layers.push(cur.trim());
+  const outer = shadow === 'none' ? 0 : layers.filter((l) => !/\\binset\\b/.test(l)).length;
+  return {
+    shadow,
+    outer,
+    inset: /\\binset\\b/.test(shadow),
+    transform: cs.transform,
+    transitionDuration: cs.transitionDuration,
+    active: el.matches(':active'),
+    bg: cs.backgroundColor,
+    bgImage: cs.backgroundImage,
+    cls: String(el.className),
+  };
+}"""
 
 PASTEL_PROBE = """({ dark }) => {
   const toRgb = (c) => {
@@ -82,7 +154,7 @@ PASTEL_PROBE = """({ dark }) => {
   const contrast = (a, b) => { const la = lum(a), lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
   const chips = Array.from(document.querySelectorAll('.chip'));
   const colorRows = chips.filter((el) => !el.classList.contains('chip-reject'));
-  const whiteText = colorRows.filter((el) => getComputedStyle(el).color === 'rgb(255, 255, 255)').map((el) => ({ text: (el.textContent || '').trim().slice(0, 24), cls: el.className }));
+  const whiteText = colorRows.filter((el) => getComputedStyle(el).color === 'rgb(255, 255, 255)').map((el) => ({ text: (el.textContent || '').trim().slice(0, 24), cls: String(el.className).slice(0, 50) }));
   const describe = (t) => {
     const el = colorRows.find((item) => (item.textContent || '').includes(t));
     if (!el) return null;
@@ -123,6 +195,28 @@ PASTEL_PROBE = """({ dark }) => {
 }"""
 
 
+def check(cond: bool, message: str) -> None:
+    if not cond:
+        raise AssertionError(message)
+
+
+def shot(page: Page, name: str, full_page: bool = True) -> None:
+    page.wait_for_timeout(250)
+    page.screenshot(path=str(OUT / name), full_page=full_page, type="jpeg", quality=82)
+    print(f"  screenshot: {name}", flush=True)
+
+
+def max_seconds(duration: str) -> float:
+    values = []
+    for part in duration.split(","):
+        part = part.strip()
+        if part.endswith("ms"):
+            values.append(float(part[:-2]) / 1000.0)
+        elif part.endswith("s"):
+            values.append(float(part[:-1]))
+    return max(values) if values else 0.0
+
+
 def assert_pastel(page: Page, label: str, dark: bool = False) -> None:
     info = page.evaluate(PASTEL_PROBE, {"dark": dark})
     check(not info["whiteText"], f"[{label}] non-reject chips must not be black capsules with white text: {info['whiteText']}")
@@ -148,42 +242,113 @@ def assert_pastel(page: Page, label: str, dark: bool = False) -> None:
     print(f"  pastel ok [{label}] open={info['open']['minContrast'] if info['open'] else '-'} free={info['free']['minContrast'] if info['free'] else '-'} series={info['series']['minContrast'] if info['series'] else '-'} reject={info['rejectContrast']}", flush=True)
 
 
-def shot(page: Page, name: str, full_page: bool = True) -> None:
-    page.wait_for_timeout(250)
-    page.screenshot(path=str(OUT / name), full_page=full_page, type="jpeg", quality=82)
-    print(f"  screenshot: {name}", flush=True)
-
-
-def check(cond: bool, message: str) -> None:
-    if not cond:
-        raise AssertionError(message)
-
-
 def assert_emboss(page: Page, label: str) -> None:
     info = page.evaluate(STYLE_PROBE)
     check(not info["badBorders"], f"[{label}] controls/cards must have no border outline: {info['badBorders']}")
     check(not info["badBackdrop"], f"[{label}] controls must not use backdrop-filter: {info['badBackdrop']}")
     check(not info["allBackdrop"], f"[{label}] no element should use glass backdrop-filter: {info['allBackdrop']}")
+    check(not info["badContainers"], f"[{label}] outer containers must be flat (§8, box-shadow:none): {info['badContainers']}")
+    check(info["tabSlotCount"] == 0, f"[{label}] no soft-tab-slot recessed outer trough allowed (§8): {info['tabSlotCount']}")
+    if info["tablist"]:
+        check("soft-tab-slot" not in info["tablist"]["cls"], f"[{label}] tablist must not use soft-tab-slot: {info['tablist']['cls']}")
+        check(info["tablist"]["shadow"] == "none", f"[{label}] tablist outer wrapper must be flat (§8): {info['tablist']['shadow']}")
+    if info["selectedTab"]:
+        check(info["selectedTab"]["outer"] >= 2, f"[{label}] selected tab should be slightly raised (§8): {info['selectedTab']['shadow'][:100]}")
+    if info["unselectedTab"]:
+        check(info["unselectedTab"]["shadow"] == "none", f"[{label}] unselected tab should be flat (§8): {info['unselectedTab']['shadow'][:100]}")
     if info["btn"]:
-        sh = info["btn"]["shadow"]
         check(info["btn"]["border"] == "0px", f"[{label}] .btn border must be 0: {info['btn']}")
-        check("inset" in sh and sh.count(",") >= 2, f"[{label}] .btn needs multi-layer emboss shadow: {sh}")
+        if info["isDesktop"]:
+            check(info["btn"]["outer"] >= 2, f"[{label}] desktop .btn default must be raised: {info['btn']['shadow'][:120]}")
+        else:
+            check(info["btn"]["shadow"] == "none" or info["btn"]["outer"] == 0, f"[{label}] touch/narrow .btn default must be flat (§8): {info['btn']['shadow'][:120]}")
     if info["chip"]:
-        sh = info["chip"]["shadow"]
-        check("inset" in sh and sh.count(",") >= 2, f"[{label}] .chip needs multi-layer emboss shadow: {sh}")
-    if info["card"]:
-        sh = info["card"]["shadow"]
-        check(sh and sh != "none" and sh.count(",") >= 1, f"[{label}] card needs soft layered shadow: {sh}")
+        check(info["chip"]["outer"] >= 2 and "inset" in info["chip"]["shadow"], f"[{label}] .chip info hint needs multi-layer emboss shadow: {info['chip']['shadow'][:120]}")
     if info["field"]:
-        sh = info["field"]["shadow"]
-        check("inset" in sh, f"[{label}] .field must be inset: {sh}")
-    print(f"  emboss ok [{label}]: controls={info['controlCount']}", flush=True)
+        check(info["field"]["outer"] == 0 and info["field"]["inset"], f"[{label}] .field must stay recessed (§8): {info['field']['shadow'][:120]}")
+    print(
+        f"  emboss ok [{label}]: desktop={info['isDesktop']} hoverNone={info['hoverNone']} coarse={info['coarse']} "
+        f"controls={info['controlCount']} flatContainers={info['containerCount']}",
+        flush=True,
+    )
+
+
+def assert_mobile_context(page: Page, label: str) -> None:
+    flags = page.evaluate("() => ({ hoverNone: matchMedia('(hover: none)').matches, coarse: matchMedia('(pointer: coarse)').matches, desktop: matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)').matches, w: innerWidth })")
+    check(not flags["desktop"], f"[{label}] 390x844 mobile must not match desktop hover/pointer media query: {flags}")
+    check(flags["hoverNone"] or flags["coarse"], f"[{label}] mobile context should emulate touch (hover:none/pointer:coarse): {flags}")
+    check(flags["w"] <= 767, f"[{label}] mobile width <=767: {flags}")
 
 
 def assert_no_overflow(page: Page, label: str) -> None:
     width = page.evaluate("document.documentElement.scrollWidth")
     inner = page.evaluate("window.innerWidth")
     check(width <= inner + 1, f"[{label}] horizontal overflow: {width} > {inner}")
+
+
+def read_style(locator: Locator) -> dict:
+    return locator.evaluate(READ_STYLE_JS)
+
+
+def press_mobile_and_check(page: Page, locator: Locator, label: str, active_shot: str | None = None, full_page: bool = False) -> None:
+    """§8.2 touch/narrow active: flat -> slightly raised, no inset press, transition <=160ms, no displacement."""
+    locator.scroll_into_view_if_needed()
+    before = read_style(locator)
+    check(before["shadow"] == "none" or before["outer"] == 0, f"[{label}] touch default should be flat before press: {before['shadow'][:100]}")
+    box = locator.bounding_box()
+    check(box is not None, f"[{label}] control has bounding box")
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.wait_for_timeout(150)
+    during = read_style(locator)
+    check(during["active"], f"[{label}] :active should match while pressed")
+    check(during["outer"] >= 2, f"[{label}] touch press must transition flat -> raised (not inset-only): {during['shadow'][:140]}")
+    check(during["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] touch press should not displace: {during['transform']}")
+    check(max_seconds(during["transitionDuration"]) <= 0.1601, f"[{label}] touch press transition must be <=160ms: {during['transitionDuration']}")
+    if active_shot:
+        shot(page, active_shot, full_page=full_page)
+    page.mouse.up()
+    page.wait_for_timeout(220)
+    after = read_style(locator)
+    check(after["shadow"] == "none" or after["outer"] == 0, f"[{label}] touch release should return flat when still unselected: {after['shadow'][:120]}")
+    print(f"  touch press ok [{label}]: default flat -> active outer={during['outer']} transform={during['transform']} dur={during['transitionDuration']} -> release flat", flush=True)
+
+
+def press_desktop_and_check(page: Page, locator: Locator, label: str, default_flat: bool = False, expect_flat_release: bool = False) -> None:
+    """§8.2 desktop: raised default (or flat unselected tab) -> hover lift -> press inset -> release raised/flat."""
+    locator.scroll_into_view_if_needed()
+    before = read_style(locator)
+    if default_flat:
+        check(before["shadow"] == "none" or before["outer"] == 0, f"[{label}] unselected tab desktop default should be flat: {before['shadow'][:120]}")
+    else:
+        check(before["outer"] >= 2, f"[{label}] desktop default should be raised: {before['shadow'][:120]}")
+    box = locator.bounding_box()
+    check(box is not None, f"[{label}] control has bounding box")
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.wait_for_timeout(280)
+    hover = read_style(locator)
+    check(hover["outer"] >= 2, f"[{label}] desktop hover should lift to raised: {hover['shadow'][:120]}")
+    page.mouse.down()
+    page.wait_for_timeout(150)
+    during = read_style(locator)
+    check(during["active"], f"[{label}] :active should match while pressed")
+    check(during["outer"] == 0 and during["inset"], f"[{label}] desktop press must transition to inset: {during['shadow'][:140]}")
+    page.mouse.up()
+    page.wait_for_timeout(280)
+    after = read_style(locator)
+    # The pointer is still over the control after release: desktop hover/selected keeps it raised.
+    check(after["outer"] >= 2, f"[{label}] release should return raised (hover/selected): {after['shadow'][:120]}")
+    print(f"  desktop press ok [{label}]: default={'flat' if default_flat else 'raised'} -> hover raised -> press inset(outer=0) -> release outer={after['outer']}", flush=True)
+
+
+def block_clicks(page: Page) -> None:
+    page.evaluate("window.__qaBlock = (e) => { if (e.target.closest('.btn, .soft-tab, .soft-choice')) { e.preventDefault(); e.stopPropagation(); } }; window.addEventListener('click', window.__qaBlock, true)")
+
+
+def unblock_clicks(page: Page) -> None:
+    page.evaluate("if (window.__qaBlock) { window.removeEventListener('click', window.__qaBlock, true); window.__qaBlock = null; }")
 
 
 def login_demo(page: Page, which: int = 0) -> None:
@@ -196,19 +361,34 @@ def login_demo(page: Page, which: int = 0) -> None:
 
 
 def main() -> None:
+    # Static CSS/JSX guards for §8 scope and media-query gating.
+    css = (ROOT / "src" / "index.css").read_text(encoding="utf-8")
+    check("@media (hover: hover) and (pointer: fine) and (min-width: 768px)" in css, "desktop hover/pointer/width media query missing (§8.2)")
+    check("@media (hover: hover) {" not in css, "bare @media (hover: hover) must be gated by pointer:fine and >=768px (§8.2)")
+    homepage_tsx = (ROOT / "src" / "pages" / "HomePage.tsx").read_text(encoding="utf-8")
+    check("soft-tab-slot" not in homepage_tsx, "HomePage tablist must not use soft-tab-slot (§8.1)")
+    for tsx in (ROOT / "src").rglob("*.tsx"):
+        check("soft-tab-slot" not in tsx.read_text(encoding="utf-8"), f"{tsx.name} still carries soft-tab-slot (§8.1)")
+
     errors: list[str] = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
 
-        # Desktop home shot (soft emboss hero/series/tabs)
+        # Desktop home shot + desktop mouse press/inset regression
         desktop = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN")
         dp = desktop.new_page()
         dp.on("pageerror", lambda err: errors.append(f"desktop pageerror: {err}"))
+        dp.on("console", lambda msg: errors.append(f"desktop console.{msg.type}: {msg.text}") if msg.type == "error" else None)
         dp.goto(f"{BASE}/", wait_until="networkidle")
         dp.wait_for_selector("#series-panel-muse", timeout=8000)
-        dp.wait_for_timeout(400)
+        dp.wait_for_timeout(450)
         assert_emboss(dp, "desktop-home")
+        check(dp.evaluate("matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)').matches"), "desktop context should match desktop media query")
         shot(dp, "m4-emboss-desktop-home.jpg", full_page=False)
+        block_clicks(dp)
+        press_desktop_and_check(dp, dp.locator("main .btn.btn-secondary").first, "desktop-btn")
+        press_desktop_and_check(dp, dp.locator("#series-tab-mirror"), "desktop-unselected-tab", default_flat=True)
+        unblock_clicks(dp)
         desktop.close()
 
         # Mobile 390x844 public pages
@@ -221,6 +401,7 @@ def main() -> None:
         mp.goto(f"{BASE}/", wait_until="networkidle")
         mp.wait_for_selector("#series-panel-muse", timeout=8000)
         mp.wait_for_timeout(450)
+        assert_mobile_context(mp, "mobile-home")
         assert_no_overflow(mp, "mobile-home")
         assert_emboss(mp, "mobile-home")
         assert_pastel(mp, "mobile-home-light")
@@ -231,10 +412,21 @@ def main() -> None:
         check(attribution.first.evaluate("el => el.getBoundingClientRect().width <= window.innerWidth - 32") if attribution.count() else False, "footer attribution should fit 390px viewport")
         shot(mp, "m4-emboss-mobile-01-home.jpg")
 
+        # Selected tab raised; unselected tabs flat (HomePage series selector).
+        check(read_style(mp.locator("#series-tab-muse"))["outer"] >= 2, "selected Muse tab should be raised on mobile")
+        check(read_style(mp.locator("#series-tab-mind"))["shadow"] == "none", "unselected Mind tab should be flat on mobile")
+
         mp.get_by_role("tab", name="Mind").click()
         mp.wait_for_timeout(300)
+        check(mp.locator("#series-panel-mind").count() == 1, "Mind tab panel visible")
         shot(mp, "m4-emboss-mobile-02-home-tab-mind.jpg", full_page=False)
 
+        # §8.2 touch press: button flat -> active raised (no inset), transition <=160ms; tab same.
+        block_clicks(mp)
+        press_mobile_and_check(mp, mp.locator("main .btn.btn-secondary").first, "mobile-btn", active_shot="m4-emboss-mobile-23-touch-btn-active.jpg")
+        press_mobile_and_check(mp, mp.locator("#series-tab-mirror"), "mobile-unselected-tab", active_shot="m4-emboss-mobile-24-touch-tab-active.jpg")
+        check(read_style(mp.locator("#series-tab-mind"))["outer"] >= 2, "selected Mind tab stays raised after touch press")
+        unblock_clicks(mp)
 
         mp.goto(f"{BASE}/models/mind", wait_until="networkidle")
         mp.wait_for_selector("text=Mind · Rivus", timeout=8000)
@@ -247,6 +439,8 @@ def main() -> None:
         mp.wait_for_timeout(400)
         assert_no_overflow(mp, "mobile-login")
         assert_emboss(mp, "mobile-login")
+        field_default = read_style(mp.locator("#login-email"))
+        check(field_default["outer"] == 0 and field_default["inset"], f"input must remain recessed on touch: {field_default['shadow'][:120]}")
         # focus ring check on field (soft ring, no border/outline)
         before = mp.locator("#login-email").evaluate("el => getComputedStyle(el).boxShadow")
         mp.locator("#login-email").focus()
@@ -276,7 +470,6 @@ def main() -> None:
         assert_no_overflow(mp, "mobile-personas")
         assert_emboss(mp, "mobile-personas")
         shot(mp, "m4-emboss-mobile-08-personas.jpg")
-        # open create form for form-control emboss screenshot
         mp.get_by_role("button", name="新建角色底档").first.click()
         mp.wait_for_timeout(350)
         assert_emboss(mp, "mobile-persona-form")
@@ -315,6 +508,14 @@ def main() -> None:
         assert_no_overflow(mp, "mobile-settings")
         assert_emboss(mp, "mobile-settings")
         shot(mp, "m4-emboss-mobile-14-settings.jpg")
+        # §8.2 soft-choice: selected raised; unselected flat -> press raised (no inset).
+        selected_choice = mp.locator("button.soft-choice[aria-pressed='true']").first
+        check(read_style(selected_choice)["outer"] >= 2, "selected option should be raised on mobile")
+        unselected_choice = mp.locator("button.soft-choice[aria-pressed='false']").first
+        check(read_style(unselected_choice)["shadow"] == "none", "unselected option should be flat on mobile")
+        block_clicks(mp)
+        press_mobile_and_check(mp, unselected_choice, "mobile-choice")
+        unblock_clicks(mp)
 
         # touch target check: primary controls >= 44px on mobile
         boxes = mp.evaluate(
@@ -371,6 +572,11 @@ def main() -> None:
         dk_footer_text = dk.locator("footer").inner_text()
         check("CUG刘袁缘课题组" in dk_footer_text, "dark zh footer must contain exact attribution CUG刘袁缘课题组")
         shot(dk, "m4-emboss-mobile-18-home-dark.jpg")
+
+        # Dark touch press stays flat -> raised (no inset).
+        block_clicks(dk)
+        press_mobile_and_check(dk, dk.locator("main .btn.btn-secondary").first, "dark-mobile-btn")
+        unblock_clicks(dk)
 
         login_demo(dk, 0)
         dk.goto(f"{BASE}/account", wait_until="networkidle")
