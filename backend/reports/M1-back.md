@@ -131,6 +131,7 @@ export PYTHONIOENCODING=utf-8
 - **P2-2 start 限流**：`POST .../voice-consent/start` 增加用户级固定窗口限流（`CONSENT_START_LIMIT_PER_MINUTE`，默认 10/min，429 `AUTH_RATE_LIMITED`）；新增限流测试。
 - **P2-3 授权句模板 ASR 稳定性**：将模板 3 调整为与模板 1 接近的措辞（「我确认同意使用本录音进行角色音色克隆，本次校验码为 {code}。」），降低真实 ASR 相似度误拒概率；前端 422 后可重新 start 获取新授权句。
 - 复测：`pytest -o addopts="" -q` -> **74 passed**；对运行中的 8000 后端执行 Muse-PR `tests/e2e/test_m1_api.py` -> **7 passed**（含删除关联会话底档场景）。
+- **并发 start 500 修复（Muse-front 联调反馈）**：同底档并发 `voice-consent/start` 在 InnoDB 下可能出现 `UPDATE ... pending` 间隙锁 + 后续 `INSERT` 死锁返回 500。修复：`start_voice_consent` 在修改挑战前先 `SELECT persona_profiles ... FOR UPDATE` 串行化同一底档的 start；保持「新 start 使旧 pending 失效」语义（与 Muse-PR e2e 单 pending 断言一致）。实测 5 个并发 start 全部 200 无 500；`tests/e2e/test_m1_api.py` 7 passed 复跑通过。前端已加 ref 守卫避免 StrictMode 重复调用。
 - 未处理项（低/跨团队，记录待后续）：`ModelSeries.featured_version_id` ORM 未声明 FK（M4 autogenerate 前补）；媒体 `?token=` access log 脱敏（部署层/M4）；`.env.example` 增加 `TRUSTED_PROXY_IPS` 由 captain 维护；启动时记录存储绝对路径可作运维增强。
 
 ## 5. 目录纪律

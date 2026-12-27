@@ -44,6 +44,35 @@ def _redis_key(challenge_id: str) -> str:
     return f"{REDIS_KEY_PREFIX}{challenge_id}"
 
 
+async def _mirror_challenge_to_redis(
+    redis_cache: aioredis.Redis,
+    settings: Settings,
+    *,
+    challenge_id: str,
+    user_id: str,
+    persona_profile_id: str,
+    challenge_text: str,
+    expires_at,
+) -> None:
+    """Best-effort mirror into Redis-C with TTL (DB remains source of truth)."""
+    try:
+        payload = json.dumps(
+            {
+                "challenge_id": challenge_id,
+                "user_id": user_id,
+                "persona_profile_id": persona_profile_id,
+                "challenge_text": challenge_text,
+                "expires_at": expires_at.isoformat(),
+            },
+            ensure_ascii=False,
+        )
+        await redis_cache.set(
+            _redis_key(challenge_id), payload, ex=settings.voice_consent_ttl_seconds
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not mirror consent challenge to redis: %s", type(exc).__name__)
+
+
 async def start_voice_consent(
     db: AsyncSession,
     redis_cache: aioredis.Redis,
@@ -52,10 +81,17 @@ async def start_voice_consent(
     profile_id: str,
 ) -> VoiceConsentStartResponse:
     profile = await get_owned_profile(db, user, profile_id)
+    # Serialize concurrent starts for the same profile by locking its row first.
+    # Prevents InnoDB gap-lock deadlocks (UPDATE then INSERT -> one 500) under
+    # concurrent calls (e.g. React StrictMode double-mount). Each new start
+    # still invalidates the previous pending challenge (single active pending).
+    await db.scalar(
+        select(PersonaProfile)
+        .where(PersonaProfile.id == profile.id)
+        .with_for_update()
+    )
     now = utcnow()
-    expires_at = now + timedelta(seconds=settings.voice_consent_ttl_seconds)
 
-    # Invalidate any previously issued pending challenge for this profile.
     await db.execute(
         update(VoiceConsentChallenge)
         .where(
@@ -65,6 +101,7 @@ async def start_voice_consent(
         .values(status="expired")
     )
 
+    expires_at = now + timedelta(seconds=settings.voice_consent_ttl_seconds)
     challenge_text, code_digits = generate_challenge()
     challenge_id = new_uuid()
     challenge = VoiceConsentChallenge(
@@ -82,24 +119,15 @@ async def start_voice_consent(
     db.add(challenge)
     await db.commit()
 
-    # Mirror into Redis-C with TTL (DB stays the source of truth if Redis is down).
-    try:
-        payload = json.dumps(
-            {
-                "challenge_id": challenge_id,
-                "user_id": user.id,
-                "persona_profile_id": profile.id,
-                "challenge_text": challenge_text,
-                "expires_at": expires_at.isoformat(),
-            },
-            ensure_ascii=False,
-        )
-        await redis_cache.set(
-            _redis_key(challenge_id), payload, ex=settings.voice_consent_ttl_seconds
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("could not mirror consent challenge to redis: %s", type(exc).__name__)
-
+    await _mirror_challenge_to_redis(
+        redis_cache,
+        settings,
+        challenge_id=challenge_id,
+        user_id=user.id,
+        persona_profile_id=profile.id,
+        challenge_text=challenge_text,
+        expires_at=expires_at,
+    )
     return VoiceConsentStartResponse(
         challenge_id=challenge_id,
         challenge_text=challenge_text,
