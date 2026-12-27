@@ -34,3 +34,11 @@
 1. M2/M3 高算力服务（2×3090 MiniCPM-o 4.5 + SoulX-FlashHead Lite）等待用户提供 GPU 主机接入方式；当前工作台显示“模型服务待接入”，`/sessions` 优雅降级 `MODEL_UNAVAILABLE`。
 2. 除 Muse 外的四个系列为 `is_mock=true` 占位模型版本，待各自引擎接入后替换。
 3. 开发/联调与线上共用同一 MySQL，库内存在测试账号/测试通行票数据，上线后可按需清理。
+
+## 追加：M4-07（软质压膜浮雕 §8 整改）复验通过
+
+- Muse-PR 复验 APPROVE（`reviews/M4-review.md` final rev.3，commit 8adedcc）；Muse-front 提交 `5f2a496`。
+- §8.1：浮雕仅作用于重要信息提示与可点按控件；外层容器（Tab 条外槽、卡片、弹窗、面板、列表容器）全部平面；首页系列 tablist 去掉 `soft-tab-slot` 浮雕槽，未选中 Tab 平面纯文字 + 系列色点，选中项轻微凸起。
+- §8.2：触屏/窄屏点按为 平 → 凸（140ms、无位移、无凹陷态）；桌面端保留 凸起 → 悬停轻抬 → 按下凹陷（80ms）；输入框/文本域保持凹陷材质；focus 柔光环两端保留。
+- 复验证据：tsc 0 错、vitest 35/35、build + clean build 无 mock、`soft_emboss_screens.py`（390×844，浅/深色 24 张，含触屏按压态与桌面 press inset 回归）全部 PASS；§6 体积配方、§7 淡彩/对比度、footer「CUG刘袁缘课题组」、颜色与文案整改保持。
+- 线上部署：`assets/index-B5Et3DZ7.js` + `index-DlufTNE8.css`（commit 5f2a496 构建产物）已发布至 `/var/www/muse-frontend`；GitHub `Linkliketo/Muse-v0.1` main 已同步。
