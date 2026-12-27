@@ -1,0 +1,5 @@
+# Shell scripts must stay LF so git-bash / Linux bash never see \r
+*.sh text eol=lf
+# Windows-only scripts keep CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
