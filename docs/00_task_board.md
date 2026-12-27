@@ -25,6 +25,15 @@
 - 数据库选型：人类用户指示改用 **MySQL + 用户服务器**（替代 PG@5432），连接信息待确认；M1 迁移须用 MySQL 8 等价实现（JSON 代替 JSONB、应用侧 uuid4 代替 gen_random_uuid、utf8mb4）。
 - 本机 Docker 不可用 / 无 NVIDIA GPU：M2 真机需可访问的 2×3090 环境。
 
+## M1 门户与角色底档 CRUD
+
+| 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| MUSE-M1-01 | Muse-back | 认证 JWT、模型列表、角色底档 CRUD、授权核验（调 18091 /v1/verify-consent）、会话权限闸、internal-model-api 草案 | P0 | docs/tasks/M1-01-back.md | IN_PROGRESS |
+| MUSE-M1-02 | Muse-front | 门户首页、登录注册、角色底档页、授权核验流程、真实 API 对接 | P0 | docs/tasks/M1-02-front.md | IN_PROGRESS |
+| MUSE-M1-03 | Muse-model | CPU ASR 授权核验服务 127.0.0.1:18091（/health/ready、/v1/verify-consent）+ 接口对齐 | P0 | docs/tasks/M1-03-model.md | IN_PROGRESS |
+| MUSE-M1-04 | Muse-PR | M1 审查与接口测试（MySQL 5.7 规则、IDOR、权限闸、上传安全） | P0 | docs/tasks/M1-04-pr.md | TODO |
+
 ## 后续里程碑（待 M0 冻结后派单）
 
 | 里程碑 | 概要 | 目标日期 |
