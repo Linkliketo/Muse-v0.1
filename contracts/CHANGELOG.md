@@ -14,6 +14,15 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.2.0 — 2026-12-27 (FROZEN)
+
+Muse-captain approved freezing the M4 contract extension at **v0.2.0** (decision `docs/decisions/M4-02-contract-freeze-v020.md`) after Muse-PR consistency pre-review APPROVE (`reviews/M4-01-contract-preview.md`, commit a8601d0):
+
+- `contracts/openapi.yaml` `info.version` = `0.2.0`; contents as drafted in `a9853cd` plus `QuotaConfig` now explicitly requires `[daily_turns, daily_video_seconds, max_concurrency]` (per pre-review §2.2, aligned with backend `validation.py`).
+- Implementation constraints accepted from pre-review §2: new required `is_ai_generated`/`non_commercial_notice` fields must be included in all ModelSummary/SessionCreated/TurnMp4Response responses; pass preview must not leak draft/internal model names; unauthenticated `/passes/*` returns 401 `PASS_LOGIN_REQUIRED`; `PATCH /admin/models/{id}` with only `reason` returns 400 `VALIDATION_ERROR` (no empty audit entry); `POST /sessions` switches pass_required rejection to 403 `PASS_REQUIRED` (and `ENTITLEMENT_EXPIRED` when only expired covering entitlements exist), old M1 tests updated.
+- WebSocket protocol remains unchanged (`ws-protocol.md`, `ws-messages.schema.json`).
+- Any change after this freeze requires Muse-captain approval via herdr; implementation proceeds in `backend/` (MUSE-M4-01).
+
 ## v0.2.0-draft — 2026-12-27 (MUSE-M4-01, pending captain approval)
 
 Draft contract extension for M4 web-completeness (additive; no existing REST path or WS field removed/changed):

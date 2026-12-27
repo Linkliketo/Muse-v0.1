@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sentiluna Muse-v0.1 Backend API
-  version: 0.2.0-draft
+  version: 0.2.0
   description: |
     REST contract for the Muse-v0.1 voice-direct digital human experience
     (non-commercial research preview; no payment or recharge logic).
@@ -1377,7 +1377,8 @@ components:
               $ref: '#/components/schemas/User'
     QuotaConfig:
       type: object
-      description: Quota snapshot; field names follow the DB `quota_config` JSON convention.
+      description: Quota snapshot; field names follow the DB `quota_config` JSON convention. All three keys are required when a non-null quota_config is supplied (aligned with backend validation.py).
+      required: [daily_turns, daily_video_seconds, max_concurrency]
       properties:
         daily_turns:
           type: integer
