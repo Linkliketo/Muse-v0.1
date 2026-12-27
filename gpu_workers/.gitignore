@@ -1,3 +1,6 @@
+# Git coordination lock file
+.git-lock
+
 # Local virtual environments and third-party checkouts (never commit)
 .venv*/
 venv/
