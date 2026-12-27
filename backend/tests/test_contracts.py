@@ -53,6 +53,14 @@ def test_openapi_enums_and_naming_constraints() -> None:
     assert schemas["InteractionMode"]["enum"] == ["voice_direct", "cascade"]
     assert schemas["DeliveryType"]["enum"] == ["realtime_stream", "turn_mp4"]
     assert schemas["AccessType"]["enum"] == ["free", "pass_required"]
+    model_summary = schemas["ModelSummary"]
+    assert model_summary["properties"]["render_mode"]["enum"] == ["video_mp4"]
+    assert model_summary["properties"]["output_video_mode"]["enum"] == ["2d_video", None]
+    assert model_summary["properties"]["output_modalities"]["items"]["enum"] == [
+        "text",
+        "audio",
+        "video",
+    ]
     error_codes = schemas["ErrorResponse"]["properties"]["code"]["enum"]
     assert "CONSENT_NOT_VERIFIED" in error_codes
     for prefix in ("AUTH_", "PASS_", "MODEL_", "QUEUE_", "CONSENT_"):

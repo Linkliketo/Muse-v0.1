@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sentiluna Muse-v0.1 Backend API
-  version: 0.1.0-draft
+  version: 0.1.0
   description: |
     REST contract for the Muse-v0.1 voice-direct digital human experience
     (non-commercial research preview; no payment or recharge logic).
@@ -1094,10 +1094,11 @@ components:
           type: array
           items:
             type: string
-            enum: [text, audio, video, avatar_params]
+            enum: [text, audio, video]
         output_video_mode:
           type: [string, 'null']
-          enum: [2d_video, 3d_render, both, null]
+          enum: [2d_video, null]
+          description: P0 only supports 2D video output (`2d_video`).
         is_zh_supported:
           type: boolean
         provider_type:
@@ -1108,7 +1109,8 @@ components:
           enum: [video_mp4, mock]
         render_mode:
           type: string
-          enum: [param_stream, video_mp4]
+          enum: [video_mp4]
+          description: P0 only renders MP4 video (`video_mp4`).
         can_use_now:
           type: boolean
           description: Whether the current principal may start a new turn right now.

@@ -1,6 +1,6 @@
 # Muse-v0.1 WebSocket 实时流式协议（/ws/v1/sessions/{session_id}）
 
-> 状态：v0.1.0-draft（待 Muse-captain 批准冻结）
+> 状态：v0.1.0（已由 Muse-captain 批准冻结，2026-12-27）
 > 依据：《Muse-v0.1 多 Agent 协作与接口契约规范》§5.2
 > 机器可读 Schema：`contracts/ws-messages.schema.json`（文本帧），本文档同时定义二进制帧。
 > 变更规则：冻结后任何修改须经 herdr 向 Muse-captain 申请批准，并同步 Muse-front 与 Muse-model。
