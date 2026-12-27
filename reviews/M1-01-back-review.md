@@ -1,12 +1,18 @@
 # REVIEW — MUSE-M1-01（Muse-back：认证/底档/授权核验/会话闸/MySQL 迁移）
 
-- 结论：**APPROVE（rev.2：commit `c092952` 已修复 P1-1，独立复测通过）**
-- 审查范围：`e0df81c` + `19ac4c1` + `2c0be53` + `c092952`（仅 `backend/`、`contracts/internal-model-api.md`、`contracts/CHANGELOG.md`）
+- 结论：**APPROVE（rev.3：`c092952` 修复 P1-1，`6bd425e` 修复并发 start 死锁 500；独立复测通过）**
+- 审查范围：`e0df81c` + `19ac4c1` + `2c0be53` + `c092952` + `6bd425e`（仅 `backend/`、`contracts/internal-model-api.md`、`contracts/CHANGELOG.md`）
 - 审查日期：2026-12-27
 - 审查人：Muse-PR
 - 配套证据：`tests/e2e/test_m1_api.py`（实时 API 接口测试，**7 passed**）
 
 ## 1. 必改项（P1，阻塞 M1 APPROVE）
+
+### P1-2 并发 `POST /voice-consent/start` 触发 InnoDB 间隙锁死锁 → 500 —— 已修复（rev.3，commit `6bd425e`）
+
+- 原问题（前端联调发现）：同一 profile 并发调用 start 时，事务内「UPDATE pending 挑战 + INSERT 新挑战」在 InnoDB REPEATABLE READ 下形成间隙锁死锁，其中一个请求返回 500 INTERNAL_ERROR（React StrictMode 双挂载可触发）。
+- 修复核对：`consent_service.py` 在 `start_voice_consent` 中先对 `persona_profiles` 行 `SELECT ... FOR UPDATE` 串行化同一用户的并发 start，再执行旧 pending 置 expired 与新挑战 INSERT；保持「新 start 使旧 pending 失效」语义；新增 `_mirror_challenge_to_redis` 助手不改变行为。锁顺序：profile 行锁 → challenge 行更新/插入，未引入反向加锁路径，无新死锁风险。
+- 独立复测：`backend pytest -o addopts="" -q` → **74 passed**；`tests/e2e` → **7 passed**；对运行中 8000 实测 5 线程并发 start 同一 profile → **`[200, 200, 200, 200, 200]`**。
 
 ### P1-1 `DELETE /api/v1/persona-profiles/{id}` 在存在关联会话时返回 500 INTERNAL_ERROR —— 已修复（rev.2）
 
