@@ -14,10 +14,16 @@
 | 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | MUSE-M0-00 | Muse-captain | git init、.gitignore、.env.example、docker-compose.yml、OWNERS.md、docs/ | P0 | docs/tasks/M0-00-infra.md | IN_PROGRESS |
-| MUSE-M0-01 | Muse-back | `contracts/openapi.yaml` + `contracts/ws-protocol.md` + JSON Schema；`backend/` 骨架 `/api/v1/health` 200 | P0 | docs/tasks/M0-01-back.md | IN_PROGRESS |
-| MUSE-M0-02 | Muse-front | `frontend/` Vite+TS+Tailwind 骨架、主题/i18n、路由、API/WS 封装、Mock 页面，`npm run build` 通过 | P0 | docs/tasks/M0-02-front.md | IN_PROGRESS |
-| MUSE-M0-03 | Muse-model | 环境探测报告（原生 Windows/WSL2、Python/CUDA、显卡）、模型与权重下载清单、`gpu_workers/` 目录骨架 | P0 | docs/tasks/M0-03-model.md | IN_PROGRESS |
-| MUSE-M0-04 | Muse-PR | M0 门禁审查：无越权文件、无密钥入库、契约三方一致、backend health 200、frontend build 通过 | P0 | docs/tasks/M0-04-pr.md | TODO |
+| MUSE-M0-01 | Muse-back | `contracts/openapi.yaml` + `contracts/ws-protocol.md` + JSON Schema；`backend/` 骨架 `/api/v1/health` 200 | P0 | docs/tasks/M0-01-back.md | CAPTAIN_ACCEPT（契约 v0.1.0 冻结，commit 57e0192） |
+| MUSE-M0-02 | Muse-front | `frontend/` Vite+TS+Tailwind 骨架、主题/i18n、路由、API/WS 封装、Mock 页面，`npm run build` 通过 | P0 | docs/tasks/M0-02-front.md | IN_PROGRESS（待交付报告） |
+| MUSE-M0-03 | Muse-model | 环境探测报告（原生 Windows/WSL2、Python/CUDA、显卡）、模型与权重下载清单、`gpu_workers/` 目录骨架 | P0 | docs/tasks/M0-03-model.md | CAPTAIN_ACCEPT（PR APPROVE，commit b55c585） |
+| MUSE-M0-04 | Muse-PR | M0 门禁审查：无越权文件、无密钥入库、契约三方一致、backend health 200、frontend build 通过 | P0 | docs/tasks/M0-04-pr.md | IN_PROGRESS（契约预审 APPROVE；待 frontend 汇总） |
+
+### M0 关键决策
+
+- 契约冻结记录：`docs/decisions/M0-01-contract-freeze.md`
+- 数据库选型：人类用户指示改用 **MySQL + 用户服务器**（替代 PG@5432），连接信息待确认；M1 迁移须用 MySQL 8 等价实现（JSON 代替 JSONB、应用侧 uuid4 代替 gen_random_uuid、utf8mb4）。
+- 本机 Docker 不可用 / 无 NVIDIA GPU：M2 真机需可访问的 2×3090 环境。
 
 ## 后续里程碑（待 M0 冻结后派单）
 
