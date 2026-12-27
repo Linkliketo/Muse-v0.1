@@ -1,0 +1,163 @@
+import { API_BASE, buildWsUrl, request } from './client';
+import type {
+  AccountSummary,
+  AdminModel,
+  AdminModelPatch,
+  AuthResponse,
+  AuthUser,
+  CreatePersonaInput,
+  CreateSessionRequest,
+  LoginRequest,
+  ModelListResponse,
+  ModelVersion,
+  PassPreview,
+  PassRedeemResult,
+  PersonaProfile,
+  RegisterRequest,
+  SessionResource,
+  TurnMp4Result,
+  VoiceConsentChallenge,
+  VoiceConsentVerifyResult,
+} from './types';
+import { mockApi } from '../mock/api';
+
+/** Default true for M0 local Mock pages; set VITE_USE_MOCK=false to use the FastAPI backend. */
+export const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'true') !== 'false';
+
+/**
+ * Typed API surface. Every endpoint path and payload matches contract §5 /
+ * PRD §16.2; fields that are still pending contracts/openapi.yaml are marked.
+ */
+export const api = {
+  auth: {
+    login(input: LoginRequest): Promise<AuthResponse> {
+      if (USE_MOCK) return mockApi.auth.login(input);
+      return request<AuthResponse>('/auth/login', { method: 'POST', json: input, auth: false });
+    },
+    register(input: RegisterRequest): Promise<AuthResponse> {
+      if (USE_MOCK) return mockApi.auth.register(input);
+      return request<AuthResponse>('/auth/register', { method: 'POST', json: input, auth: false });
+    },
+    me(): Promise<AuthUser> {
+      if (USE_MOCK) return mockApi.auth.me();
+      return request<AuthUser>('/me');
+    },
+  },
+
+  models: {
+    list(): Promise<ModelVersion[]> {
+      if (USE_MOCK) return mockApi.models.list();
+      // Contract v0.1.0: GET /models -> { data: { items: ModelSummary[] } }
+      return request<ModelListResponse>('/models').then((res) => res.items);
+    },
+  },
+
+  series: {
+    subscribe(slug: string, email: string): Promise<{ subscribed: boolean }> {
+      if (USE_MOCK) return mockApi.series.subscribe(slug, email);
+      return request<{ subscribed: boolean }>(`/series/${encodeURIComponent(slug)}/subscribe`, {
+        method: 'POST',
+        json: { email },
+        auth: false,
+      });
+    },
+  },
+
+  personas: {
+    list(): Promise<PersonaProfile[]> {
+      if (USE_MOCK) return mockApi.personas.list();
+      // Contract v0.1.0: GET /persona-profiles -> { data: { items: PersonaProfile[] } }
+      return request<{ items: PersonaProfile[] }>('/persona-profiles').then((res) => res.items);
+    },
+    create(input: CreatePersonaInput): Promise<PersonaProfile> {
+      if (USE_MOCK) return mockApi.personas.create(input);
+      const formData = new FormData();
+      formData.append('name', input.name);
+      formData.append('portrait_file', input.portrait_file);
+      formData.append('ref_audio_file', input.ref_audio_file);
+      return request<PersonaProfile>('/persona-profiles', { method: 'POST', formData });
+    },
+    get(id: string): Promise<PersonaProfile> {
+      if (USE_MOCK) return mockApi.personas.get(id);
+      return request<PersonaProfile>(`/persona-profiles/${encodeURIComponent(id)}`);
+    },
+    remove(id: string): Promise<{ deleted: boolean }> {
+      if (USE_MOCK) return mockApi.personas.remove(id);
+      return request<{ deleted: boolean }>(`/persona-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    },
+    consentStart(id: string): Promise<VoiceConsentChallenge> {
+      if (USE_MOCK) return mockApi.personas.consentStart(id);
+      return request<VoiceConsentChallenge>(
+        `/persona-profiles/${encodeURIComponent(id)}/voice-consent/start`,
+        { method: 'POST' },
+      );
+    },
+    consentVerify(id: string, formData: FormData): Promise<VoiceConsentVerifyResult> {
+      if (USE_MOCK) return mockApi.personas.consentVerify(id, formData);
+      return request<VoiceConsentVerifyResult>(
+        `/persona-profiles/${encodeURIComponent(id)}/voice-consent/verify`,
+        { method: 'POST', formData },
+      );
+    },
+  },
+
+  sessions: {
+    create(input: CreateSessionRequest): Promise<SessionResource> {
+      if (USE_MOCK) return mockApi.sessions.create(input);
+      return request<SessionResource>('/sessions', { method: 'POST', json: input });
+    },
+    turnMp4(sessionId: string, audioFile: File, signal?: AbortSignal): Promise<TurnMp4Result> {
+      if (USE_MOCK) return mockApi.sessions.turnMp4(sessionId, audioFile, signal);
+      const formData = new FormData();
+      formData.append('audio_file', audioFile);
+      return request<TurnMp4Result>(`/sessions/${encodeURIComponent(sessionId)}/turn-mp4`, {
+        method: 'POST',
+        formData,
+        signal,
+      });
+    },
+  },
+
+  passes: {
+    // Pending contracts/openapi.yaml: body key `pass_plain` follows PRD §15.2 naming.
+    preview(passPlain: string): Promise<PassPreview> {
+      if (USE_MOCK) return mockApi.passes.preview(passPlain);
+      return request<PassPreview>('/passes/preview', {
+        method: 'POST',
+        json: { pass_plain: passPlain },
+      });
+    },
+    redeem(passPlain: string, idempotencyKey: string): Promise<PassRedeemResult> {
+      if (USE_MOCK) return mockApi.passes.redeem(passPlain, idempotencyKey);
+      return request<PassRedeemResult>('/passes/redeem', {
+        method: 'POST',
+        json: { pass_plain: passPlain },
+        idempotencyKey,
+      });
+    },
+  },
+
+  account: {
+    summary(): Promise<AccountSummary> {
+      if (USE_MOCK) return mockApi.account.summary();
+      return request<AccountSummary>('/account/summary');
+    },
+  },
+
+  admin: {
+    listModels(): Promise<AdminModel[]> {
+      if (USE_MOCK) return mockApi.admin.listModels();
+      // Contract v0.1.0: GET /admin/models -> { data: { items: AdminModel[] } }
+      return request<{ items: AdminModel[] }>('/admin/models').then((res) => res.items);
+    },
+    patchModel(id: string, patch: AdminModelPatch): Promise<AdminModel> {
+      if (USE_MOCK) return mockApi.admin.patchModel(id, patch);
+      return request<AdminModel>(`/admin/models/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        json: patch,
+      });
+    },
+  },
+};
+
+export { API_BASE, buildWsUrl };

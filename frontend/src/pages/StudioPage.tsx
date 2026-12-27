@@ -1,0 +1,1432 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  AudioLines,
+  Captions,
+  CaptionsOff,
+  Check,
+  Hand,
+  History,
+  Mic,
+  Plus,
+  RefreshCw,
+  Settings2,
+  ShieldAlert,
+  Square,
+  UserRound,
+  Video,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { Alert } from '../components/ui/Alert';
+import { Spinner } from '../components/ui/Spinner';
+import { MoodOrb } from '../components/MoodOrb';
+import { api, USE_MOCK } from '../lib/api/endpoints';
+import { withMediaToken } from '../lib/api/client';
+import { isAbortError, isApiError } from '../lib/api/errors';
+import type { AccountSummary, PersonaProfile, TurnMp4Result } from '../lib/api/types';
+import { SERIES, type DeliveryType } from '../lib/constants/series';
+import { enUS, zhCN, type TranslationKey } from '../lib/i18n/translations';
+import { useI18n } from '../lib/i18n/I18nContext';
+import { useAuth } from '../lib/auth/AuthContext';
+import { useRecorder } from '../lib/hooks/useRecorder';
+import { useObjectUrl } from '../lib/hooks/useObjectUrl';
+import { useViewportHeight } from '../lib/hooks/useViewportHeight';
+import { VoiceSocket } from '../lib/ws/VoiceSocket';
+import type { ServerMessage } from '../lib/ws/protocol';
+import { cn } from '../lib/cn';
+
+type StudioStatus = 'idle' | 'ready' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'interrupted' | 'reconnecting' | 'error';
+type ReplyLocalePref = 'auto' | 'zh-CN' | 'en-US';
+type ConnectionState = 'idle' | 'connecting' | 'ready' | 'reconnecting' | 'error';
+
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: number;
+  streaming?: boolean;
+  interrupted?: boolean;
+  audioDurationMs?: number;
+}
+
+const STATUS_KEY: Record<StudioStatus, TranslationKey> = {
+  idle: 'studio.statusIdle',
+  ready: 'studio.statusReady',
+  connecting: 'studio.statusConnecting',
+  listening: 'studio.statusListening',
+  thinking: 'studio.statusThinking',
+  speaking: 'studio.statusSpeaking',
+  interrupted: 'studio.statusInterrupted',
+  reconnecting: 'studio.statusReconnecting',
+  error: 'studio.statusError',
+};
+
+function uid(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return `${prefix}-${crypto.randomUUID()}`;
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const DARK_STAGE_BG = 'radial-gradient(120% 120% at 20% 10%, #2a1f3d 0%, #12152a 46%, #0b0e1a 100%)';
+
+export function StudioPage() {
+  useViewportHeight();
+  const { t, locale } = useI18n();
+  const { token } = useAuth();
+  const [searchParams] = useSearchParams();
+  const recorder = useRecorder({ audioBitsPerSecond: 64000 });
+
+  const [personas, setPersonas] = useState<PersonaProfile[]>([]);
+  const [personasLoading, setPersonasLoading] = useState(true);
+  const [personaId, setPersonaId] = useState('');
+  const [summary, setSummary] = useState<AccountSummary | null>(null);
+
+  const [mode, setMode] = useState<DeliveryType>('realtime_stream');
+  const [connection, setConnection] = useState<ConnectionState>('idle');
+  const [connected, setConnected] = useState(false);
+  const [status, setStatus] = useState<StudioStatus>('idle');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [subtitle, setSubtitle] = useState('');
+  const [subtitlesOn, setSubtitlesOn] = useState(true);
+  const [replyLocale, setReplyLocale] = useState<ReplyLocalePref>('auto');
+  const [autoScroll, setAutoScroll] = useState(true);
+
+  const [consentBlocked, setConsentBlocked] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [dockNotice, setDockNotice] = useState<string | null>(null);
+
+  const [turnFile, setTurnFile] = useState<File | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [turnError, setTurnError] = useState<string | null>(null);
+  const [turnNotice, setTurnNotice] = useState<string | null>(null);
+  const [turnResult, setTurnResult] = useState<TurnMp4Result | null>(null);
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const replyTimerRef = useRef<number | null>(null);
+  const replyStartTimerRef = useRef<number | null>(null);
+  const activeReplyIdRef = useRef<string | null>(null);
+  const mockReplyCountRef = useRef(0);
+  const wsRef = useRef<VoiceSocket | null>(null);
+  const turnAbortRef = useRef<AbortController | null>(null);
+  const turnCancelledRef = useRef(false);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+  const stageCanvasRef = useRef<HTMLCanvasElement>(null);
+  const turnFileInputRef = useRef<HTMLInputElement>(null);
+
+  const turnAudioPreviewUrl = useObjectUrl(turnFile);
+  const selectedPersona = useMemo(() => personas.find((item) => item.id === personaId) ?? null, [personas, personaId]);
+  const replyLocaleResolved: 'zh-CN' | 'en-US' = replyLocale === 'auto' ? locale : replyLocale;
+
+  /* ------------------------------- initial load ------------------------------ */
+
+  const loadPersonas = useCallback(async () => {
+    setPersonasLoading(true);
+    try {
+      const list = await api.personas.list();
+      setPersonas(list);
+      setPersonaId((current) => {
+        if (current && list.some((item) => item.id === current)) return current;
+        const fromQuery = searchParams.get('persona');
+        const preferred =
+          list.find((item) => item.id === fromQuery) ??
+          list.find((item) => item.is_voice_consent_verified) ??
+          list[0];
+        return preferred?.id ?? '';
+      });
+    } catch {
+      setWorkspaceError(t('errors.network'));
+    } finally {
+      setPersonasLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t]);
+
+  useEffect(() => {
+    void loadPersonas();
+    let cancelled = false;
+    api.account
+      .summary()
+      .then((data) => {
+        if (!cancelled) setSummary(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (recorder.error === 'denied') setWorkspaceError(t('studio.permissionDenied'));
+    else if (recorder.error === 'unsupported') setWorkspaceError(t('studio.micUnsupported'));
+  }, [recorder.error, t]);
+
+  useEffect(() => {
+    if (!sidebarOpen && !settingsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSidebarOpen(false);
+        setSettingsOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [sidebarOpen, settingsOpen]);
+
+  useEffect(() => {
+    if (!autoScroll || !chatScrollRef.current || messages.length === 0) return;
+    const element = chatScrollRef.current;
+    element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+  }, [messages, subtitle, autoScroll, turnResult, generating]);
+
+  useEffect(() => {
+    return () => {
+      if (replyTimerRef.current) window.clearInterval(replyTimerRef.current);
+      if (replyStartTimerRef.current) window.clearTimeout(replyStartTimerRef.current);
+      turnAbortRef.current?.abort();
+      wsRef.current?.close();
+    };
+  }, []);
+
+  /* -------------------------------- realtime -------------------------------- */
+
+  const liveDict = (lang: 'zh-CN' | 'en-US') => (lang === 'zh-CN' ? zhCN : enUS);
+
+  const startMockReply = useCallback(() => {
+    if (replyTimerRef.current) {
+      window.clearInterval(replyTimerRef.current);
+      replyTimerRef.current = null;
+    }
+    const dict = liveDict(replyLocaleResolved);
+    const variantKeys: TranslationKey[] = ['studio.mockReply1', 'studio.mockReply2', 'studio.mockReply3'];
+    const text = dict[variantKeys[mockReplyCountRef.current % variantKeys.length]];
+    mockReplyCountRef.current += 1;
+
+    const replyId = uid('mock-reply');
+    activeReplyIdRef.current = replyId;
+    setMessages((current) => [
+      ...current,
+      { id: replyId, role: 'assistant', text: '', createdAt: Date.now(), streaming: true },
+    ]);
+    setSubtitle('');
+    setStatus('speaking');
+
+    const chars = Array.from(text);
+    let index = 0;
+    replyTimerRef.current = window.setInterval(() => {
+      index = Math.min(chars.length, index + 3);
+      const partial = chars.slice(0, index).join('');
+      setMessages((current) => current.map((item) => (item.id === replyId ? { ...item, text: partial } : item)));
+      setSubtitle(partial);
+      if (index >= chars.length) {
+        if (replyTimerRef.current) {
+          window.clearInterval(replyTimerRef.current);
+          replyTimerRef.current = null;
+        }
+        if (activeReplyIdRef.current === replyId) activeReplyIdRef.current = null;
+        setMessages((current) => current.map((item) => (item.id === replyId ? { ...item, streaming: false } : item)));
+        setStatus('ready');
+      }
+    }, 85);
+  }, [replyLocaleResolved]);
+
+  const handleInterrupt = useCallback(
+    (silent = false) => {
+      if (replyStartTimerRef.current) {
+        window.clearTimeout(replyStartTimerRef.current);
+        replyStartTimerRef.current = null;
+      }
+      if (replyTimerRef.current) {
+        window.clearInterval(replyTimerRef.current);
+        replyTimerRef.current = null;
+      }
+      const activeId = activeReplyIdRef.current;
+      if (activeId) {
+        activeReplyIdRef.current = null;
+        setMessages((current) =>
+          current.map((item) => (item.id === activeId ? { ...item, interrupted: true, streaming: false } : item)),
+        );
+      }
+      wsRef.current?.interrupt('user_barge_in');
+      setStatus('interrupted');
+      if (!silent) setDockNotice(t('studio.interruptedNotice'));
+    },
+    [t],
+  );
+
+  const handleServerMessage = useCallback(
+    (message: ServerMessage) => {
+      switch (message.type) {
+        case 'session.ready':
+          setConnected(true);
+          setConnection('ready');
+          setStatus('ready');
+          setDockNotice(t('studio.readyToTalk'));
+          break;
+        case 'reply.start': {
+          const id = message.reply_id;
+          activeReplyIdRef.current = id;
+          setStatus('speaking');
+          setSubtitle('');
+          setMessages((current) => {
+            if (current.some((item) => item.id === id)) return current;
+            return [...current, { id, role: 'assistant', text: '', createdAt: Date.now(), streaming: true }];
+          });
+          break;
+        }
+        case 'reply.text_delta':
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === message.reply_id ? { ...item, text: item.text + message.delta } : item,
+            ),
+          );
+          setSubtitle((current) => current + message.delta);
+          break;
+        case 'reply.interrupted':
+          activeReplyIdRef.current = null;
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === message.reply_id ? { ...item, interrupted: true, streaming: false } : item,
+            ),
+          );
+          setStatus('interrupted');
+          setDockNotice(t('studio.interruptedNotice'));
+          break;
+        case 'reply.done':
+          activeReplyIdRef.current = null;
+          setMessages((current) =>
+            current.map((item) => (item.id === message.reply_id ? { ...item, streaming: false } : item)),
+          );
+          setStatus(connected ? 'ready' : 'idle');
+          break;
+        case 'error':
+          if (message.code === 'QUEUE_BUSY') setWorkspaceError(t('studio.queueBusy'));
+          else if (message.code === 'MODEL_UNAVAILABLE') setWorkspaceError(t('studio.modelUnavailable'));
+          else if (message.code === 'CONSENT_NOT_VERIFIED') setConsentBlocked(personaId || '');
+          else setWorkspaceError(message.message || t('errors.generic'));
+          setStatus('error');
+          break;
+        case 'session.pong':
+          break;
+      }
+    },
+    [connected, personaId, t],
+  );
+
+  const resetRealtimeConnection = useCallback(() => {
+    wsRef.current?.close();
+    wsRef.current = null;
+    setConnected(false);
+    setConnection('idle');
+    setStatus('idle');
+    setSubtitle('');
+  }, []);
+
+  const connectRealtime = useCallback(async (): Promise<boolean> => {
+    if (!selectedPersona) {
+      setWorkspaceError(t('studio.personaRequired'));
+      return false;
+    }
+    setWorkspaceError(null);
+    setConsentBlocked(null);
+    setDockNotice('');
+    setConnection('connecting');
+    try {
+      const session = await api.sessions.create({
+        persona_profile_id: selectedPersona.id,
+        interaction_mode: 'voice_direct',
+        delivery_type: 'realtime_stream',
+        locale: replyLocaleResolved,
+      });
+
+      if (USE_MOCK) {
+        setConnected(true);
+        setConnection('ready');
+        setStatus('ready');
+        setDockNotice(t('studio.readyToTalk'));
+        return true;
+      }
+
+      if (!token) {
+        setWorkspaceError(t('errors.unauthorized'));
+        setConnection('error');
+        return false;
+      }
+      const socket = new VoiceSocket({
+        sessionId: session.id,
+        token,
+        personaProfileId: selectedPersona.id,
+        onMessage: handleServerMessage,
+        onBinary: () => undefined, // PCM playback + JPEG canvas sync lands in M3.
+        onStateChange: (state) => {
+          if (state === 'connecting') setConnection('connecting');
+          else if (state === 'reconnecting') {
+            setConnection('reconnecting');
+            setConnected(false);
+            setStatus('reconnecting');
+          } else if (state === 'closed') {
+            setConnection((current) => (current === 'reconnecting' ? 'error' : current));
+            setConnected(false);
+          }
+        },
+        onError: (code) => {
+          if (code === 'AUTH_TOKEN_INVALID' || code === 'AUTH_REQUIRED' || code === 'AUTH_FORBIDDEN') {
+            setWorkspaceError(t('errors.unauthorized'));
+            setConnection('error');
+          } else if (code === 'WS_RECONNECT_EXHAUSTED' || code === 'WS_PROTOCOL_ERROR') {
+            setWorkspaceError(t('studio.reconnectFailed'));
+            setConnection('error');
+          }
+        },
+      });
+      wsRef.current = socket;
+      socket.connect();
+      return true;
+    } catch (err) {
+      setConnection('error');
+      if (isApiError(err) && err.code === 'CONSENT_NOT_VERIFIED') {
+        setConsentBlocked(selectedPersona.id);
+      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
+        setWorkspaceError(t('errors.network'));
+      } else {
+        setWorkspaceError(
+          t('studio.sessionError', {
+            message: isApiError(err) ? err.message : t('common.unknownError'),
+          }),
+        );
+      }
+      return false;
+    }
+  }, [handleServerMessage, replyLocaleResolved, selectedPersona, t, token]);
+
+  const handlePersonaChange = (nextId: string) => {
+    handleInterrupt(true);
+    resetRealtimeConnection();
+    setPersonaId(nextId);
+    setConsentBlocked(null);
+    setWorkspaceError(null);
+    setDockNotice('');
+    setTurnResult(null);
+    setTurnError(null);
+    setTurnNotice(null);
+    setStatus('idle');
+  };
+
+  const handleModeChange = (next: DeliveryType) => {
+    if (next === mode) return;
+    if (next === 'turn_mp4' && (activeReplyOrPending())) {
+      handleInterrupt(true);
+    }
+    setMode(next);
+    setWorkspaceError(null);
+    setDockNotice('');
+    setTurnError(null);
+    setTurnNotice(null);
+    if (next === 'realtime_stream') {
+      setStatus(connected ? 'ready' : 'idle');
+    }
+  };
+
+  const handleMicClick = async () => {
+    setWorkspaceError(null);
+    setTurnError(null);
+    setTurnNotice(null);
+    if (!selectedPersona) {
+      setWorkspaceError(t('studio.micNeedPersona'));
+      return;
+    }
+    if (!USE_MOCK) {
+      setDockNotice(t('studio.m3Pending'));
+      return;
+    }
+    if (recorder.isRecording) {
+      const capturedMs = recorder.elapsedMs;
+      const blob = await recorder.stop();
+      if (!blob) {
+        if (!recorder.error) setWorkspaceError(t('studio.permissionDenied'));
+        return;
+      }
+      setMessages((current) => [
+        ...current,
+        {
+          id: uid('user'),
+          role: 'user',
+          text: t('studio.mockUserAudioLabel'),
+          createdAt: Date.now(),
+          audioDurationMs: capturedMs,
+        },
+      ]);
+      setStatus('thinking');
+      if (replyStartTimerRef.current) window.clearTimeout(replyStartTimerRef.current);
+      replyStartTimerRef.current = window.setTimeout(() => {
+        replyStartTimerRef.current = null;
+        startMockReply();
+      }, 480);
+      return;
+    }
+
+    if (!connected) {
+      const ok = await connectRealtime();
+      if (!ok) return;
+    }
+
+    // Echo protection: pause anything currently playing before opening the mic.
+    document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((element) => {
+      if (!element.paused) element.pause();
+    });
+    if (activeReplyIdRef.current || replyTimerRef.current || replyStartTimerRef.current) {
+      handleInterrupt(true);
+    }
+    setDockNotice('');
+    const started = await recorder.start();
+    if (started) {
+      setStatus('listening');
+      setSubtitle('');
+    }
+  };
+
+  /* ------------------------------- turn MP4 -------------------------------- */
+
+  const handleTurnFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setTurnError(t('studio.turnFileTooLarge'));
+      return;
+    }
+    setTurnFile(file);
+    setTurnResult(null);
+    setTurnError(null);
+    setTurnNotice(null);
+    setConsentBlocked(null);
+    setWorkspaceError(null);
+  };
+
+  const handleTurnGenerate = async () => {
+    setWorkspaceError(null);
+    setConsentBlocked(null);
+    setTurnError(null);
+    setTurnNotice(null);
+    if (!selectedPersona) {
+      setWorkspaceError(t('studio.personaRequired'));
+      return;
+    }
+    if (!turnFile) {
+      setTurnError(t('studio.turnNoFile'));
+      return;
+    }
+    setGenerating(true);
+    setTurnResult(null);
+    const controller = new AbortController();
+    turnAbortRef.current = controller;
+    turnCancelledRef.current = false;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 120_000);
+    try {
+      const session = await api.sessions.create({
+        persona_profile_id: selectedPersona.id,
+        interaction_mode: 'voice_direct',
+        delivery_type: 'turn_mp4',
+        locale: replyLocaleResolved,
+      });
+      const result = await api.sessions.turnMp4(session.id, turnFile, controller.signal);
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      setTurnResult(result);
+      setTurnNotice(t('studio.turnSuccess'));
+      setSubtitle(result.reply_text);
+      setMessages((current) => [
+        ...current,
+        { id: uid('user'), role: 'user', text: t('studio.mockUserAudioLabel'), createdAt: Date.now() },
+        { id: uid('assistant'), role: 'assistant', text: result.reply_text, createdAt: Date.now() },
+      ]);
+    } catch (err) {
+      if (isAbortError(err)) {
+        if (timedOut) setTurnError(t('studio.turnTimeout'));
+        else if (turnCancelledRef.current) setTurnNotice(t('studio.turnCancelled'));
+        else setTurnError(t('studio.turnError'));
+      } else if (isApiError(err) && err.code === 'CONSENT_NOT_VERIFIED') {
+        setConsentBlocked(selectedPersona.id);
+      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
+        setTurnError(t('errors.network'));
+      } else if (isApiError(err) && err.message) {
+        setTurnError(err.message);
+      } else {
+        setTurnError(t('studio.turnError'));
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (turnAbortRef.current === controller) turnAbortRef.current = null;
+      setGenerating(false);
+    }
+  };
+
+  const handleTurnCancel = () => {
+    turnCancelledRef.current = true;
+    turnAbortRef.current?.abort();
+  };
+
+  const handleNewChat = () => {
+    handleInterrupt(true);
+    setMessages([]);
+    setSubtitle('');
+    setTurnResult(null);
+    setTurnNotice(null);
+    setTurnError(null);
+    setDockNotice('');
+    setStatus(connected ? 'ready' : 'idle');
+    setSidebarOpen(false);
+    setSettingsOpen(false);
+  };
+
+  function activeReplyOrPending(): boolean {
+    return !!(activeReplyIdRef.current || replyTimerRef.current || replyStartTimerRef.current);
+  }
+
+  /* --------------------------------- derived -------------------------------- */
+
+  const connectionLabel =
+    connection === 'ready' || connected
+      ? t('studio.connected')
+      : connection === 'reconnecting'
+        ? t('studio.reconnecting')
+        : connection === 'connecting'
+          ? t('studio.connecting')
+          : t('studio.disconnected');
+
+  const quotaText = summary
+    ? summary.today_turns_limit === null
+      ? t('studio.quotaUnlimited')
+      : summary.today_turns_limit === undefined
+        ? '—'
+        : `${summary.today_turns_used} / ${summary.today_turns_limit}`
+    : '—';
+
+  const statusChip = (() => {
+    if (status === 'listening' || status === 'speaking' || status === 'thinking') return 'chip-rose';
+    if (status === 'interrupted' || status === 'reconnecting') return 'chip-amber';
+    if (status === 'error') return 'chip-red';
+    if (status === 'ready') return 'chip-green';
+    return 'chip-neutral';
+  })();
+
+  const activeReplyOngoing = status === 'speaking' || status === 'thinking' || activeReplyIdRef.current !== null;
+
+  /* ------------------------------- sub-renders ------------------------------ */
+
+  const renderSidebar = () => (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4">
+        <h2 className="text-sm font-medium text-fg">{t('studio.historyTitle')}</h2>
+        <button type="button" onClick={handleNewChat} className="btn btn-secondary btn-sm">
+          <Plus aria-hidden="true" size={14} strokeWidth={1.5} />
+          {t('studio.newChat')}
+        </button>
+      </div>
+      <div className="shrink-0 px-3 py-3">
+        <button type="button" className="w-full rounded-xl bg-subtle px-3 py-2.5 text-left">
+          <p className="truncate text-sm font-medium text-fg">{USE_MOCK ? t('studio.historyMockTitle') : t('studio.historyEmpty')}</p>
+          <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-fg-tertiary">
+            {USE_MOCK ? t('studio.mockChatHint') : t('studio.chatEmptyDesc')}
+          </p>
+        </button>
+      </div>
+
+      <div className="hairline-divider mx-4 shrink-0" />
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <section>
+          <h3 className="flex items-center gap-2 text-sm font-medium text-fg">
+            <UserRound aria-hidden="true" size={16} strokeWidth={1.5} className="text-fg-tertiary" />
+            {t('studio.personaPanelTitle')}
+          </h3>
+          {personasLoading ? (
+            <div className="mt-3 flex items-center gap-2 text-xs text-fg-tertiary">
+              <Spinner />
+              {t('common.loading')}
+            </div>
+          ) : personas.length === 0 ? (
+            <div className="mt-3 rounded-2xl border border-hairline p-3">
+              <p className="text-sm font-medium text-fg">{t('studio.personaNoneTitle')}</p>
+              <p className="mt-1 text-xs leading-relaxed text-fg-secondary">{t('studio.personaNoneDesc')}</p>
+              <Link to="/muse/personas" className="btn btn-primary btn-sm mt-3 w-full">
+                {t('studio.personaCreate')}
+              </Link>
+            </div>
+          ) : (
+            <>
+              <select
+                aria-label={t('studio.personaPanelTitle')}
+                className="field mt-2 min-h-11 w-full py-2 text-base sm:text-sm"
+                value={personaId}
+                onChange={(event) => handlePersonaChange(event.target.value)}
+                disabled={recorder.isRecording || generating}
+              >
+                <option value="" disabled>
+                  {t('studio.personaSelectPlaceholder')}
+                </option>
+                {personas.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.is_voice_consent_verified ? t('personas.verified') : t('studio.personaUnverified')}
+                  </option>
+                ))}
+              </select>
+
+              {selectedPersona ? (
+                <div className="mt-3 rounded-2xl border border-hairline p-3">
+                  <div className="flex items-center gap-3">
+                    <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-hairline bg-subtle">
+                      {selectedPersona.portrait_url ? (
+                        <img src={withMediaToken(selectedPersona.portrait_url)} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="flex h-full w-full items-center justify-center text-sm text-fg-tertiary">
+                          {selectedPersona.name.slice(0, 1)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-fg">{selectedPersona.name}</p>
+                      <span className={cn('chip mt-0.5', selectedPersona.is_voice_consent_verified ? 'chip-green' : 'chip-amber')}>
+                        {selectedPersona.is_voice_consent_verified ? t('personas.verified') : t('studio.personaUnverified')}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-fg-tertiary">
+                    {selectedPersona.is_voice_consent_verified ? t('personas.verifiedHint') : t('personas.unverifiedHint')}
+                  </p>
+                  {!selectedPersona.is_voice_consent_verified ? (
+                    <Link
+                      to={`/muse/personas/${encodeURIComponent(selectedPersona.id)}/consent`}
+                      className="btn btn-secondary btn-sm mt-2 w-full"
+                    >
+                      <ShieldAlert aria-hidden="true" size={14} strokeWidth={1.5} />
+                      {t('personas.verifyNow')}
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
+          <Link to="/muse/personas" className="btn btn-ghost btn-sm mt-2 w-full">
+            {t('studio.personaManage')}
+          </Link>
+        </section>
+
+        <div className="hairline-divider" />
+
+        <section>
+          <h3 className="text-sm font-medium text-fg">{t('studio.modeLabel')}</h3>
+          <div className="mt-2 space-y-2">
+            <ModeCard
+              active={mode === 'realtime_stream'}
+              onClick={() => handleModeChange('realtime_stream')}
+              disabled={recorder.isRecording || generating}
+              icon={<AudioLines aria-hidden="true" size={16} strokeWidth={1.5} />}
+              title={t('studio.modeRealtime')}
+              description={t('studio.modeRealtimeDesc')}
+            />
+            <ModeCard
+              active={mode === 'turn_mp4'}
+              onClick={() => handleModeChange('turn_mp4')}
+              disabled={recorder.isRecording || generating}
+              icon={<Video aria-hidden="true" size={16} strokeWidth={1.5} />}
+              title={t('studio.modeTurn')}
+              description={t('studio.modeTurnDesc')}
+            />
+          </div>
+        </section>
+      </div>
+
+      <div className="shrink-0 space-y-1 border-t border-hairline px-4 py-3">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-fg-tertiary">{t('studio.quotaLabel')}</span>
+          <span className="font-mono text-fg-secondary">{quotaText}</span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
+      </div>
+    </div>
+  );
+
+  const stageContent = (() => {
+    if (mode === 'turn_mp4') {
+      if (turnResult) {
+        if (turnResult.video_mp4_url.startsWith('mock://')) {
+          return <MockStage activity={generating ? 'thinking' : 'speaking'} note={t('studio.turnMockVideoNote')} />;
+        }
+        return (
+          <video
+            ref={(element) => {
+              if (element) element.setAttribute('webkit-playsinline', 'true');
+            }}
+            src={withMediaToken(turnResult.video_mp4_url)}
+            controls
+            playsInline
+            className="h-full w-full bg-black object-contain"
+          />
+        );
+      }
+      return <IdleStage title={t('studio.turnTitle')} desc={t('studio.turnDesc')} />;
+    }
+    if (USE_MOCK) {
+      if (connection === 'connecting' || connection === 'reconnecting') {
+        return <MockStage activity="thinking" note={t('studio.stageConnecting')} />;
+      }
+      if (connected || status !== 'idle') {
+        return <MockStage activity={status} note={t('studio.stageMockNote')} />;
+      }
+      return <IdleStage title={t('studio.stageIdleTitle')} desc={t('studio.stageIdleDesc')} />;
+    }
+    return (
+      <div className="relative h-full w-full" style={{ background: DARK_STAGE_BG }}>
+        <canvas ref={stageCanvasRef} className="h-full w-full object-contain" />
+        {!connected ? <IdleStage title={t('studio.stageIdleTitle')} desc={t('studio.stageIdleDesc')} overlay /> : null}
+      </div>
+    );
+  })();
+
+  return (
+    <div className="app-viewport flex flex-col overflow-hidden bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)]">
+      {/* Studio top bar */}
+      <header className="safe-top shrink-0 border-b border-hairline bg-[var(--bg-surface)] backdrop-blur-xl">
+        <div className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-1.5 px-3 md:gap-2 md:px-5">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label={t('studio.sidebarToggle')}
+            className="btn btn-ghost btn-icon lg:hidden"
+          >
+            <History aria-hidden="true" size={19} strokeWidth={1.5} />
+          </button>
+          <Link to="/" aria-label={t('studio.backHome')} className="btn btn-ghost btn-icon">
+            <ArrowLeft aria-hidden="true" size={19} strokeWidth={1.5} />
+          </Link>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="truncate text-sm font-medium text-fg">{t('studio.title')}</span>
+            <span className="chip chip-outline hidden md:inline-flex">{t('common.nonCommercialShort')}</span>
+            <span
+              className={cn(
+                'chip hidden sm:inline-flex',
+                connection === 'ready' || connected
+                  ? 'chip-green'
+                  : connection === 'reconnecting' || connection === 'connecting'
+                    ? 'chip-amber'
+                    : 'chip-neutral',
+              )}
+            >
+              {connection === 'ready' || connected ? (
+                <Wifi aria-hidden="true" size={12} strokeWidth={1.75} />
+              ) : (
+                <WifiOff aria-hidden="true" size={12} strokeWidth={1.75} />
+              )}
+              {connectionLabel}
+            </span>
+          </div>
+          <Link to="/muse/personas" className="btn btn-ghost min-h-11 px-2.5 text-xs md:px-3 md:text-sm">
+            <UserRound aria-hidden="true" size={17} strokeWidth={1.5} />
+            <span className="hidden sm:inline">{t('studio.topbarPersonas')}</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label={t('studio.topbarSettings')}
+            className="btn btn-ghost btn-icon"
+          >
+            <Settings2 aria-hidden="true" size={19} strokeWidth={1.5} />
+          </button>
+        </div>
+      </header>
+
+      <div className="relative flex min-h-0 flex-1">
+        {/* Desktop sidebar */}
+        <aside className="hidden min-h-0 w-[286px] shrink-0 border-r border-hairline bg-[color-mix(in_srgb,var(--bg-surface-solid)_62%,transparent)] lg:block">
+          {renderSidebar()}
+        </aside>
+
+        {/* Mobile drawer */}
+        {sidebarOpen ? (
+          <>
+            <button
+              type="button"
+              aria-label={t('studio.drawerClose')}
+              onClick={() => setSidebarOpen(false)}
+              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] animate-fade-in lg:hidden"
+            />
+            <aside className="animate-drawer-left fixed inset-y-0 left-0 z-50 w-[82%] max-w-[320px] border-r border-hairline bg-[var(--bg-surface-solid)] shadow-soft lg:hidden">
+              {renderSidebar()}
+            </aside>
+          </>
+        ) : null}
+
+        {/* Main column */}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* Stage */}
+          <div className="shrink-0 px-3 pt-3 md:px-6 md:pt-5">
+            <div className="mx-auto w-full max-w-[820px]">
+              <div className="shadow-soft relative aspect-[16/10] max-h-[34dvh] w-full overflow-hidden rounded-[20px] border border-hairline bg-[#0b0e1a] md:aspect-video md:max-h-[min(47dvh,520px)]">
+                {stageContent}
+
+                {/* AI-generated badge (always on) */}
+                <span className="pointer-events-none absolute right-3 top-3 z-10 inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
+                  {t('studio.aiBadge')}
+                </span>
+
+                {/* Optional read-only subtitle overlay */}
+                {subtitlesOn && mode === 'realtime_stream' && (connected || status !== 'idle') ? (
+                  <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10">
+                    <div className="max-w-[92%] rounded-2xl bg-black/50 px-3.5 py-2 text-white backdrop-blur-md">
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-white/60">{t('studio.subtitleLabel')}</p>
+                      <p className="mt-0.5 max-h-16 overflow-y-auto text-[13px] leading-relaxed md:text-sm">
+                        {subtitle || t('studio.subtitleEmpty')}
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Mode bar + subtitle toggle */}
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label={t('studio.modeSwitchAria')}>
+                  <button
+                    type="button"
+                    onClick={() => handleModeChange('realtime_stream')}
+                    aria-pressed={mode === 'realtime_stream'}
+                    disabled={recorder.isRecording || generating}
+                    className={cn(
+                      'inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
+                      mode === 'realtime_stream' ? 'bg-[var(--bg-surface-solid)] text-fg shadow-sm' : 'text-fg-secondary',
+                    )}
+                  >
+                    <AudioLines aria-hidden="true" size={14} strokeWidth={1.5} />
+                    <span className="sm:hidden">{t('studio.modeRealtimeShort')}</span>
+                    <span className="hidden sm:inline">{t('studio.modeRealtime')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleModeChange('turn_mp4')}
+                    aria-pressed={mode === 'turn_mp4'}
+                    disabled={recorder.isRecording || generating}
+                    className={cn(
+                      'inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
+                      mode === 'turn_mp4' ? 'bg-[var(--bg-surface-solid)] text-fg shadow-sm' : 'text-fg-secondary',
+                    )}
+                  >
+                    <Video aria-hidden="true" size={14} strokeWidth={1.5} />
+                    <span className="sm:hidden">{t('studio.modeTurnShort')}</span>
+                    <span className="hidden sm:inline">{t('studio.modeTurn')}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSubtitlesOn((value) => !value)}
+                  aria-pressed={subtitlesOn}
+                  aria-label={t('studio.subtitleToggle')}
+                  className={cn(
+                    'btn min-h-11 gap-1.5 px-3 text-xs',
+                    subtitlesOn ? 'btn-secondary text-fg' : 'btn-ghost text-fg-secondary',
+                  )}
+                >
+                  {subtitlesOn ? (
+                    <Captions aria-hidden="true" size={16} strokeWidth={1.5} />
+                  ) : (
+                    <CaptionsOff aria-hidden="true" size={16} strokeWidth={1.5} />
+                  )}
+                  <span className="hidden sm:inline">{t('studio.subtitleToggle')}</span>
+                </button>
+              </div>
+
+              <p className="mt-2 text-center text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
+
+              {/* Notice strip */}
+              {(consentBlocked || workspaceError || dockNotice) && (
+                <div className="mt-2.5 space-y-2">
+                  {consentBlocked ? (
+                    <Alert
+                      variant="warning"
+                      title={t('studio.consentNeededTitle')}
+                      action={
+                        <Link
+                          to={`/muse/personas/${encodeURIComponent(consentBlocked)}/consent`}
+                          className="btn btn-primary btn-sm"
+                        >
+                          {t('studio.consentNeededCta')}
+                        </Link>
+                      }
+                    >
+                      {t('studio.consentNeededDesc')}
+                    </Alert>
+                  ) : null}
+                  {workspaceError ? (
+                    <Alert
+                      variant="error"
+                      action={
+                        <button
+                          type="button"
+                          aria-label={t('common.close')}
+                          onClick={() => setWorkspaceError(null)}
+                          className="btn btn-ghost btn-sm"
+                        >
+                          <X aria-hidden="true" size={14} strokeWidth={1.5} />
+                          {t('common.close')}
+                        </button>
+                      }
+                    >
+                      {workspaceError}
+                    </Alert>
+                  ) : null}
+                  {dockNotice ? <Alert variant="info">{dockNotice}</Alert> : null}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Chat scroll area */}
+          <div ref={chatScrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-6">
+            <div className="mx-auto w-full max-w-[760px] space-y-3">
+              {mode === 'turn_mp4' ? (
+                <section className="card-hairline rounded-[20px] p-4 md:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-medium text-fg md:text-lg">{t('studio.turnTitle')}</h2>
+                      <p className="mt-1 text-xs leading-relaxed text-fg-secondary md:text-sm">{t('studio.turnDesc')}</p>
+                    </div>
+                    <span className="chip chip-neutral shrink-0">{t('studio.modeTurnShort')}</span>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <input
+                      ref={turnFileInputRef}
+                      type="file"
+                      accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a"
+                      className="hidden"
+                      onChange={handleTurnFileChange}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => turnFileInputRef.current?.click()}
+                      className="btn btn-secondary btn-sm"
+                      disabled={generating}
+                    >
+                      <AudioLines aria-hidden="true" size={14} strokeWidth={1.5} />
+                      {t('studio.turnChooseFile')}
+                    </button>
+                    <span className="min-w-0 flex-1 truncate text-xs text-fg-tertiary">
+                      {turnFile ? turnFile.name : t('studio.turnFileHint')}
+                    </span>
+                  </div>
+
+                  {turnAudioPreviewUrl ? (
+                    <div className="mt-3">
+                      <p className="field-label">{t('studio.turnAudioLabel')}</p>
+                      <audio controls src={turnAudioPreviewUrl} className="h-10 w-full" />
+                    </div>
+                  ) : null}
+
+                  {generating ? (
+                    <div className="mt-4 rounded-2xl border border-hairline bg-subtle p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 text-sm text-fg">
+                          <Spinner />
+                          {t('studio.turnGenerating')}
+                        </div>
+                        <button type="button" onClick={handleTurnCancel} className="btn btn-secondary btn-sm">
+                          {t('studio.turnCancel')}
+                        </button>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-fg-tertiary">{t('studio.turnAbortNote')}</p>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleTurnGenerate()}
+                      disabled={!selectedPersona || !turnFile}
+                      className="btn btn-primary mt-4 w-full sm:w-auto"
+                    >
+                      {t('studio.turnGenerate')}
+                    </button>
+                  )}
+
+                  {turnError ? <Alert variant="error" className="mt-3">{turnError}</Alert> : null}
+                  {turnNotice ? <Alert variant="success" className="mt-3">{turnNotice}</Alert> : null}
+
+                  {turnResult?.audio_url && turnResult.video_mp4_url.startsWith('mock://') ? (
+                    <div className="mt-3">
+                      <p className="field-label">{t('studio.turnAudioLabel')}</p>
+                      <audio controls src={withMediaToken(turnResult.audio_url)} className="h-10 w-full" />
+                    </div>
+                  ) : null}
+
+                  <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('studio.turnQueueHint')}</p>
+                </section>
+              ) : null}
+
+              {messages.map((message) => (
+                <MessageBubble key={message.id} message={message} />
+              ))}
+
+              {messages.length === 0 && mode === 'realtime_stream' ? (
+                <div className="card-hairline animate-fade-up rounded-[20px] px-5 py-4 text-center">
+                  <div className="mx-auto flex justify-center">
+                    <MoodOrb colorStart={SERIES.muse.colorStart} colorEnd={SERIES.muse.colorEnd} size={64} interactive={false} />
+                  </div>
+                  <h2 className="mt-3 text-base font-medium text-fg">{t('studio.chatEmptyTitle')}</h2>
+                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-fg-secondary">{t('studio.chatEmptyDesc')}</p>
+                  <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-fg-tertiary">{t('studio.chatWelcome')}</p>
+                  {USE_MOCK ? (
+                    <p className="mx-auto mt-3 max-w-md rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
+                      {t('studio.mockRealtimeHint')}
+                    </p>
+                  ) : (
+                    <p className="mx-auto mt-3 max-w-md rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
+                      {t('studio.m3Pending')}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Bottom dock */}
+          {mode === 'realtime_stream' ? (
+            <div className="safe-bottom shrink-0 border-t border-hairline bg-[var(--bg-surface)] px-3 pt-3 backdrop-blur-xl md:px-6">
+              <div className="mx-auto w-full max-w-[760px]">
+                <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 md:max-w-xs">
+                    {personas.length > 0 ? (
+                      <select
+                        aria-label={t('studio.personaPanelTitle')}
+                        className="field min-h-11 w-full min-w-0 py-2 text-base sm:text-sm"
+                        value={personaId}
+                        onChange={(event) => handlePersonaChange(event.target.value)}
+                        disabled={recorder.isRecording || generating}
+                      >
+                        <option value="" disabled>
+                          {t('studio.personaSelectPlaceholder')}
+                        </option>
+                        {personas.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name} · {item.is_voice_consent_verified ? t('personas.verified') : t('studio.personaUnverified')}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Link to="/muse/personas" className="btn btn-secondary min-h-11 w-full text-sm">
+                        <Plus aria-hidden="true" size={15} strokeWidth={1.5} />
+                        {t('studio.personaCreate')}
+                      </Link>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-center gap-2 md:justify-end md:gap-3">
+                    {!connected ? (
+                      <button
+                        type="button"
+                        onClick={() => void connectRealtime()}
+                        className="btn btn-secondary min-h-11 px-4 text-xs md:text-sm"
+                        disabled={connection === 'connecting' || personasLoading || !selectedPersona}
+                      >
+                        {connection === 'connecting' ? <Spinner /> : <Wifi aria-hidden="true" size={15} strokeWidth={1.5} />}
+                        {connection === 'connecting' ? t('studio.connecting') : t('studio.connect')}
+                      </button>
+                    ) : (
+                      <span className="hidden items-center gap-1.5 text-xs text-fg-secondary sm:inline-flex">
+                        <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-[#3fae87]" />
+                        {t('studio.connected')}
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleMicClick()}
+                      disabled={!selectedPersona || personasLoading}
+                      aria-label={recorder.isRecording ? t('studio.micStop') : t('studio.micStart')}
+                      className={cn(
+                        'btn btn-primary h-14 w-14 shrink-0 rounded-full p-0',
+                        recorder.isRecording && 'ring-4 ring-[color-mix(in_srgb,#F2AFCB_45%,transparent)]',
+                      )}
+                    >
+                      {recorder.isRecording ? (
+                        <Square aria-hidden="true" size={18} strokeWidth={2} />
+                      ) : (
+                        <Mic aria-hidden="true" size={21} strokeWidth={1.6} />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleInterrupt()}
+                      disabled={!activeReplyOngoing}
+                      className="btn btn-secondary min-h-11 px-3.5 text-xs md:px-4 md:text-sm"
+                    >
+                      <Hand aria-hidden="true" size={15} strokeWidth={1.5} />
+                      {t('studio.interrupt')}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed text-fg-tertiary">
+                  <span className="flex items-center gap-2">
+                    <span className={cn('chip !py-0.5', statusChip)}>{t(STATUS_KEY[status])}</span>
+                    <span className="hidden sm:inline">{recorder.isRecording ? t('studio.micRecording') : t('studio.micHint')}</span>
+                    {recorder.isRecording ? <span className="sm:hidden">{t('studio.micRecording')}</span> : null}
+                  </span>
+                  <span className="hidden md:inline">{USE_MOCK ? t('studio.mockChatHint') : t('studio.modeRealtimeDesc')}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="safe-bottom shrink-0 md:hidden" />
+          )}
+        </main>
+      </div>
+
+      {/* Session settings drawer / bottom sheet */}
+      {settingsOpen ? (
+        <>
+          <button
+            type="button"
+            aria-label={t('studio.settingsCloseAria')}
+            onClick={() => setSettingsOpen(false)}
+            className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px] animate-fade-in"
+          />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('studio.settingsTitle')}
+            className="safe-bottom animate-sheet-up fixed inset-x-0 bottom-0 z-50 max-h-[70dvh] overflow-y-auto rounded-t-[24px] border-t border-hairline bg-[var(--bg-surface-solid)] p-5 shadow-soft md:inset-y-0 md:left-auto md:right-0 md:w-[340px] md:max-h-none md:rounded-none md:border-l md:border-t-0 md:p-6 md:animate-fade-in"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-lg font-medium text-fg">{t('studio.settingsTitle')}</h2>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label={t('studio.settingsCloseAria')}
+                className="btn btn-ghost btn-icon -mr-1 -mt-1"
+              >
+                <X aria-hidden="true" size={18} strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-5">
+              <div>
+                <p className="field-label">{t('studio.replyLocaleLabel')}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['auto', t('studio.replyAuto')],
+                      ['zh-CN', t('studio.replyZh')],
+                      ['en-US', t('studio.replyEn')],
+                    ] as Array<[ReplyLocalePref, string]>
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setReplyLocale(value)}
+                      aria-pressed={replyLocale === value}
+                      className={cn(
+                        'inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm transition-colors',
+                        replyLocale === value
+                          ? 'border-transparent bg-ink text-ink-fg'
+                          : 'border-hairline text-fg-secondary hover:text-fg',
+                      )}
+                    >
+                      {replyLocale === value ? <Check aria-hidden="true" size={13} strokeWidth={2} /> : null}
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="hairline-divider" />
+
+              <StudioToggleRow
+                label={t('studio.subtitleToggle')}
+                description={t('studio.subtitleLabel')}
+                checked={subtitlesOn}
+                onChange={setSubtitlesOn}
+              />
+              <div className="hairline-divider" />
+              <StudioToggleRow
+                label={t('studio.autoScrollLabel')}
+                description={t('studio.chatEmptyDesc')}
+                checked={autoScroll}
+                onChange={setAutoScroll}
+              />
+
+              <div className="hairline-divider" />
+
+              <div className="space-y-2">
+                <Link to="/muse/personas" className="btn btn-secondary w-full" onClick={() => setSettingsOpen(false)}>
+                  <UserRound aria-hidden="true" size={16} strokeWidth={1.5} />
+                  {t('studio.topbarPersonas')}
+                </Link>
+                <button type="button" onClick={handleNewChat} className="btn btn-ghost w-full">
+                  <Plus aria-hidden="true" size={16} strokeWidth={1.5} />
+                  {t('studio.clearChat')}
+                </button>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
+              {USE_MOCK ? (
+                <p className="flex items-start gap-2 rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
+                  <RefreshCw aria-hidden="true" size={13} strokeWidth={1.5} className="mt-0.5 shrink-0" />
+                  {t('studio.mockRealtimeHint')}
+                </p>
+              ) : null}
+            </div>
+          </aside>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function MockStage({ activity, note }: { activity: StudioStatus; note: string }) {
+  const { t } = useI18n();
+  const active = activity === 'speaking' || activity === 'listening' || activity === 'thinking';
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden" style={{ background: DARK_STAGE_BG }}>
+      <div aria-hidden="true" className="absolute -left-12 top-0 h-56 w-56 rounded-full bg-[#F2AFCB] opacity-30 blur-3xl" />
+      <div aria-hidden="true" className="absolute -right-12 bottom-0 h-56 w-56 rounded-full bg-[#B39DEE] opacity-25 blur-3xl" />
+      <div className="relative flex flex-col items-center gap-2.5">
+        <MoodOrb colorStart={SERIES.muse.colorStart} colorEnd={SERIES.muse.colorEnd} size="clamp(76px, 17vh, 144px)" interactive={false} />
+        <div className="flex h-7 items-end gap-1" aria-hidden="true">
+          {Array.from({ length: 9 }).map((_, index) => (
+            <span
+              key={index}
+              className={cn('w-1.5 rounded-full bg-white/75', active && 'wave-bar')}
+              style={{
+                height: active ? `${40 + ((index * 29) % 60)}%` : '22%',
+                animationDelay: `${index * 80}ms`,
+                opacity: active ? 0.9 : 0.35,
+              }}
+            />
+          ))}
+        </div>
+        <p className="text-xs text-white/75">{t(STATUS_KEY[activity])}</p>
+      </div>
+      <p className="absolute left-3 top-3 z-10 max-w-[58%] truncate text-[11px] text-white/60">{note}</p>
+    </div>
+  );
+}
+
+function IdleStage({ title, desc, overlay = false }: { title: string; desc: string; overlay?: boolean }) {
+  return (
+    <div
+      className={cn(
+        'flex h-full w-full flex-col items-center justify-center px-6 text-center',
+        overlay ? 'absolute inset-0 bg-[rgba(11,14,26,0.55)] backdrop-blur-[2px]' : 'relative',
+      )}
+      style={overlay ? undefined : { background: DARK_STAGE_BG }}
+    >
+      <MoodOrb colorStart={SERIES.muse.colorStart} colorEnd={SERIES.muse.colorEnd} size={64} interactive={false} />
+      <p className="mt-3 text-sm font-medium text-white/90">{title}</p>
+      <p className="mt-1 max-w-sm text-xs leading-relaxed text-white/55">{desc}</p>
+    </div>
+  );
+}
+
+function ModeCard({
+  active,
+  onClick,
+  disabled,
+  icon,
+  title,
+  description,
+}: {
+  active: boolean;
+  onClick: () => void;
+  disabled?: boolean;
+  icon: ReactNode;
+  title: string;
+  description: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={active}
+      className={cn(
+        'flex w-full min-h-11 items-start gap-2.5 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
+        active ? 'border-[var(--text-primary)] bg-subtle' : 'border-hairline hover:border-[var(--btn-secondary-border)]',
+      )}
+    >
+      <span className={cn('mt-0.5 shrink-0', active ? 'text-fg' : 'text-fg-tertiary')}>{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-fg">{title}</span>
+        <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-secondary">{description}</span>
+      </span>
+    </button>
+  );
+}
+
+function MessageBubble({ message }: { message: ChatMessage }) {
+  const { t } = useI18n();
+  const isUser = message.role === 'user';
+  return (
+    <div className={cn('flex animate-fade-up', isUser ? 'justify-end' : 'justify-start')}>
+      <div
+        className={cn(
+          'max-w-[88%] rounded-[20px] px-4 py-3 text-sm leading-relaxed md:max-w-[80%]',
+          isUser ? 'rounded-br-md bg-ink text-ink-fg' : 'card-hairline rounded-bl-md text-fg',
+        )}
+      >
+        <div className={cn('mb-1 flex flex-wrap items-center gap-1.5 text-[11px]', isUser ? 'text-ink-fg/70' : 'text-fg-tertiary')}>
+          <span>{isUser ? t('studio.chatUserTurn') : t('studio.chatAssistant')}</span>
+          {message.interrupted ? <span className="chip chip-amber !px-2 !py-0 text-[10px]">{t('studio.chatInterrupted')}</span> : null}
+          {!isUser ? <span className="chip chip-neutral !px-2 !py-0 text-[10px]">{t('common.aiGenerated')}</span> : null}
+        </div>
+        <p className="whitespace-pre-wrap break-words">{message.text || (message.streaming ? '…' : '')}</p>
+        {message.audioDurationMs ? (
+          <p className="mt-1 text-[11px] opacity-70">
+            {t('personas.durationLabel', { seconds: (message.audioDurationMs / 1000).toFixed(1) })}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function StudioToggleRow({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-fg">{label}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-fg-secondary">{description}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full"
+      >
+        <span className={cn('flex h-6 w-11 items-center rounded-full p-0.5 transition-colors', checked ? 'bg-ink' : 'border border-hairline bg-subtle')}>
+          <span
+            className={cn('block h-5 w-5 rounded-full shadow-sm transition-transform', checked ? 'translate-x-5' : 'translate-x-0')}
+            style={{ background: checked ? 'var(--btn-primary-fg)' : 'var(--text-tertiary)' }}
+          />
+        </span>
+      </button>
+    </div>
+  );
+}
