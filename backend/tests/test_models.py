@@ -1,0 +1,100 @@
+"""GET /api/v1/models access evaluation tests."""
+
+from __future__ import annotations
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.entities import ModelVersion
+from tests.helpers import register_user
+
+
+async def _muse_model(db: AsyncSession) -> ModelVersion:
+    model = await db.get(ModelVersion, "1232aafd-84aa-5a11-8eb6-15560a00fcbb")
+    assert model is not None
+    return model
+
+
+async def test_models_public_list_shape(api_client: httpx.AsyncClient) -> None:
+    response = await api_client.get("/api/v1/models")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["code"] == "OK"
+    items = body["data"]["items"]
+    assert len(items) >= 1
+
+    muse = next(item for item in items if item["model_key"] == "muse-rivus")
+    assert muse["series_slug"] == "muse"
+    assert muse["status"] == "trial"
+    assert muse["access_type"] == "free"
+    assert muse["is_guest_allowed"] is True
+    assert muse["is_download_allowed"] is False
+    assert muse["is_mock"] is False
+    assert muse["interaction_mode"] == "voice_direct"
+    assert set(muse["delivery_types"]) == {"realtime_stream", "turn_mp4"}
+    assert muse["output_video_mode"] == "2d_video"
+    assert muse["render_mode"] == "video_mp4"
+    assert muse["provider_type"] == "in_house"
+    assert muse["adapter_type"] == "video_mp4"
+    assert muse["can_use_now"] is True
+    assert muse["required_action"] == "none"
+
+
+async def test_free_model_guest_not_allowed_requires_login(
+    api_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    model = await _muse_model(db_session)
+    model.is_guest_allowed = False
+    await db_session.commit()
+
+    guest = await api_client.get("/api/v1/models")
+    muse = guest.json()["data"]["items"][0]
+    assert muse["can_use_now"] is False
+    assert muse["required_action"] == "login"
+
+    headers, _ = await register_user(api_client, email="user@example.com")
+    logged = await api_client.get("/api/v1/models", headers=headers)
+    muse_user = logged.json()["data"]["items"][0]
+    assert muse_user["can_use_now"] is True
+    assert muse_user["required_action"] == "none"
+
+
+async def test_pass_required_model_for_guest_and_user(
+    api_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    model = await _muse_model(db_session)
+    model.access_type = "pass_required"
+    await db_session.commit()
+
+    guest = (await api_client.get("/api/v1/models")).json()["data"]["items"][0]
+    assert guest["can_use_now"] is False
+    assert guest["required_action"] == "login"
+
+    headers, _ = await register_user(api_client, email="passuser@example.com")
+    logged = (await api_client.get("/api/v1/models", headers=headers)).json()["data"]["items"][0]
+    assert logged["can_use_now"] is False
+    assert logged["required_action"] == "redeem_pass"
+
+
+async def test_draft_and_maintenance_visibility(
+    api_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    model = await _muse_model(db_session)
+    model.status = "draft"
+    await db_session.commit()
+    hidden = (await api_client.get("/api/v1/models")).json()["data"]["items"]
+    assert all(item["model_key"] != "muse-rivus" for item in hidden)
+
+    model.status = "maintenance"
+    await db_session.commit()
+    maintenance = (await api_client.get("/api/v1/models")).json()["data"]["items"][0]
+    assert maintenance["can_use_now"] is False
+    assert maintenance["required_action"] == "maintenance"
+
+
+async def test_models_invalid_bearer_returns_401(api_client: httpx.AsyncClient) -> None:
+    response = await api_client.get(
+        "/api/v1/models", headers={"Authorization": "Bearer invalid-token"}
+    )
+    assert response.status_code == 401
+    assert response.json()["code"] == "AUTH_TOKEN_INVALID"

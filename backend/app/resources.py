@@ -29,18 +29,25 @@ class AppResources:
         # (regression guarded by tests/test_resources.py). asyncio.timeout in the
         # health probes still enforces the precise millisecond budget.
         connect_timeout_s = max(1, math.ceil(timeout_s))
-        connect_args: dict[str, object] = {
-            "connect_timeout": connect_timeout_s,
-            "charset": "utf8mb4",
-        }
-        self.engine: AsyncEngine = create_async_engine(
-            settings.backend_database_url,
-            pool_size=settings.db_pool_size,
-            max_overflow=settings.db_max_overflow,
-            pool_timeout=settings.db_pool_timeout_seconds,
-            pool_recycle=1800,
-            connect_args=connect_args,
-        )
+        if settings.backend_database_url.startswith("sqlite"):
+            # Test-only engine (in-memory SQLite via aiosqlite).
+            self.engine: AsyncEngine = create_async_engine(
+                settings.backend_database_url,
+                connect_args={"check_same_thread": False},
+            )
+        else:
+            connect_args: dict[str, object] = {
+                "connect_timeout": connect_timeout_s,
+                "charset": "utf8mb4",
+            }
+            self.engine = create_async_engine(
+                settings.backend_database_url,
+                pool_size=settings.db_pool_size,
+                max_overflow=settings.db_max_overflow,
+                pool_timeout=settings.db_pool_timeout_seconds,
+                pool_recycle=1800,
+                connect_args=connect_args,
+            )
         self.session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
             self.engine,
             expire_on_commit=False,

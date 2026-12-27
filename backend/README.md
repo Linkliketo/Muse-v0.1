@@ -80,6 +80,19 @@ export PYTHONIOENCODING=utf-8
 当前 M0 测试覆盖：health 200 / degraded / ok 注入、无凭据泄露、trace_id、统一错误信封，
 以及 `contracts/openapi.yaml` OpenAPI 3.1 校验、`contracts/ws-messages.schema.json` 校验与二进制帧头测试向量。
 
+## M1 已实现接口（与 contracts/openapi.yaml v0.1.0 对齐）
+
+- `POST /api/v1/auth/register`、`POST /api/v1/auth/login`、`POST /api/v1/auth/refresh`、`GET /api/v1/me`
+- `GET /api/v1/models`（公开；带 Bearer 时按用户计算 `can_use_now` / `required_action`）
+- `GET/POST /api/v1/persona-profiles`、`GET/DELETE /api/v1/persona-profiles/{id}`（multipart：`name` + `portrait_file` JPG/PNG/WebP + `ref_audio_file` WAV/MP3/OGG；魔术字节校验、大小限制、随机文件名、防路径遍历）
+- `POST /api/v1/persona-profiles/{id}/voice-consent/start`、`POST .../voice-consent/verify`（挑战句含随机 4 位数字，Redis-C TTL 10min + DB 留痕；ASR 通过 `MODEL_BRIDGE_BASE_URL/v1/verify-consent` 调用，可插拔）
+- `POST /api/v1/sessions`（M1 权限闸：登录 + 底档归属 + `interaction_mode` 仅 `voice_direct` + 模型准入 + `CONSENT_NOT_VERIFIED` 403；`ws_path` 预留，M2/M3 补 worker 路由）
+- `GET /api/v1/media/{asset_id}/play`（归属权校验 + 支持 `Authorization: Bearer` 或 `?token=`，HTTP Range 206）
+
+认证细节：Argon2 密码哈希（`asyncio.to_thread`）、JWT HS256（access 30 分钟 / refresh 7 天，均可由 `.env` 调整）、`auth_sessions` 存 refresh token SHA-256 哈希并轮换；登录/注册/授权核验通过 Redis-C 固定窗口限流（`RATE_LIMIT_ENABLED=false` 可关闭，Redis 不可达时 fail-open 并记录日志）。
+授权核验：`POST {MODEL_BRIDGE_BASE_URL}/v1/verify-consent`（见 `contracts/internal-model-api.md`）；18091 未就绪或超时返回 `503 MODEL_UNAVAILABLE`，不阻塞页面、不消耗/作废挑战（可重试）。
+会话闸门：当前种子模型 `muse-rivus` 默认 `free`；`pass_required` 在 M4 资格表落地前返回 `403 ENTITLEMENT_REQUIRED`（预留）。
+
 ## 数据库迁移（Alembic）
 
 ```bash
@@ -96,6 +109,9 @@ cd /d/Sentiluna/Muse/Muse-v0.1/backend
   - 不使用 PostgreSQL 专属语法：不用 JSONB（用 `JSON`）、不用 `gen_random_uuid()`（UUID 由后端生成 `str(uuid4())` 存 `CHAR(36)`）、不使用 PG 数组/部分索引。
 - 保留命名规范：复数 snake_case 表名、`id` UUID 主键、`<单数>_id` 外键、`is_` 布尔（`TINYINT(1)`）、`_at` 时间、`*_type` 枚举、`status` 状态、`pk_/fk_/uk_/ck_/idx_` 约束前缀。
 - 未写入任何真实连接串。
+
+M1 迁移 `alembic/versions/20261227_0001_m1_core.py` 创建 `users`、`auth_sessions`、`model_series`、`model_versions`、`persona_profiles`、`media_assets`、`voice_consent_challenges`、`sessions`，并预置 5 个系列（Mirror/Muse/Mind/Sense/World，tagline 按 PRD §2.2）与 Muse 模型 `muse-rivus v0.1.0`（voice_direct、free、trial、2D video）。
+MySQL 5.7 不强制执行 CHECK：所有枚举/范围/一致性由 `backend/app/core/validation.py` + Pydantic 校验（`tests/test_validation.py` 覆盖），CHECK 仅保留显式命名作为文档与升级 8.x 兼容。
 
 ## 契约
 

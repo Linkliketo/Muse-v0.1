@@ -47,6 +47,19 @@ class Settings(BaseSettings):
     # --- Health checks ---
     health_check_timeout_ms: int = 1500
 
+    # --- Rate limiting (Redis-C fixed window; disabled in unit tests via env/settings) ---
+    rate_limit_enabled: bool = True
+    login_ip_limit_per_minute: int = 10
+    login_account_limit_per_minute: int = 5
+    register_ip_limit_per_minute: int = 10
+    consent_verify_limit_per_minute: int = 10
+    trusted_proxy_ips: str = ""
+
+    # --- Voice consent challenges ---
+    voice_consent_ttl_seconds: int = 600
+    voice_consent_max_attempts: int = 5
+    consent_asr_timeout_seconds: float = 30.0
+
     # --- Auth (used from M1 onwards) ---
     jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
@@ -72,6 +85,10 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [item.strip() for item in self.backend_cors_origins.split(",") if item.strip()]
+
+    @property
+    def trusted_proxies(self) -> list[str]:
+        return [item.strip() for item in self.trusted_proxy_ips.split(",") if item.strip()]
 
     @property
     def health_check_timeout_seconds(self) -> float:

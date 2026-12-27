@@ -24,6 +24,8 @@ from app.core.errors import (
     set_trace_id,
 )
 from app.resources import AppResources
+from app.services.consent_asr import HttpConsentAsrClient
+from app.services.storage import StorageService
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +39,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = resolved_settings
         app.state.resources = AppResources(resolved_settings)
+        app.state.storage = StorageService(resolved_settings.upload_dir)
+        consent_verifier = HttpConsentAsrClient(
+            resolved_settings.model_bridge_base_url,
+            resolved_settings.consent_asr_timeout_seconds,
+        )
+        app.state.consent_verifier = consent_verifier
         try:
             yield
         finally:
             await app.state.resources.close()
+            await consent_verifier.aclose()
 
     app = FastAPI(
         title="Muse-v0.1 Backend API",
