@@ -1,0 +1,103 @@
+# Muse-v0.1 Backend（Muse-back 独占目录）
+
+FastAPI 业务后端（控制面）：认证与权限、模型门户、角色底档与音色授权核验、会话与配额、模型服务桥接、实时 WS 流式转发。
+技术栈冻结：Python 3.12 + FastAPI + SQLAlchemy 2.0 async + asyncpg + Alembic + httpx + redis.asyncio + PostgreSQL 16 + Redis-Q(6380)/Redis-C(6381)。
+**本目录的 venv 不安装 PyTorch / CUDA，不直接加载模型。**
+
+## 目录结构
+
+```text
+backend/
+├─ app/
+│  ├─ main.py            # FastAPI 入口、trace_id 中间件、统一错误信封
+│  ├─ resources.py       # PostgreSQL engine / Redis-Q / Redis-C 长连接资源
+│  ├─ db.py              # SQLAlchemy DeclarativeBase（M1 起放 ORM 模型）
+│  ├─ core/config.py     # pydantic-settings 读取环境变量与根 .env（UTF-8）
+│  ├─ core/errors.py     # 错误码注册表与信封
+│  ├─ api/v1/health.py   # GET /api/v1/health
+│  ├─ api/v1/router.py   # /api/v1 路由聚合
+│  └─ schemas/           # Pydantic 响应模型
+├─ alembic/              # Alembic 异步迁移（M1 起新增 versions/*.py）
+├─ tests/                # pytest 自动化测试（含契约校验）
+├─ reports/              # 交付报告
+├─ requirements.txt      # 运行时依赖（无 torch）
+├─ requirements-dev.txt  # 测试与契约校验依赖
+└─ .venv/                # 本地独立虚拟环境（gitignore）
+```
+
+## 环境准备（Windows / Git Bash）
+
+要求本机 Python 3.12（示例路径 `C:/Users/lings/AppData/Local/Programs/Python/Python312/python.exe`）。
+
+```bash
+cd /d/Sentiluna/Muse/Muse-v0.1/backend
+
+# 1. 创建独立 venv（已创建可跳过）
+"C:/Users/lings/AppData/Local/Programs/Python/Python312/python.exe" -m venv .venv
+
+# 2. 安装依赖
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+
+# 3. 准备根 .env（从模板复制后按需修改，.env 不入 git）
+cp ../.env.example ../.env
+```
+
+所有配置读取根目录 `.env`（编码 UTF-8），字段名与 `.env.example` 一致：
+`BACKEND_DATABASE_URL`、`REDIS_Q_URL`、`REDIS_C_URL`、`BACKEND_HOST`、`BACKEND_PORT`、
+`STORAGE_ROOT`、`UPLOAD_DIR`、`OUTPUT_DIR`、`JWT_SECRET_KEY` 等。
+**任何密钥都不得写进代码或提交到 git。**
+
+## 启动服务
+
+```bash
+cd /d/Sentiluna/Muse/Muse-v0.1/backend
+export PYTHONIOENCODING=utf-8
+.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# 或：.venv/Scripts/python.exe -m app
+```
+
+监听 `127.0.0.1:8000`，REST 前缀 `/api/v1`，WS 路径 `/ws/v1/sessions/{session_id}`（M3 实现）。
+Swagger UI：`http://127.0.0.1:8000/docs`。
+
+## 健康检查
+
+```bash
+curl -i http://127.0.0.1:8000/api/v1/health
+```
+
+- 进程存活即返回 HTTP 200；`data.status` 在 PG、Redis-Q、Redis-C 全部可达时为 `ok`，否则为 `degraded`。
+- `data.db` / `data.redis.{queue,cache}` 给出 `status` 与 `latency_ms`；不返回连接串、主机、密码。
+- 基础设施启动方式见仓库根 `docker-compose.yml`（captain 维护）。
+
+## 测试
+
+```bash
+cd /d/Sentiluna/Muse/Muse-v0.1/backend
+export PYTHONIOENCODING=utf-8
+.venv/Scripts/python.exe -m pytest
+```
+
+当前 M0 测试覆盖：health 200 / degraded / ok 注入、无凭据泄露、trace_id、统一错误信封，
+以及 `contracts/openapi.yaml` OpenAPI 3.1 校验、`contracts/ws-messages.schema.json` 校验与二进制帧头测试向量。
+
+## 数据库迁移（Alembic）
+
+```bash
+cd /d/Sentiluna/Muse/Muse-v0.1/backend
+.venv/Scripts/python.exe -m alembic upgrade head
+```
+
+- 连接串来自 `.env` 的 `BACKEND_DATABASE_URL`（`alembic/env.py` 注入），`alembic.ini` 不含真实密码。
+- 表命名遵循 PRD Ch15（复数 snake_case 表名、`id` UUID 主键、`<单数>_id` 外键、`is_` 布尔、`_at` 时间、`*_type` 枚举、`status` 状态、`pk_/fk_/uk_/ck_/idx_` 约束前缀、VARCHAR(32)+CHECK）。
+
+## 契约
+
+- REST：`../contracts/openapi.yaml`
+- WS 协议：`../contracts/ws-protocol.md`、`../contracts/ws-messages.schema.json`
+- 变更记录：`../contracts/CHANGELOG.md`（冻结后改动须先获 Muse-captain 批准）
+
+## 边界
+
+- 只写 `backend/`；`contracts/` 首次起草已获授权，后续修改需 captain 批准。
+- 不改 `gpu_workers/`、`frontend/`、`infra/`、`docs/`；不安装 torch/CUDA；不直连模型端口以外的越权操作。
+- 上传与输出文件保存到仓库外 `STORAGE_ROOT`，通过后端鉴权接口受控访问（M1/M2 实现）。

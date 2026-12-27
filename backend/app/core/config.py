@@ -1,0 +1,80 @@
+"""Application settings loaded from environment variables and .env files.
+
+Secrets are only ever read from the environment / local .env, never hardcoded.
+File paths are handled with pathlib and all files are read as UTF-8.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(BACKEND_DIR / ".env", REPO_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # --- Runtime ---
+    muse_env: str = "development"
+    app_name: str = "muse-backend"
+    app_version: str = "0.1.0"
+    backend_host: str = "127.0.0.1"
+    backend_port: int = 8000
+    backend_cors_origins: str = "http://127.0.0.1:5173"
+
+    # --- PostgreSQL 16 ---
+    backend_database_url: str = "postgresql+asyncpg://muse@127.0.0.1:5432/muse"
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    db_pool_timeout_seconds: float = 5.0
+
+    # --- Redis-Q (queue/locks, 6380) and Redis-C (cache/pubsub, 6381) ---
+    redis_q_url: str = "redis://127.0.0.1:6380/0"
+    redis_c_url: str = "redis://127.0.0.1:6381/0"
+
+    # --- Health checks ---
+    health_check_timeout_ms: int = 1500
+
+    # --- Auth (used from M1 onwards) ---
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 30
+    jwt_refresh_token_expire_days: int = 7
+
+    # --- Storage (outside repo) ---
+    storage_root: Path = Path("D:/Sentiluna/data")
+    upload_dir: Path = Path("D:/Sentiluna/data/uploads")
+    output_dir: Path = Path("D:/Sentiluna/data/outputs")
+    max_upload_size_mb: int = 50
+
+    # --- Model services (Muse-model owns; backend is the only caller) ---
+    model_omni_base_url: str = "http://127.0.0.1:18090"
+    model_bridge_base_url: str = "http://127.0.0.1:18091"
+    model_http_timeout_seconds: float = 30.0
+
+    # --- Voice consent ASR (M1) ---
+    consent_asr_backend: str = "faster-whisper"
+    consent_asr_model: str = "small"
+    consent_match_threshold: float = 0.80
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [item.strip() for item in self.backend_cors_origins.split(",") if item.strip()]
+
+    @property
+    def health_check_timeout_seconds(self) -> float:
+        return max(self.health_check_timeout_ms, 1) / 1000.0
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

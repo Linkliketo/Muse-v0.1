@@ -1,0 +1,1349 @@
+openapi: 3.1.0
+info:
+  title: Sentiluna Muse-v0.1 Backend API
+  version: 0.1.0-draft
+  description: |
+    REST contract for the Muse-v0.1 voice-direct digital human experience
+    (non-commercial research preview; no payment or recharge logic).
+
+    Conventions (PRD v2.3 Ch15 / Ch16, contract spec §5):
+    - REST prefix: `/api/v1`; backend listens on `127.0.0.1:8000`.
+    - Every JSON response uses the envelope `{code, message, data, trace_id}`.
+    - `code == "OK"` on success; error codes use domain prefixes
+      (`AUTH_`, `CONSENT_`, `MODEL_`, `PASS_`, `QUEUE_`, ...).
+    - Booleans use `is_` prefix; timestamps end with `_at` (UTC ISO-8601);
+      durations carry unit suffixes (`_ms`, `_seconds`, `_hours`); enums use
+      `*_type`; state columns use `status`.
+    - Realtime streaming uses WebSocket `/ws/v1/sessions/{session_id}`;
+      frame format and JSON events are frozen in `contracts/ws-protocol.md`
+      and `contracts/ws-messages.schema.json`.
+    - Both `contracts/openapi.yaml` and the WebSocket contract require
+      Muse-captain approval before any breaking change.
+  license:
+    name: Non-commercial research preview (CUG internal)
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local development
+tags:
+  - name: health
+  - name: auth
+  - name: models
+  - name: persona-profiles
+  - name: voice-consent
+  - name: sessions
+  - name: media
+  - name: admin
+paths:
+  /api/v1/health:
+    get:
+      tags: [health]
+      summary: Service health check (liveness + dependency reachability)
+      description: |
+        Always returns HTTP 200 while the API process is alive.
+        `data.status` is `ok` only when PostgreSQL, Redis-Q and Redis-C are all
+        reachable, otherwise `degraded`. Connection strings and credentials are
+        never returned.
+      security: []
+      responses:
+        '200':
+          description: Health snapshot
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/HealthData'
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      summary: Register a normal user account (email + password)
+      description: Rate limited per IP/account. New accounts always get role `user`; `admin` can only be granted by an existing admin.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Registered and logged in
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Email already registered (`AUTH_EMAIL_TAKEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Login with email and password
+      description: Rate limited per IP/account; passwords are stored as Argon2 hashes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Invalid email or password (`AUTH_INVALID_CREDENTIALS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate refresh token and issue a new token pair
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: New token pair
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/TokenPair'
+        '401':
+          description: Refresh token invalid, expired or revoked (`AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/me:
+    get:
+      tags: [auth]
+      summary: Current authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/models:
+    get:
+      tags: [models]
+      summary: List portal models visible to the current principal
+      description: |
+        Public endpoint. When a valid Bearer token is supplied, `can_use_now`
+        and `required_action` are evaluated for that user (admin, entitlement,
+        free quota, maintenance, guest allowance). Without a token they are
+        evaluated as guest. Default ordering is portal `sort_order` then
+        `model_key`, `version_tag`.
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Model list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ModelSummary'
+        '401':
+          description: Provided token is invalid/expired (`AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED`); omit token for guest view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/persona-profiles:
+    get:
+      tags: [persona-profiles]
+      summary: List persona profiles owned by the current user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Owned persona profiles only
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/PersonaProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [persona-profiles]
+      summary: Create a persona profile with portrait and reference audio
+      description: |
+        Multipart upload. `portrait_file` accepts JPG/PNG/WebP, `ref_audio_file`
+        accepts WAV/MP3/OGG (3-15 seconds of clear speech recommended). File
+        type is validated by magic bytes, not only by extension/Content-Type.
+        `is_voice_consent_verified` starts as `false`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PersonaProfileCreateRequest'
+      responses:
+        '201':
+          description: Created persona profile
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PersonaProfile'
+        '400':
+          description: Invalid file type (`FILE_INVALID_TYPE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: File too large (`FILE_TOO_LARGE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/persona-profiles/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PersonaProfileId'
+    get:
+      tags: [persona-profiles]
+      summary: Get one owned persona profile
+      description: Non-owner or nonexistent profile returns 404 (anti-IDOR, no existence leak).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Persona profile
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PersonaProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [persona-profiles]
+      summary: Delete an owned persona profile and its stored portrait / reference audio
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [deleted]
+                        properties:
+                          deleted:
+                            type: boolean
+                            const: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/persona-profiles/{id}/voice-consent/start:
+    parameters:
+      - $ref: '#/components/parameters/PersonaProfileId'
+    post:
+      tags: [voice-consent]
+      summary: Start voice-clone consent verification (issue random challenge phrase)
+      description: |
+        Generates a system random challenge phrase containing a random 4-digit
+        code, bound to this persona profile and the current user, with a short
+        TTL. Only the profile owner can start a challenge.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Challenge issued
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/VoiceConsentStartResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/persona-profiles/{id}/voice-consent/verify:
+    parameters:
+      - $ref: '#/components/parameters/PersonaProfileId'
+    post:
+      tags: [voice-consent]
+      summary: Submit spoken challenge audio and verify consent
+      description: |
+        Upload the user reading the challenge phrase. The backend calls the
+        consent ASR service, compares transcript with the challenge text
+        (including the 4 digits) against `CONSENT_MATCH_THRESHOLD` (default
+        0.80), and sets `is_voice_consent_verified = true` on success.
+        A challenge is single-use and expires after its TTL.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VoiceConsentVerifyRequest'
+      responses:
+        '200':
+          description: Verification passed; profile marked verified
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/VoiceConsentVerifyResponse'
+        '400':
+          description: Challenge invalid, expired or already used (`CONSENT_CHALLENGE_INVALID`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '422':
+          description: Transcript mismatch or invalid audio (`CONSENT_VERIFICATION_FAILED` / `VALIDATION_ERROR`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/sessions:
+    post:
+      tags: [sessions]
+      summary: Create a voice-direct session (quota check + worker routing affinity)
+      description: |
+        Checks authentication, model access (`access_type`: `free` /
+        `pass_required` via entitlement pass rules), daily quota and
+        concurrency. If reference-audio voice cloning is enabled (default in
+        v0.1) and the persona profile has
+        `is_voice_consent_verified == false`, returns 403
+        `CONSENT_NOT_VERIFIED`. `interaction_mode = cascade` is reserved in the
+        enum but P0 only implements `voice_direct` and rejects `cascade` with
+        400 `MODEL_UNSUPPORTED_MODE`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCreateRequest'
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SessionCreated'
+        '400':
+          description: Unsupported mode (`MODEL_UNSUPPORTED_MODE`) or invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Consent not verified (`CONSENT_NOT_VERIFIED`), pass/entitlement required (`PASS_REQUIRED` / `ENTITLEMENT_REQUIRED` / `ENTITLEMENT_EXPIRED`), or forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          description: Daily quota exceeded (`QUOTA_EXCEEDED`) or rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: GPU worker busy or model unavailable (`QUEUE_BUSY` / `MODEL_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/sessions/{id}/turn-mp4:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [sessions]
+      summary: Run one non-streaming turn and return reply text + audio + MP4 (P0 fallback)
+      description: |
+        Multipart upload of one user voice clip. The backend forwards it to the
+        model bridge, stores generated audio and MP4 outside the repository
+        under STORAGE_ROOT, deducts quota atomically once the turn succeeds, and
+        returns controlled media URLs. Only the session owner may call this
+        (non-owner gets 404). Allowed only when the session was created with
+        `delivery_type = turn_mp4`; otherwise 400 `MODEL_UNSUPPORTED_MODE`.
+        Failed turns must not deduct quota.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TurnMp4Request'
+      responses:
+        '200':
+          description: Turn completed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/TurnMp4Response'
+        '400':
+          description: Invalid audio (`FILE_INVALID_TYPE`) or session delivery mismatch (`MODEL_UNSUPPORTED_MODE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Consent not verified (`CONSENT_NOT_VERIFIED`) or entitlement required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          description: Daily quota exceeded (`QUOTA_EXCEEDED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: Model service error (`MODEL_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: GPU worker busy (`QUEUE_BUSY`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/media/{asset_id}/play:
+    parameters:
+      - name: asset_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: token
+        in: query
+        required: false
+        description: Access token alternative for `<video>`/`<img>`/`<audio>` elements that cannot send Authorization headers.
+        schema:
+          type: string
+    get:
+      tags: [media]
+      summary: Owner-checked media playback (supports HTTP Range)
+      description: |
+        Validates resource ownership (owner user, or admin; guest-owned assets
+        via guest session) independently from generation entitlement. A user
+        who generated a video can still replay it after their pass expires.
+        Supports `Range` for seeking. Non-owner returns 404. Accepts either
+        `Authorization: Bearer <access_token>` or `?token=<access_token>`.
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+            example: bytes=0-1023
+      responses:
+        '200':
+          description: Full media stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial content (Range)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          description: Range not satisfiable
+  /api/v1/admin/models:
+    get:
+      tags: [admin]
+      summary: List all model versions with admin configuration fields
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: All model versions (including draft/internal/maintenance/archived)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/AdminModel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/admin/models/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [admin]
+      summary: Update model lifecycle status, access_type and engine config
+      description: |
+        Admin only. Every change is written to audit logs. Switching
+        `access_type` between `free` and `pass_required` only affects new
+        turns; in-flight turns finish normally.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminModelPatchRequest'
+      responses:
+        '200':
+          description: Updated model
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminModel'
+        '400':
+          description: Invalid field combination or unknown model (`MODEL_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /ws/v1/sessions/{session_id}:
+    get:
+      tags: [sessions]
+      summary: WebSocket realtime voice-direct session (documentation-only path entry)
+      description: |
+        WebSocket upgrade endpoint. Authenticate with query parameter
+        `?token=<access_token>` (validated including expiry). Non-owner or
+        invalid session closes with code `4403`; missing/invalid/expired token
+        closes with `4401`. Binary frames use the fixed 12-byte big-endian
+        header (`struct '>B3xQ'`): `0x01` uplink user PCM, `0x02` downlink
+        reply PCM, `0x03` downlink JPEG; payload follows at byte 12. JSON text
+        events and full protocol details are defined in
+        `contracts/ws-protocol.md` and `contracts/ws-messages.schema.json`.
+      security: []
+      x-websocket: true
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: token
+          in: query
+          required: true
+          description: JWT access token of the session owner.
+          schema:
+            type: string
+      responses:
+        '101':
+          description: Switching protocols
+        '403':
+          description: Not the session owner (WebSocket close code 4403)
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    PersonaProfileId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SessionId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Bad request (`VALIDATION_ERROR`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing or invalid access token (`AUTH_REQUIRED` / `AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Forbidden (`AUTH_FORBIDDEN`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found or not owned by the current user (`RESOURCE_NOT_FOUND`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationError:
+      description: Request validation failed (`VALIDATION_ERROR`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: Too many requests (`AUTH_RATE_LIMITED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    FileTooLarge:
+      description: Uploaded file exceeds `MAX_UPLOAD_SIZE_MB` (`FILE_TOO_LARGE`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    EnvelopeBase:
+      type: object
+      required: [code, message, data, trace_id]
+      properties:
+        code:
+          type: string
+          description: Business code, `OK` on success or a domain-prefixed error code.
+          examples: ["OK"]
+        message:
+          type: string
+          default: ""
+        data: {}
+        trace_id:
+          type: string
+          description: Request trace id; echoed in `X-Request-ID` response header.
+    ErrorResponse:
+      type: object
+      required: [code, message, data, trace_id]
+      properties:
+        code:
+          type: string
+          enum:
+            - VALIDATION_ERROR
+            - INTERNAL_ERROR
+            - RESOURCE_NOT_FOUND
+            - AUTH_REQUIRED
+            - AUTH_INVALID_CREDENTIALS
+            - AUTH_EMAIL_TAKEN
+            - AUTH_TOKEN_INVALID
+            - AUTH_TOKEN_EXPIRED
+            - AUTH_FORBIDDEN
+            - AUTH_RATE_LIMITED
+            - CONSENT_NOT_VERIFIED
+            - CONSENT_CHALLENGE_INVALID
+            - CONSENT_VERIFICATION_FAILED
+            - MODEL_NOT_FOUND
+            - MODEL_NOT_AVAILABLE
+            - MODEL_UNSUPPORTED_MODE
+            - MODEL_UNAVAILABLE
+            - PASS_LOGIN_REQUIRED
+            - PASS_REQUIRED
+            - PASS_NOT_FOUND
+            - PASS_EXPIRED
+            - PASS_ALREADY_REDEEMED
+            - PASS_EXHAUSTED
+            - PASS_REVOKED
+            - ENTITLEMENT_REQUIRED
+            - ENTITLEMENT_EXPIRED
+            - QUOTA_EXCEEDED
+            - QUEUE_BUSY
+            - QUEUE_FULL
+            - QUEUE_TIMEOUT
+            - FILE_INVALID_TYPE
+            - FILE_TOO_LARGE
+        message:
+          type: string
+        data:
+          type: 'null'
+        trace_id:
+          type: string
+    ComponentHealth:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, down]
+        latency_ms:
+          type: [number, 'null']
+    RedisHealth:
+      type: object
+      required: [status, queue, cache]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded, down]
+        latency_ms:
+          type: [number, 'null']
+        queue:
+          $ref: '#/components/schemas/ComponentHealth'
+        cache:
+          $ref: '#/components/schemas/ComponentHealth'
+    HealthData:
+      type: object
+      required: [status, version, db, redis]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        version:
+          type: string
+          examples: ["0.1.0"]
+        db:
+          $ref: '#/components/schemas/ComponentHealth'
+        redis:
+          $ref: '#/components/schemas/RedisHealth'
+    UserRole:
+      type: string
+      enum: [admin, user]
+    User:
+      type: object
+      required: [id, email, nickname, role, status, preferred_locale, preferred_theme, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        nickname:
+          type: [string, 'null']
+        role:
+          $ref: '#/components/schemas/UserRole'
+        status:
+          type: string
+          enum: [active, banned]
+        preferred_locale:
+          type: string
+          enum: [zh-CN, en-US]
+        preferred_theme:
+          type: string
+          enum: [light, dark]
+        created_at:
+          type: string
+          format: date-time
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+        nickname:
+          type: [string, 'null']
+          maxLength: 64
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+    TokenPair:
+      type: object
+      required:
+        - access_token
+        - refresh_token
+        - token_type
+        - access_token_expires_in_seconds
+        - refresh_token_expires_in_seconds
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          const: bearer
+        access_token_expires_in_seconds:
+          type: integer
+          minimum: 1
+        refresh_token_expires_in_seconds:
+          type: integer
+          minimum: 1
+    AuthResponse:
+      allOf:
+        - $ref: '#/components/schemas/TokenPair'
+        - type: object
+          required: [user]
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+    QuotaConfig:
+      type: object
+      description: Quota snapshot; field names follow the DB `quota_config` JSON convention.
+      properties:
+        daily_turns:
+          type: integer
+          minimum: 0
+        daily_video_seconds:
+          type: integer
+          minimum: 0
+        max_concurrency:
+          type: integer
+          minimum: 1
+      additionalProperties: true
+    ModelStatus:
+      type: string
+      enum: [draft, internal, canary, trial, released, maintenance, archived]
+    AccessType:
+      type: string
+      enum: [free, pass_required]
+    InteractionMode:
+      type: string
+      description: |
+        P0 implements `voice_direct` only. `cascade` is reserved for a future
+        external ASR -> LLM -> TTS pipeline and is NOT implemented in v0.1
+        (requests using it are rejected with 400 `MODEL_UNSUPPORTED_MODE`).
+      enum: [voice_direct, cascade]
+    DeliveryType:
+      type: string
+      enum: [realtime_stream, turn_mp4]
+    ModelSummary:
+      type: object
+      required:
+        - id
+        - model_key
+        - version_tag
+        - series_slug
+        - display_name_zh
+        - display_name_en
+        - status
+        - access_type
+        - is_guest_allowed
+        - is_download_allowed
+        - is_mock
+        - interaction_mode
+        - delivery_types
+        - input_modalities
+        - output_modalities
+        - can_use_now
+        - required_action
+      properties:
+        id:
+          type: string
+          format: uuid
+        model_key:
+          type: string
+          examples: ["muse-rivus"]
+        version_tag:
+          type: string
+          examples: ["0.1.0"]
+        series_slug:
+          type: string
+          examples: ["muse"]
+        display_name_zh:
+          type: string
+        display_name_en:
+          type: string
+        description_zh:
+          type: [string, 'null']
+        description_en:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/ModelStatus'
+        access_type:
+          $ref: '#/components/schemas/AccessType'
+        is_guest_allowed:
+          type: boolean
+        is_download_allowed:
+          type: boolean
+        is_mock:
+          type: boolean
+        free_guest_quota:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        free_user_quota:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        default_quota_config:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        interaction_mode:
+          $ref: '#/components/schemas/InteractionMode'
+        delivery_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryType'
+        input_modalities:
+          type: array
+          items:
+            type: string
+            enum: [text, audio, video]
+        output_modalities:
+          type: array
+          items:
+            type: string
+            enum: [text, audio, video, avatar_params]
+        output_video_mode:
+          type: [string, 'null']
+          enum: [2d_video, 3d_render, both, null]
+        is_zh_supported:
+          type: boolean
+        provider_type:
+          type: string
+          enum: [in_house, external_open_source]
+        adapter_type:
+          type: string
+          enum: [video_mp4, mock]
+        render_mode:
+          type: string
+          enum: [param_stream, video_mp4]
+        can_use_now:
+          type: boolean
+          description: Whether the current principal may start a new turn right now.
+        required_action:
+          type: string
+          enum: [none, login, redeem_pass, maintenance, coming_soon]
+    PersonaProfile:
+      type: object
+      required:
+        - id
+        - user_id
+        - name
+        - portrait_file_key
+        - ref_audio_file_key
+        - portrait_url
+        - ref_audio_url
+        - is_voice_consent_verified
+        - voice_consent_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        portrait_file_key:
+          type: string
+          description: Opaque storage key (relative under STORAGE_ROOT, never an absolute path).
+        ref_audio_file_key:
+          type: string
+          description: Opaque storage key (relative under STORAGE_ROOT, never an absolute path).
+        portrait_url:
+          type: string
+          description: Owner-checked playback URL (`/api/v1/media/{asset_id}/play`).
+        ref_audio_url:
+          type: string
+          description: Owner-checked playback URL (`/api/v1/media/{asset_id}/play`).
+        is_voice_consent_verified:
+          type: boolean
+          default: false
+        voice_consent_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PersonaProfileCreateRequest:
+      type: object
+      required: [name, portrait_file, ref_audio_file]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        portrait_file:
+          type: string
+          format: binary
+          description: JPG/PNG/WebP portrait image.
+        ref_audio_file:
+          type: string
+          format: binary
+          description: WAV/MP3/OGG reference voice (3-15s recommended).
+    VoiceConsentStartResponse:
+      type: object
+      required: [challenge_id, challenge_text, expires_at]
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        challenge_text:
+          type: string
+          description: Random system phrase containing a random 4-digit code.
+          examples: ["我确认授权使用本录音进行音色克隆，本次随机校验码为 4821。"]
+        expires_at:
+          type: string
+          format: date-time
+    VoiceConsentVerifyRequest:
+      type: object
+      required: [challenge_id, audio_file]
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        audio_file:
+          type: string
+          format: binary
+          description: User reading the challenge phrase (WAV/MP3/OGG/WebM).
+    VoiceConsentVerifyResponse:
+      type: object
+      required: [is_voice_consent_verified, voice_consent_at, match_score]
+      properties:
+        is_voice_consent_verified:
+          type: boolean
+          const: true
+        voice_consent_at:
+          type: string
+          format: date-time
+        match_score:
+          type: number
+          minimum: 0
+          maximum: 1
+    SessionCreateRequest:
+      type: object
+      required: [persona_profile_id, interaction_mode, delivery_type]
+      properties:
+        persona_profile_id:
+          type: string
+          format: uuid
+        interaction_mode:
+          $ref: '#/components/schemas/InteractionMode'
+        delivery_type:
+          $ref: '#/components/schemas/DeliveryType'
+        locale:
+          type: string
+          enum: [zh-CN, en-US]
+          default: zh-CN
+    SessionCreated:
+      type: object
+      required:
+        - id
+        - persona_profile_id
+        - interaction_mode
+        - delivery_type
+        - status
+        - worker_session_id
+        - ws_path
+        - locale
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        persona_profile_id:
+          type: string
+          format: uuid
+        interaction_mode:
+          $ref: '#/components/schemas/InteractionMode'
+        delivery_type:
+          $ref: '#/components/schemas/DeliveryType'
+        status:
+          type: string
+          enum: [created, active, closed, failed]
+        worker_session_id:
+          type: [string, 'null']
+          description: Internal model bridge session id (never call the worker directly from frontend).
+        ws_path:
+          type: [string, 'null']
+          description: WebSocket path for realtime_stream sessions, e.g. `/ws/v1/sessions/{id}`; append `?token=<access_token>`.
+        locale:
+          type: string
+          enum: [zh-CN, en-US]
+        created_at:
+          type: string
+          format: date-time
+    TurnMp4Request:
+      type: object
+      required: [audio_file]
+      properties:
+        audio_file:
+          type: string
+          format: binary
+          description: One user voice clip (WAV/MP3/OGG/WebM, 16kHz mono PCM recommended).
+    TurnMp4Response:
+      type: object
+      required: [turn_id, reply_text, audio_url, video_mp4_url, duration_ms]
+      properties:
+        turn_id:
+          type: string
+          format: uuid
+        reply_text:
+          type: string
+        audio_url:
+          type: string
+          description: Owner-checked URL under `/api/v1/media/{asset_id}/play`.
+        video_mp4_url:
+          type: string
+          description: Owner-checked URL under `/api/v1/media/{asset_id}/play`; carries AI-generated labeling.
+        duration_ms:
+          type: integer
+          minimum: 0
+    AdminModel:
+      allOf:
+        - $ref: '#/components/schemas/ModelSummary'
+        - type: object
+          required: [engine_config, request_timeout_ms, created_at, updated_at]
+          properties:
+            engine_config:
+              type: [object, 'null']
+              description: Free-form engine parameters configured by admins.
+            request_timeout_ms:
+              type: [object, 'null']
+              properties:
+                asr_ms: {type: integer, minimum: 1}
+                text_ms: {type: integer, minimum: 1}
+                video_ms: {type: integer, minimum: 1}
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    AdminModelPatchRequest:
+      type: object
+      description: At least one field must be provided. All fields optional.
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/ModelStatus'
+        access_type:
+          $ref: '#/components/schemas/AccessType'
+        is_guest_allowed:
+          type: boolean
+        is_download_allowed:
+          type: boolean
+        is_mock:
+          type: boolean
+        engine_config:
+          type: [object, 'null']
+        free_guest_quota:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        free_user_quota:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
+        default_quota_config:
+          anyOf:
+            - $ref: '#/components/schemas/QuotaConfig'
+            - type: 'null'
