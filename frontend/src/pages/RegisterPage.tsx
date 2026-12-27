@@ -6,7 +6,7 @@ import { Alert } from '../components/ui/Alert';
 import { Spinner } from '../components/ui/Spinner';
 import { useAuth } from '../lib/auth/AuthContext';
 import { useI18n } from '../lib/i18n/I18nContext';
-import { isApiError } from '../lib/api/errors';
+import { errorText } from '../lib/api/errorText';
 import { USE_MOCK } from '../lib/api/endpoints';
 import { safeRedirect } from './LoginPage';
 
@@ -57,13 +57,7 @@ export function RegisterPage() {
     try {
       await register({ email: trimmedEmail, password, nickname: nickname.trim() });
     } catch (err) {
-      if (isApiError(err) && err.code === 'AUTH_EMAIL_TAKEN') {
-        setError(t('auth.emailTaken'));
-      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
-        setError(t('errors.network'));
-      } else {
-        setError(t('auth.registerFailed'));
-      }
+      setError(errorText(err, t) || t('auth.registerFailed'));
     } finally {
       setSubmitting(false);
     }

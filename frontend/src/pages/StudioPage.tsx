@@ -26,6 +26,7 @@ import { MoodOrb } from '../components/MoodOrb';
 import { api, USE_MOCK } from '../lib/api/endpoints';
 import { withMediaToken } from '../lib/api/client';
 import { isAbortError, isApiError } from '../lib/api/errors';
+import { errorText } from '../lib/api/errorText';
 import type { AccountSummary, PersonaProfile, TurnMp4Result } from '../lib/api/types';
 import { SERIES, type DeliveryType } from '../lib/constants/series';
 import { enUS, zhCN, type TranslationKey } from '../lib/i18n/translations';
@@ -95,6 +96,8 @@ export function StudioPage() {
 
   const [consentBlocked, setConsentBlocked] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  // In live mode we do not assume the high-compute model service is online until a session/turn proves it.
+  const [modelServiceOnline, setModelServiceOnline] = useState<boolean>(USE_MOCK);
   const [dockNotice, setDockNotice] = useState<string | null>(null);
 
   const [turnFile, setTurnFile] = useState<File | null>(null);
@@ -120,6 +123,7 @@ export function StudioPage() {
   const turnAudioPreviewUrl = useObjectUrl(turnFile);
   const selectedPersona = useMemo(() => personas.find((item) => item.id === personaId) ?? null, [personas, personaId]);
   const replyLocaleResolved: 'zh-CN' | 'en-US' = replyLocale === 'auto' ? locale : replyLocale;
+  const personaBlocked = !!selectedPersona && !selectedPersona.is_voice_consent_verified;
 
   /* ------------------------------- initial load ------------------------------ */
 
@@ -148,12 +152,15 @@ export function StudioPage() {
   useEffect(() => {
     void loadPersonas();
     let cancelled = false;
-    api.account
-      .summary()
-      .then((data) => {
-        if (!cancelled) setSummary(data);
-      })
-      .catch(() => undefined);
+    // /account/summary is not in frozen openapi v0.1.0 yet (M4 contract extension); only the Mock layer serves it.
+    if (USE_MOCK) {
+      api.account
+        .summary()
+        .then((data) => {
+          if (!cancelled) setSummary(data);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       cancelled = true;
     };
@@ -265,10 +272,13 @@ export function StudioPage() {
           setConnected(true);
           setConnection('ready');
           setStatus('ready');
+          setModelServiceOnline(true);
+          setWorkspaceError(null);
           setDockNotice(t('studio.readyToTalk'));
           break;
         case 'reply.start': {
           const id = message.reply_id;
+          setModelServiceOnline(true);
           activeReplyIdRef.current = id;
           setStatus('speaking');
           setSubtitle('');
@@ -378,8 +388,11 @@ export function StudioPage() {
             setWorkspaceError(t('errors.unauthorized'));
             setConnection('error');
           } else if (code === 'WS_RECONNECT_EXHAUSTED' || code === 'WS_PROTOCOL_ERROR') {
+            setModelServiceOnline(false);
             setWorkspaceError(t('studio.reconnectFailed'));
             setConnection('error');
+          } else if (code === 'WS_ERROR') {
+            setModelServiceOnline(false);
           }
         },
       });
@@ -390,12 +403,21 @@ export function StudioPage() {
       setConnection('error');
       if (isApiError(err) && err.code === 'CONSENT_NOT_VERIFIED') {
         setConsentBlocked(selectedPersona.id);
-      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
-        setWorkspaceError(t('errors.network'));
+      } else if (
+        isApiError(err) &&
+        ['NETWORK_ERROR', 'QUEUE_BUSY', 'QUEUE_FULL', 'MODEL_UNAVAILABLE', 'QUOTA_EXCEEDED', 'PASS_REQUIRED', 'ENTITLEMENT_REQUIRED', 'ENTITLEMENT_EXPIRED'].includes(err.code)
+      ) {
+        if (['QUEUE_BUSY', 'QUEUE_FULL', 'MODEL_UNAVAILABLE'].includes(err.code) || err.status >= 500) {
+          setModelServiceOnline(false);
+        }
+        setWorkspaceError(errorText(err, t));
+      } else if (isApiError(err) && err.status >= 500) {
+        setModelServiceOnline(false);
+        setWorkspaceError(t('studio.modelOfflineDesc'));
       } else {
         setWorkspaceError(
           t('studio.sessionError', {
-            message: isApiError(err) ? err.message : t('common.unknownError'),
+            message: isApiError(err) ? err.message : errorText(err, t),
           }),
         );
       }
@@ -439,8 +461,12 @@ export function StudioPage() {
       setWorkspaceError(t('studio.micNeedPersona'));
       return;
     }
+    if (!selectedPersona.is_voice_consent_verified) {
+      setConsentBlocked(selectedPersona.id);
+      return;
+    }
     if (!USE_MOCK) {
-      setDockNotice(t('studio.m3Pending'));
+      setDockNotice(modelServiceOnline ? t('studio.m3Pending') : t('studio.modelOfflineTitle'));
       return;
     }
     if (recorder.isRecording) {
@@ -516,6 +542,10 @@ export function StudioPage() {
       setWorkspaceError(t('studio.personaRequired'));
       return;
     }
+    if (!selectedPersona.is_voice_consent_verified) {
+      setConsentBlocked(selectedPersona.id);
+      return;
+    }
     if (!turnFile) {
       setTurnError(t('studio.turnNoFile'));
       return;
@@ -540,6 +570,7 @@ export function StudioPage() {
       const result = await api.sessions.turnMp4(session.id, turnFile, controller.signal);
       if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       setTurnResult(result);
+      setModelServiceOnline(true);
       setTurnNotice(t('studio.turnSuccess'));
       setSubtitle(result.reply_text);
       setMessages((current) => [
@@ -554,12 +585,14 @@ export function StudioPage() {
         else setTurnError(t('studio.turnError'));
       } else if (isApiError(err) && err.code === 'CONSENT_NOT_VERIFIED') {
         setConsentBlocked(selectedPersona.id);
-      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
-        setTurnError(t('errors.network'));
-      } else if (isApiError(err) && err.message) {
-        setTurnError(err.message);
       } else {
-        setTurnError(t('studio.turnError'));
+        if (
+          isApiError(err) &&
+          (['MODEL_UNAVAILABLE', 'QUEUE_BUSY', 'QUEUE_FULL'].includes(err.code) || err.status >= 500)
+        ) {
+          setModelServiceOnline(false);
+        }
+        setTurnError(errorText(err, t));
       }
     } finally {
       window.clearTimeout(timeoutId);
@@ -945,8 +978,30 @@ export function StudioPage() {
               <p className="mt-2 text-center text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
 
               {/* Notice strip */}
-              {(consentBlocked || workspaceError || dockNotice) && (
+              {(consentBlocked || personaBlocked || workspaceError || dockNotice || (!USE_MOCK && !modelServiceOnline)) && (
                 <div className="mt-2.5 space-y-2">
+                  {!USE_MOCK && !modelServiceOnline ? (
+                    <Alert variant="warning" title={t('studio.modelOfflineTitle')}>
+                      {t('studio.modelOfflineDesc')}
+                    </Alert>
+                  ) : null}
+                  {!consentBlocked && personaBlocked && selectedPersona ? (
+                    <Alert
+                      variant="warning"
+                      title={t('studio.personaBlockedTitle')}
+                      action={
+                        <Link
+                          to={`/muse/personas/${encodeURIComponent(selectedPersona.id)}/consent`}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <ShieldAlert aria-hidden="true" size={14} strokeWidth={1.5} />
+                          {t('personas.verifyNow')}
+                        </Link>
+                      }
+                    >
+                      {t('personas.unverifiedHint')}
+                    </Alert>
+                  ) : null}
                   {consentBlocked ? (
                     <Alert
                       variant="warning"
@@ -1046,7 +1101,7 @@ export function StudioPage() {
                     <button
                       type="button"
                       onClick={() => void handleTurnGenerate()}
-                      disabled={!selectedPersona || !turnFile}
+                      disabled={!selectedPersona || !turnFile || personaBlocked}
                       className="btn btn-primary mt-4 w-full sm:w-auto"
                     >
                       {t('studio.turnGenerate')}
@@ -1085,7 +1140,7 @@ export function StudioPage() {
                     </p>
                   ) : (
                     <p className="mx-auto mt-3 max-w-md rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
-                      {t('studio.m3Pending')}
+                      {modelServiceOnline ? t('studio.m3Pending') : t('studio.modelOfflineDesc')}
                     </p>
                   )}
                 </div>
@@ -1130,7 +1185,7 @@ export function StudioPage() {
                         type="button"
                         onClick={() => void connectRealtime()}
                         className="btn btn-secondary min-h-11 px-4 text-xs md:text-sm"
-                        disabled={connection === 'connecting' || personasLoading || !selectedPersona}
+                        disabled={connection === 'connecting' || personasLoading || !selectedPersona || personaBlocked}
                       >
                         {connection === 'connecting' ? <Spinner /> : <Wifi aria-hidden="true" size={15} strokeWidth={1.5} />}
                         {connection === 'connecting' ? t('studio.connecting') : t('studio.connect')}
@@ -1145,7 +1200,7 @@ export function StudioPage() {
                     <button
                       type="button"
                       onClick={() => void handleMicClick()}
-                      disabled={!selectedPersona || personasLoading}
+                      disabled={!selectedPersona || personasLoading || personaBlocked}
                       aria-label={recorder.isRecording ? t('studio.micStop') : t('studio.micStart')}
                       className={cn(
                         'btn btn-primary h-14 w-14 shrink-0 rounded-full p-0',

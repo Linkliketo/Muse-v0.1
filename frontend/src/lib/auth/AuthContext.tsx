@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api/endpoints';
+import { isApiError } from '../api/errors';
 import type { AuthUser, LoginRequest, RegisterRequest } from '../api/types';
 import {
+  AUTH_CHANGED_EVENT,
   clearStoredSession,
   loadStoredSession,
   saveAuthResponse,
-  saveStoredSession,
+  updateStoredUser,
   type StoredSession,
 } from './session';
 
@@ -26,13 +28,41 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<StoredSession | null>(() => loadStoredSession());
 
-  // Keep tabs in sync (e.g. after logging in from another tab).
+  // Keep the provider in sync with token refreshes, logout in other tabs, etc.
   useEffect(() => {
+    const sync = () => setSession(loadStoredSession());
     const onStorage = (event: StorageEvent) => {
-      if (event.key === 'sentiluna.auth.v1') setSession(loadStoredSession());
+      if (event.key === 'sentiluna.auth.v1') sync();
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    window.addEventListener(AUTH_CHANGED_EVENT, sync);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(AUTH_CHANGED_EVENT, sync);
+    };
+  }, []);
+
+  // Validate the restored session against GET /me (401 triggers one refresh in the API client).
+  useEffect(() => {
+    if (!loadStoredSession()) return;
+    let cancelled = false;
+    api.auth
+      .me()
+      .then((user) => {
+        if (cancelled) return;
+        const next = updateStoredUser(user);
+        if (next) setSession(next);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        if (isApiError(error) && error.status === 401) {
+          clearStoredSession();
+          setSession(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const login = useCallback(async (input: LoginRequest) => {
@@ -55,24 +85,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateUser = useCallback((patch: Partial<AuthUser>) => {
-    setSession((current) => {
-      if (!current) return current;
-      const next: StoredSession = { ...current, user: { ...current.user, ...patch } };
-      saveStoredSession(next);
-      return next;
-    });
+    const current = loadStoredSession();
+    if (!current) return;
+    const next = updateStoredUser({ ...current.user, ...patch });
+    if (next) setSession(next);
   }, []);
 
   const refreshUser = useCallback(async () => {
-    const current = loadStoredSession();
-    if (!current) return;
+    if (!loadStoredSession()) return;
     try {
       const user = await api.auth.me();
-      const next: StoredSession = { ...current, user };
-      saveStoredSession(next);
-      setSession(next);
-    } catch {
-      /* keep existing session on transient errors */
+      const next = updateStoredUser(user);
+      if (next) setSession(next);
+    } catch (error) {
+      if (isApiError(error) && error.status === 401) {
+        clearStoredSession();
+        setSession(null);
+      }
     }
   }, []);
 

@@ -6,6 +6,7 @@ import { Modal } from '../components/ui/Modal';
 import { Spinner } from '../components/ui/Spinner';
 import { AccessChip, StatusChip } from '../components/ModelBadges';
 import { api, USE_MOCK } from '../lib/api/endpoints';
+import { errorText } from '../lib/api/errorText';
 import type { AdminModel, AdminModelPatch } from '../lib/api/types';
 import {
   MODEL_STATUSES,
@@ -67,8 +68,8 @@ export function AdminModelsPage() {
       setModels((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       setNotice(noticeText);
       setPending(null);
-    } catch {
-      setError(t('errors.generic'));
+    } catch (err) {
+      setError(errorText(err, t));
     } finally {
       setBusyId(null);
     }

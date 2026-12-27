@@ -17,6 +17,7 @@ import { MoodOrb } from '../components/MoodOrb';
 import { AccessChip, StatusChip } from '../components/ModelBadges';
 import { Spinner } from '../components/ui/Spinner';
 import { Alert } from '../components/ui/Alert';
+import { ModelAction } from '../components/ModelAction';
 
 function SeriesCta({
   slug,
@@ -39,26 +40,7 @@ function SeriesCta({
       </Link>
     );
   }
-  if (model.status === 'maintenance') {
-    return (
-      <button type="button" disabled className={cn('btn btn-primary', base)}>
-        {t('modelStatus.maintenance')}
-      </button>
-    );
-  }
-  if (model.access_type === 'free') {
-    return (
-      <Link to="/muse" className={cn('btn btn-primary', base)}>
-        {t('home.tryNow')}
-        <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} />
-      </Link>
-    );
-  }
-  return (
-    <Link to="/redeem" className={cn('btn btn-primary', base)}>
-      {t('home.redeemPass')}
-    </Link>
-  );
+  return <ModelAction model={model} className={base} />;
 }
 
 export function HomePage() {
@@ -343,13 +325,7 @@ export function HomePage() {
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                       <AccessChip accessType={model.access_type} />
                       <div className="flex items-center gap-1">
-                        <Link to="/muse" className="btn btn-primary btn-sm">
-                          {model.status === 'maintenance'
-                            ? t('modelStatus.maintenance')
-                            : model.access_type === 'free'
-                              ? t('home.tryNow')
-                              : t('home.redeemPass')}
-                        </Link>
+                        <ModelAction model={model} size="sm" />
                       </div>
                     </div>
                   </article>

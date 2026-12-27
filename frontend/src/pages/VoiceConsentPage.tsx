@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -14,9 +14,11 @@ import { Spinner } from '../components/ui/Spinner';
 import { AudioWaveform } from '../components/AudioWaveform';
 import { api, USE_MOCK } from '../lib/api/endpoints';
 import { withMediaToken } from '../lib/api/client';
+import { errorText } from '../lib/api/errorText';
 import { isApiError } from '../lib/api/errors';
 import type { PersonaProfile, VoiceConsentChallenge, VoiceConsentVerifyResult } from '../lib/api/types';
 import { setMockConsentDuration } from '../lib/mock/api';
+import { recordedBlobToWavFile } from '../lib/media/audioConvert';
 import { useRecorder } from '../lib/hooks/useRecorder';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { cn } from '../lib/cn';
@@ -33,6 +35,8 @@ export function VoiceConsentPage() {
   const [challenge, setChallenge] = useState<VoiceConsentChallenge | null>(null);
   const [challengeLoading, setChallengeLoading] = useState(true);
   const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [challengeExpired, setChallengeExpired] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [submitting, setSubmitting] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
@@ -56,22 +60,32 @@ export function VoiceConsentPage() {
     if (!id) return;
     setChallengeLoading(true);
     setChallengeError(null);
+    setChallengeExpired(false);
     setVerifyError(null);
     setResult(null);
     setNotice(null);
+    setNowMs(Date.now());
     recorder.reset();
     setMockConsentDuration(null);
     try {
-      setChallenge(await api.personas.consentStart(id));
-    } catch {
-      setChallengeError(t('consent.challengeError'));
+      const next = await api.personas.consentStart(id);
+      setChallenge(next);
+      setNowMs(Date.now());
+    } catch (err) {
+      setChallengeError(errorText(err, t) || t('consent.challengeError'));
     } finally {
       setChallengeLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, t]);
 
+  // Guard against React StrictMode double-effect issuing two concurrent consent challenges
+  // (the backend treats each start as a separate challenge creation).
+  const initialLoadForRef = useRef<string | null>(null);
   useEffect(() => {
+    if (!id) return;
+    if (initialLoadForRef.current === id) return;
+    initialLoadForRef.current = id;
     void loadProfile();
     void loadChallenge();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,6 +95,18 @@ export function VoiceConsentPage() {
     if (recorder.error === 'denied') setVerifyError(t('consent.micDenied'));
     else if (recorder.error === 'unsupported') setVerifyError(t('consent.micUnsupported'));
   }, [recorder.error, t]);
+
+  useEffect(() => {
+    if (!challenge) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [challenge]);
+
+  const expiryMs = challenge ? new Date(challenge.expires_at).getTime() : Number.NaN;
+  const secondsLeft = Number.isFinite(expiryMs) ? Math.max(0, Math.ceil((expiryMs - nowMs) / 1000)) : null;
+  const isExpired = challengeExpired || (secondsLeft !== null && secondsLeft <= 0);
+  const countdown = secondsLeft !== null ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}` : null;
 
   const pauseOtherAudio = () => {
     document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((element) => {
@@ -123,11 +149,14 @@ export function VoiceConsentPage() {
       return;
     }
     if (!id) return;
+    if (isExpired) {
+      setVerifyError(t('consent.expiredNotice'));
+      return;
+    }
     setSubmitting(true);
     try {
-      const audioFile = new File([recorder.blob], `consent-reading.${recorder.blob.type.includes('mp4') ? 'm4a' : 'webm'}`, {
-        type: recorder.blob.type || 'audio/webm',
-      });
+      // Prefer 16-bit WAV for the consent ASR bridge; fall back to original WebM/M4A if decoding fails.
+      const audioFile = await recordedBlobToWavFile(recorder.blob, 'consent-reading');
       const formData = new FormData();
       formData.append('challenge_id', challenge.challenge_id);
       formData.append('audio_file', audioFile);
@@ -143,16 +172,13 @@ export function VoiceConsentPage() {
           : current,
       );
     } catch (err) {
-      if (isApiError(err)) {
-        if (err.code === 'CONSENT_VERIFICATION_FAILED' || err.code === 'CONSENT_CHALLENGE_INVALID') {
-          setVerifyError(err.message || t('consent.failDefault'));
-        } else if (err.code === 'NETWORK_ERROR') {
-          setVerifyError(t('errors.network'));
-        } else {
-          setVerifyError(t('consent.failDefault'));
-        }
+      if (isApiError(err) && err.code === 'CONSENT_CHALLENGE_INVALID') {
+        setChallengeExpired(true);
+        setVerifyError(err.message || t('consent.challengeInvalid'));
+      } else if (isApiError(err) && err.code === 'CONSENT_VERIFICATION_FAILED') {
+        setVerifyError(err.message || t('consent.failDefault'));
       } else {
-        setVerifyError(t('consent.failDefault'));
+        setVerifyError(errorText(err, t) || t('consent.failDefault'));
       }
     } finally {
       setSubmitting(false);
@@ -311,11 +337,32 @@ export function VoiceConsentPage() {
               </Alert>
             ) : challenge ? (
               <>
-                <blockquote className="mt-4 rounded-2xl border border-hairline bg-subtle px-4 py-5 text-[17px] leading-relaxed text-fg md:px-6 md:text-xl">
-                  {challenge.challenge_text}
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {countdown !== null ? (
+                    <span className={cn('chip', isExpired ? 'chip-red' : secondsLeft !== null && secondsLeft <= 60 ? 'chip-amber' : 'chip-neutral')}>
+                      {isExpired ? t('consent.expiredBadge') : t('consent.expiresIn', { time: countdown })}
+                    </span>
+                  ) : null}
+                  {USE_MOCK ? <span className="chip chip-lavender">{t('consent.challengeGenerated')}</span> : null}
+                </div>
+                <blockquote className="mt-3 rounded-2xl border border-hairline bg-subtle px-4 py-5 text-[17px] leading-loose text-fg md:px-6 md:text-xl">
+                  <ChallengeSentence text={challenge.challenge_text} />
                 </blockquote>
                 <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('consent.challengeNote')}</p>
-                {USE_MOCK ? <p className="mt-1.5 text-xs text-fg-tertiary">{t('consent.challengeGenerated')}</p> : null}
+                {isExpired ? (
+                  <Alert
+                    variant="warning"
+                    className="mt-3"
+                    action={
+                      <button type="button" onClick={() => void loadChallenge()} className="btn btn-secondary btn-sm">
+                        <RefreshCw aria-hidden="true" size={14} strokeWidth={1.5} />
+                        {t('consent.regenerate')}
+                      </button>
+                    }
+                  >
+                    {t('consent.expiredNotice')}
+                  </Alert>
+                ) : null}
               </>
             ) : null}
           </section>
@@ -366,7 +413,7 @@ export function VoiceConsentPage() {
                     type="button"
                     onClick={() => (recorder.blob ? handleRerecord() : void handleStartRecord())}
                     className="btn btn-primary min-w-[132px]"
-                    disabled={challengeLoading || !!challengeError || submitting}
+                    disabled={challengeLoading || !!challengeError || submitting || isExpired}
                   >
                     <Mic aria-hidden="true" size={15} strokeWidth={1.5} />
                     {recorder.blob ? t('consent.rerecord') : t('consent.startRecord')}
@@ -397,7 +444,7 @@ export function VoiceConsentPage() {
                   type="button"
                   onClick={() => void handleSubmit()}
                   className="btn btn-primary mt-4 min-h-12 w-full text-[15px]"
-                  disabled={submitting || !challenge}
+                  disabled={submitting || !challenge || isExpired}
                 >
                   {submitting ? (
                     <>
@@ -418,5 +465,26 @@ export function VoiceConsentPage() {
         </>
       )}
     </div>
+  );
+}
+
+function ChallengeSentence({ text }: { text: string }) {
+  const parts = text.split(/(\d{4})/g);
+  return (
+    <>
+      {parts.map((part, index) =>
+        /^\d{4}$/.test(part) ? (
+          <span
+            key={index}
+            className="mx-0.5 inline-flex items-center rounded-xl border border-[color-mix(in_srgb,var(--mood-affection)_45%,transparent)] bg-[color-mix(in_srgb,var(--mood-affection)_16%,transparent)] px-2 py-0.5 align-baseline font-mono text-[1.18em] font-medium tracking-[0.12em] text-fg"
+            aria-label={part.split('').join(' ')}
+          >
+            {part}
+          </span>
+        ) : (
+          <span key={index}>{part}</span>
+        ),
+      )}
+    </>
   );
 }

@@ -6,7 +6,7 @@ import { Alert } from '../components/ui/Alert';
 import { Spinner } from '../components/ui/Spinner';
 import { useAuth } from '../lib/auth/AuthContext';
 import { useI18n } from '../lib/i18n/I18nContext';
-import { isApiError } from '../lib/api/errors';
+import { errorText } from '../lib/api/errorText';
 import { USE_MOCK } from '../lib/api/endpoints';
 import { MOCK_ADMIN_USER, MOCK_DEMO_USER } from '../lib/mock/data';
 
@@ -54,13 +54,7 @@ export function LoginPage() {
     try {
       await login({ email: trimmedEmail, password });
     } catch (err) {
-      if (isApiError(err) && (err.code === 'AUTH_INVALID_CREDENTIALS' || err.code === 'AUTH_REQUIRED' || err.code === 'AUTH_TOKEN_INVALID' || err.code === 'AUTH_TOKEN_EXPIRED')) {
-        setError(t('auth.invalidCredentials'));
-      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
-        setError(t('errors.network'));
-      } else {
-        setError(t('auth.loginFailed'));
-      }
+      setError(errorText(err, t) || t('auth.loginFailed'));
     } finally {
       setSubmitting(false);
     }

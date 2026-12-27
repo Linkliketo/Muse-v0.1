@@ -1,9 +1,19 @@
 import { ApiError } from './errors';
-import type { ApiEnvelope, ApiErrorPayload } from './types';
-import { getAccessToken } from '../auth/session';
+import type { ApiEnvelope, ApiErrorPayload, TokenPair } from './types';
+import {
+  clearStoredSession,
+  getAccessToken,
+  loadStoredSession,
+  updateStoredTokens,
+} from '../auth/session';
 
-/** All frontend traffic goes through the Vite dev proxy to 127.0.0.1:8000. */
-export const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1';
+/**
+ * Same-origin relative base paths by default. Local dev: Vite proxy forwards
+ * /api and /ws to 127.0.0.1:8000. Production: nginx proxies both to FastAPI.
+ */
+const rawApiBase = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_BASE || '/api/v1';
+export const API_BASE = rawApiBase.replace(/\/$/, '');
+export const WS_BASE = (import.meta.env.VITE_WS_BASE_URL || '/ws/v1').replace(/\/$/, '');
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -64,16 +74,15 @@ async function parseError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, code, message, payload?.trace_id);
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', query, json, formData, headers = {}, signal, idempotencyKey, auth = true } = options;
-
+function buildHeaders(options: RequestOptions, tokenOverride?: string): Record<string, string> {
+  const { headers = {}, auth = true, idempotencyKey, json, formData } = options;
   const finalHeaders: Record<string, string> = {
     Accept: 'application/json',
     ...headers,
   };
 
   if (auth) {
-    const token = getAccessToken();
+    const token = tokenOverride ?? getAccessToken();
     if (token && !finalHeaders.Authorization) {
       finalHeaders.Authorization = `Bearer ${token}`;
     }
@@ -86,41 +95,41 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (idempotencyKey) {
     finalHeaders['Idempotency-Key'] = idempotencyKey;
   }
-
-  let body: BodyInit | undefined;
-  if (formData) {
-    body = formData;
-  } else if (json !== undefined) {
+  if (!formData && json !== undefined) {
     finalHeaders['Content-Type'] = 'application/json';
-    body = JSON.stringify(json);
   }
+  return finalHeaders;
+}
 
-  let response: Response;
+function buildBody(options: RequestOptions): BodyInit | undefined {
+  if (options.formData) return options.formData;
+  if (options.json !== undefined) return JSON.stringify(options.json);
+  return undefined;
+}
+
+async function performFetch(path: string, options: RequestOptions, tokenOverride?: string): Promise<Response> {
+  const { method = 'GET', query, signal } = options;
   try {
-    response = await fetch(buildUrl(path, query), {
+    return await fetch(buildUrl(path, query), {
       method,
-      headers: finalHeaders,
-      body,
+      headers: buildHeaders(options, tokenOverride),
+      body: buildBody(options),
       signal,
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ApiError(0, 'NETWORK_ERROR', 'Unable to reach the Sentiluna backend.');
   }
+}
 
+async function parseSuccess<T>(response: Response): Promise<T> {
   if (response.status === 204) {
     return undefined as T;
   }
-
-  if (!response.ok) {
-    throw await parseError(response);
-  }
-
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     return (await response.text()) as unknown as T;
   }
-
   const payload: unknown = await response.json();
   if (isEnvelope<T>(payload)) {
     if (payload.code !== 'OK' && payload.code !== 'SUCCESS') {
@@ -131,10 +140,86 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return payload as T;
 }
 
+let refreshInFlight: Promise<TokenPair | null> | null = null;
+
+async function refreshAccessToken(): Promise<TokenPair | null> {
+  if (refreshInFlight) return refreshInFlight;
+  const session = loadStoredSession();
+  if (!session?.refreshToken) return null;
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(typeof window !== 'undefined' && window.localStorage.getItem('sentiluna.locale')
+            ? { 'Accept-Language': window.localStorage.getItem('sentiluna.locale') as string }
+            : {}),
+        },
+        body: JSON.stringify({ refresh_token: session.refreshToken }),
+      });
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) clearStoredSession();
+        return null;
+      }
+      const payload: unknown = await response.json();
+      let data: TokenPair | null = null;
+      if (isEnvelope<TokenPair>(payload)) {
+        if (payload.code !== 'OK') {
+          clearStoredSession();
+          return null;
+        }
+        data = payload.data;
+      } else if (payload && typeof payload === 'object') {
+        data = payload as TokenPair;
+      }
+      if (!data || typeof data.access_token !== 'string' || typeof data.refresh_token !== 'string') {
+        return null;
+      }
+      updateStoredTokens(data);
+      return data;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+/**
+ * Unified fetch wrapper:
+ * - unwraps contract envelope `{code, message, data, trace_id}` (code === "OK");
+ * - throws ApiError(status, code, message, traceId) with parsed error code;
+ * - on 401 (non-auth endpoints) refreshes the token pair once and retries once;
+ * - FormData bodies are never given a manual Content-Type.
+ */
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { auth = true } = options;
+  let response = await performFetch(path, options);
+
+  if (response.status === 401 && auth && !path.startsWith('/auth/')) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      response = await performFetch(path, options, refreshed.access_token);
+    }
+  }
+
+  if (!response.ok) {
+    throw await parseError(response);
+  }
+  return parseSuccess<T>(response);
+}
+
 export function buildWsUrl(sessionId: string, token: string): string {
+  const suffix = `/sessions/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(token)}`;
+  if (/^wss?:\/\//i.test(WS_BASE)) return `${WS_BASE}${suffix}`;
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = window.location.host;
-  return `${protocol}//${host}/ws/v1/sessions/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(token)}`;
+  const path = WS_BASE.startsWith('/') ? WS_BASE : `/${WS_BASE}`;
+  return `${protocol}//${window.location.host}${path}${suffix}`;
 }
 
 /**
@@ -144,13 +229,16 @@ export function buildWsUrl(sessionId: string, token: string): string {
  */
 export function withMediaToken(url: string | null | undefined): string {
   if (!url) return '';
-  if (!url.startsWith('/api/') && !/^https?:\/\//i.test(url)) return url;
+  const apiPath = API_BASE.startsWith('/') ? API_BASE : '';
+  const isApiUrl = url.startsWith('/api/') || (apiPath !== '' && url.startsWith(`${apiPath}/`));
+  if (!isApiUrl && !/^https?:\/\//i.test(url)) return url;
   const token = getAccessToken();
   if (!token) return url;
   try {
     const absolute = /^https?:\/\//i.test(url);
     const parsed = new URL(url, window.location.origin);
-    if (!parsed.pathname.startsWith('/api/')) return url;
+    const matchesApi = parsed.pathname.startsWith('/api/') || (apiPath !== '' && parsed.pathname.startsWith(`${apiPath}/`));
+    if (!matchesApi) return url;
     parsed.searchParams.set('token', token);
     return absolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {

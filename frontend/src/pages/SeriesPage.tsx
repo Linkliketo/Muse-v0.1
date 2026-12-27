@@ -9,6 +9,7 @@ import { localizedModelDescription, localizedModelName, modelsForSeries } from '
 import { MoodOrb } from '../components/MoodOrb';
 import { AccessChip, StatusChip } from '../components/ModelBadges';
 import { Alert } from '../components/ui/Alert';
+import { ModelAction } from '../components/ModelAction';
 import { Spinner } from '../components/ui/Spinner';
 import type { TranslationKey } from '../lib/i18n/translations';
 
@@ -172,22 +173,12 @@ export function SeriesPage() {
                 </div>
 
                 <div className="mt-auto pt-5">
-                  {model.status === 'maintenance' ? (
-                    <div className="space-y-2">
-                      <button type="button" disabled className="btn btn-primary w-full sm:w-auto">
-                        {t('modelStatus.maintenance')}
-                      </button>
+                  <div className="space-y-2">
+                    <ModelAction model={model} className="w-full sm:w-auto" />
+                    {model.status === 'maintenance' ? (
                       <p className="text-xs text-fg-tertiary">{t('seriesPage.maintenanceNote')}</p>
-                    </div>
-                  ) : model.access_type === 'free' ? (
-                    <Link to="/muse" className="btn btn-primary w-full sm:w-auto">
-                      {t('home.tryNow')}
-                    </Link>
-                  ) : (
-                    <Link to="/redeem" className="btn btn-primary w-full sm:w-auto">
-                      {t('home.redeemPass')}
-                    </Link>
-                  )}
+                    ) : null}
+                  </div>
                 </div>
               </article>
             ))}

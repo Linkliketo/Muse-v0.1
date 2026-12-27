@@ -4,6 +4,7 @@ import { ArrowUpRight, MessageSquareHeart, Plus, RefreshCw, Ticket, UserRound } 
 import { Alert } from '../components/ui/Alert';
 import { Spinner } from '../components/ui/Spinner';
 import { api, USE_MOCK } from '../lib/api/endpoints';
+import { isApiError } from '../lib/api/errors';
 import type { AccountSummary, Entitlement } from '../lib/api/types';
 import { SERIES, isSeriesSlug } from '../lib/constants/series';
 import { useI18n } from '../lib/i18n/I18nContext';
@@ -22,8 +23,14 @@ export function AccountPage() {
     setError(null);
     try {
       setSummary(await api.account.summary());
-    } catch {
-      setError(t('errors.network'));
+    } catch (err) {
+      if (isApiError(err) && (err.status === 404 || err.code === 'RESOURCE_NOT_FOUND')) {
+        setError(t('account.pendingContract'));
+      } else if (isApiError(err) && err.code === 'NETWORK_ERROR') {
+        setError(t('errors.network'));
+      } else {
+        setError(t('errors.generic'));
+      }
     } finally {
       setLoading(false);
     }

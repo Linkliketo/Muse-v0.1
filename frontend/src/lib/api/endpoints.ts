@@ -15,6 +15,7 @@ import type {
   PersonaProfile,
   RegisterRequest,
   SessionResource,
+  TokenPair,
   TurnMp4Result,
   VoiceConsentChallenge,
   VoiceConsentVerifyResult,
@@ -41,6 +42,14 @@ export const api = {
     me(): Promise<AuthUser> {
       if (USE_MOCK) return mockApi.auth.me();
       return request<AuthUser>('/me');
+    },
+    refresh(refreshToken: string): Promise<TokenPair> {
+      if (USE_MOCK) return mockApi.auth.refresh(refreshToken);
+      return request<TokenPair>('/auth/refresh', {
+        method: 'POST',
+        json: { refresh_token: refreshToken },
+        auth: false,
+      });
     },
   },
 

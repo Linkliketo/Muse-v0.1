@@ -72,6 +72,8 @@ export function RedeemPage() {
           AUTH_TOKEN_INVALID: t('redeem.error.AUTH_REQUIRED'),
           AUTH_TOKEN_EXPIRED: t('redeem.error.AUTH_REQUIRED'),
           AUTH_FORBIDDEN: t('redeem.error.AUTH_FORBIDDEN'),
+          RESOURCE_NOT_FOUND: t('redeem.error.pendingContract'),
+          HTTP_404: t('redeem.error.pendingContract'),
           PASS_NOT_FOUND: t('redeem.error.PASS_NOT_FOUND'),
           PASS_ALREADY_REDEEMED: t('redeem.error.PASS_ALREADY_REDEEMED'),
           PASS_EXPIRED: t('redeem.error.PASS_EXPIRED'),

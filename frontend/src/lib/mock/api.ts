@@ -15,6 +15,7 @@ import type {
   PersonaProfile,
   RegisterRequest,
   RequiredAction,
+  TokenPair,
   SessionResource,
   TurnMp4Result,
   VoiceConsentChallenge,
@@ -149,15 +150,18 @@ function requireAdmin(state: MockState): MockUserRecord {
   return user;
 }
 
-function tokenFor(user: MockUserRecord): AuthResponse {
+function tokenPairFor(user: MockUserRecord): TokenPair {
   return {
     access_token: `mock.${user.id}.${Date.now().toString(36)}`,
     refresh_token: `mock-refresh.${user.id}`,
     token_type: 'bearer',
     access_token_expires_in_seconds: 7200,
     refresh_token_expires_in_seconds: 604800,
-    user: toAuthUser(user),
   };
+}
+
+function tokenFor(user: MockUserRecord): AuthResponse {
+  return { ...tokenPairFor(user), user: toAuthUser(user) };
 }
 
 const fileUrlMap = new Map<string, string>();
@@ -350,6 +354,21 @@ export const mockApi = {
       const state = loadState();
       const { user } = requireUser(state);
       return toAuthUser(user);
+    },
+
+    async refresh(refreshToken: string): Promise<TokenPair> {
+      await delay(180);
+      const state = loadState();
+      const prefix = 'mock-refresh.';
+      if (!refreshToken.startsWith(prefix)) {
+        throw new ApiError(401, 'AUTH_TOKEN_INVALID', isZh() ? '刷新令牌无效。' : 'Invalid refresh token.');
+      }
+      const userId = refreshToken.slice(prefix.length);
+      const user = state.users.find((item) => item.id === userId);
+      if (!user || user.status === 'banned') {
+        throw new ApiError(401, 'AUTH_TOKEN_INVALID', isZh() ? '刷新令牌无效。' : 'Invalid refresh token.');
+      }
+      return tokenPairFor(user);
     },
   },
 

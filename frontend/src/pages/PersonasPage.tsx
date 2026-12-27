@@ -19,17 +19,44 @@ import { Spinner } from '../components/ui/Spinner';
 import { AudioWaveform } from '../components/AudioWaveform';
 import { api, USE_MOCK } from '../lib/api/endpoints';
 import { withMediaToken } from '../lib/api/client';
+import { errorText } from '../lib/api/errorText';
+import { isApiError } from '../lib/api/errors';
 import type { PersonaProfile } from '../lib/api/types';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { useRecorder } from '../lib/hooks/useRecorder';
 import { useObjectUrl } from '../lib/hooks/useObjectUrl';
+import { useAudioDuration } from '../lib/hooks/useAudioDuration';
+import { recordedBlobToWavFile } from '../lib/media/audioConvert';
 import { cn } from '../lib/cn';
 
 const PORTRAIT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const AUDIO_EXTENSIONS = /\.(wav|mp3|ogg|webm|m4a|mp4)$/i;
+const PORTRAIT_EXTENSIONS = /\.(jpe?g|png|webp)$/i;
+const AUDIO_EXTENSIONS = /\.(wav|mp3|ogg)$/i;
+const AUDIO_MIME_TYPES = new Set([
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/ogg',
+  'application/ogg',
+]);
+const MAX_PORTRAIT_BYTES = 10 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
+
+function isAllowedPortrait(file: File): boolean {
+  return PORTRAIT_TYPES.has(file.type) || (file.type === '' && PORTRAIT_EXTENSIONS.test(file.name));
+}
 
 function isAllowedAudio(file: File): boolean {
-  return file.type.startsWith('audio/') || AUDIO_EXTENSIONS.test(file.name);
+  return AUDIO_MIME_TYPES.has(file.type) || AUDIO_EXTENSIONS.test(file.name);
+}
+
+function recordedExtension(mime: string): string {
+  if (mime.includes('mp4')) return 'm4a';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('wav')) return 'wav';
+  return 'webm';
 }
 
 export function PersonasPage() {
@@ -73,8 +100,8 @@ export function PersonasPage() {
       setProfiles((current) => current.filter((item) => item.id !== deleteTarget.id));
       setListNotice(t('personas.deleted'));
       setDeleteTarget(null);
-    } catch {
-      setError(t('personas.errorDelete'));
+    } catch (err) {
+      setError(errorText(err, t));
     } finally {
       setDeleting(false);
     }
@@ -313,11 +340,14 @@ function PersonaForm({
 
   const portraitPreviewUrl = useObjectUrl(portraitFile);
   const audioPreviewUrl = useObjectUrl(audioBlob);
+  const decodedDuration = useAudioDuration(audioBlob);
+  const knownDurationSeconds =
+    decodedDuration ?? (audioMode === 'record' && recorder.durationMs > 0 ? recorder.durationMs / 1000 : null);
 
   useEffect(() => {
     if (recorder.blob) {
       setAudioBlob(recorder.blob);
-      setAudioName(`reference-recording.${recorder.blob.type.includes('mp4') ? 'm4a' : 'webm'}`);
+      setAudioName(`reference-recording.${recordedExtension(recorder.blob.type || 'audio/webm')}`);
     }
   }, [recorder.blob]);
 
@@ -330,8 +360,12 @@ function PersonaForm({
     const file = event.target.files?.[0] ?? null;
     event.target.value = '';
     if (!file) return;
-    if (!PORTRAIT_TYPES.has(file.type)) {
+    if (!isAllowedPortrait(file)) {
       setError(t('personas.errorPortraitType'));
+      return;
+    }
+    if (file.size > MAX_PORTRAIT_BYTES) {
+      setError(t('personas.errorFileTooLargePortrait'));
       return;
     }
     setError(null);
@@ -344,6 +378,10 @@ function PersonaForm({
     if (!file) return;
     if (!isAllowedAudio(file)) {
       setError(t('personas.errorAudioType'));
+      return;
+    }
+    if (file.size > MAX_AUDIO_BYTES) {
+      setError(t('personas.errorFileTooLargeAudio'));
       return;
     }
     setError(null);
@@ -385,19 +423,28 @@ function PersonaForm({
       setError(t('personas.missingAudio'));
       return;
     }
-    const audioFile = new File([audioBlob], audioName || 'reference-recording.webm', {
-      type: audioBlob.type || (audioName.endsWith('.wav') ? 'audio/wav' : 'audio/webm'),
-    });
+    if (audioBlob.size > MAX_AUDIO_BYTES) {
+      setError(t('personas.errorFileTooLargeAudio'));
+      return;
+    }
     setSubmitting(true);
     try {
+      // Contract requires WAV / MP3 / OGG for ref_audio_file; recordings are converted to WAV in-browser.
+      const audioFile =
+        audioMode === 'record'
+          ? await recordedBlobToWavFile(audioBlob, 'reference-recording')
+          : new File([audioBlob], audioName || 'reference-recording.wav', {
+              type: audioBlob.type || (audioName.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'application/octet-stream'),
+            });
       const profile = await api.personas.create({
         name: name.trim(),
         portrait_file: portraitFile,
         ref_audio_file: audioFile,
       });
       onCreated(profile);
-    } catch {
-      setError(t('personas.errorCreate'));
+    } catch (err) {
+      if (isApiError(err) && err.code === 'VALIDATION_ERROR') setError(t('personas.errorValidation'));
+      else setError(errorText(err, t));
     } finally {
       setSubmitting(false);
     }
@@ -508,7 +555,7 @@ function PersonaForm({
 
             {audioMode === 'upload' ? (
               <div className="space-y-2">
-                <input ref={audioInputRef} type="file" accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a" className="hidden" onChange={handleAudioChange} />
+                <input ref={audioInputRef} type="file" accept="audio/*,.wav,.mp3,.ogg" className="hidden" onChange={handleAudioChange} />
                 <button
                   type="button"
                   onClick={() => audioInputRef.current?.click()}
@@ -561,6 +608,20 @@ function PersonaForm({
                     {t('personas.audioReady')} · {recorder.durationMs > 0 && audioMode === 'record' ? t('personas.durationLabel', { seconds: durationSeconds }) : audioName}
                   </p>
                   <AudioWaveform source={audioBlob} className="mt-1" />
+                  {knownDurationSeconds !== null ? (
+                    <p
+                      className={cn(
+                        'text-xs',
+                        knownDurationSeconds >= 3 && knownDurationSeconds <= 15
+                          ? 'text-fg-tertiary'
+                          : 'text-[#8f5c12] dark:text-[#f2c58f]',
+                      )}
+                    >
+                      {knownDurationSeconds >= 3 && knownDurationSeconds <= 15
+                        ? t('personas.durationOk', { seconds: knownDurationSeconds.toFixed(1) })
+                        : t('personas.durationOutOfRange', { seconds: knownDurationSeconds.toFixed(1) })}
+                    </p>
+                  ) : null}
                   {audioPreviewUrl ? <audio controls src={audioPreviewUrl} className="mt-1 h-10 w-full" /> : null}
                 </>
               ) : (
@@ -577,7 +638,11 @@ function PersonaForm({
           <button type="button" onClick={onCancel} className="btn btn-secondary" disabled={submitting}>
             {t('common.cancel')}
           </button>
-          <button type="submit" className="btn btn-primary min-h-12 px-6 text-[15px]" disabled={submitting}>
+          <button
+            type="submit"
+            className="btn btn-primary min-h-12 px-6 text-[15px]"
+            disabled={submitting || recorder.isRecording}
+          >
             {submitting ? (
               <>
                 <Spinner />

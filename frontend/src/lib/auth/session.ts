@@ -1,6 +1,7 @@
-import type { AuthResponse, AuthUser } from '../api/types';
+import type { AuthResponse, AuthUser, TokenPair } from '../api/types';
 
 const STORAGE_KEY = 'sentiluna.auth.v1';
+export const AUTH_CHANGED_EVENT = 'sentiluna:auth-changed';
 
 export interface StoredSession {
   accessToken: string;
@@ -19,6 +20,15 @@ function isStoredSession(value: unknown): value is StoredSession {
     typeof candidate.user.email === 'string' &&
     (candidate.user.role === 'admin' || candidate.user.role === 'user')
   );
+}
+
+function notifyAuthChanged(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+  } catch {
+    /* ignore */
+  }
 }
 
 export function loadStoredSession(): StoredSession | null {
@@ -50,6 +60,34 @@ export function saveStoredSession(session: StoredSession): void {
   } catch {
     /* storage may be unavailable (private mode) — session stays in memory */
   }
+  notifyAuthChanged();
+}
+
+/** Apply a refreshed token pair while keeping the cached user profile. */
+export function updateStoredTokens(tokens: TokenPair): void {
+  const current = loadStoredSession();
+  if (!current) return;
+  const next: StoredSession = {
+    ...current,
+    accessToken: tokens.access_token,
+    refreshToken: tokens.refresh_token,
+  };
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    /* ignore */
+  }
+  notifyAuthChanged();
+}
+
+export function updateStoredUser(user: AuthUser): StoredSession | null {
+  const current = loadStoredSession();
+  if (!current) return null;
+  const next: StoredSession = { ...current, user };
+  saveStoredSession(next);
+  return next;
 }
 
 export function clearStoredSession(): void {
@@ -59,8 +97,13 @@ export function clearStoredSession(): void {
   } catch {
     /* ignore */
   }
+  notifyAuthChanged();
 }
 
 export function getAccessToken(): string | null {
   return loadStoredSession()?.accessToken ?? null;
+}
+
+export function getRefreshToken(): string | null {
+  return loadStoredSession()?.refreshToken ?? null;
 }
