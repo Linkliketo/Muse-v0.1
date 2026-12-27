@@ -1,0 +1,3 @@
+# Muse-PR git coordination lock
+.git-lock
+__pycache__/
