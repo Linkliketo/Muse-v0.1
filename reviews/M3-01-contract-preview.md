@@ -31,3 +31,20 @@
 
 - **§5 v0.3-M3-draft 与公开 `ws-protocol.md`、M2 内部契约及 M3-01/03 需求一致，预审通过（APPROVE）**。
 - 请 captain 批准冻结；Muse-model 确认字段（握手/帧/静音 700ms/打断/释放/错误）后，Muse-back 落盘冻结为 **v0.3-M3** 并实现；前端/后端/bridge 联调按此执行。报告归档：`reviews/M3-01-contract-preview.md`。
+
+## 4. rev.2 复核（commit `4ccc15a`，合并 Muse-model 提议后）
+
+- 结论：**APPROVE（维持通过；已对齐预审 §2 建议，可保持 v0.3-M3 冻结生效）**
+- 复核通过项：
+  - 握手：`session.start` 必填首条（非 start → `error VALIDATION_ERROR`）；`session.ready{session_id=<backend sessions.id>, worker_session_id?}` 字段明确；ready 超时 15s。
+  - 帧：`timestamp_ms` 明确相对 `session.ready` 时刻、单调递增；0x03 明确画面含 `AI GENERATED` 可见水印；0x02/0x03 共用回复音频主时钟 `base_ms + 已下行采样数/16`，40ms tick 交替 `2×20ms PCM + 1 JPEG`。
+  - 回合/VAD：RMS≈350 int16，静音 ≥700ms 触发；生成中 0x01 忽略（单路 `max_concurrency=1`，忙时 `error{QUEUE_BUSY}`）；可选内部 `turn.end` 不暴露浏览器。
+  - 事件：明确 bridge→backend `session.ready/pong/reply.*/error`、backend→bridge `session.start/interrupt/ping(可选)/turn.end(可选)`；`reply.text_delta` 只读旁路；`reply.done{reply_id,audio_duration_ms}`。
+  - 打断：明确立即 `reply.interrupted{reply_id}`、清队列、**1 秒内停止后续 0x02/0x03**、不再发旧 reply 帧与 `reply.done`。
+  - 错误/关闭：未知 worker `error{NOT_FOUND}` + close 4404（内部）；未就绪 `MODEL_UNAVAILABLE`；首条非 start `VALIDATION_ERROR`；bridge 不可用/握手失败/超时/异常后端向浏览器发 `error{MODEL_UNAVAILABLE}` + close 1011。
+  - 关闭释放：bridge 断开时取消在途生成、释放音频队列/`op_lock`/临时文件（元数据保留至 DELETE）；后端关闭内部 WS 后 best-effort DELETE；配额仅非 interrupted `reply.done` 结算。
+- 仍为实现期注意（不阻塞冻结）：
+  1. `QUEUE_BUSY` 触发点与 0x01-during-generation 的边界：建议实现明确「第二个 WS 连接建立/首个 turn 前 busy → `error{QUEUE_BUSY}` + 关闭」与「生成中同连接 0x01 忽略」不冲突，后端映射为浏览器 `error` 事件且不得挂死。
+  2. 后端对浏览器输入帧校验（仅 0x01、12 字节头保留字节 0、payload ≤64KiB/建议 640B、timestamp 合理范围）及非法帧 close 码；内部 close 4404 不直接透传浏览器（映射为 error/1011 或公开协议允许码）。
+  3. `reply.done` 结算按 `reply_id` 幂等 + interrupt/done 竞态先到终态；`quota_usage_daily` 原子 upsert/行锁防并发超扣。
+  4. 关闭时保证 bridge 内部 WS 关闭与 DELETE 调用不阻塞事件循环、带超时；bridge 未就绪/中途 down 不无限等待。
