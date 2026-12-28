@@ -30,7 +30,7 @@
 | 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | MUSE-M1-01 | Muse-back | 认证 JWT、模型列表、角色底档 CRUD、授权核验、会话权限闸、internal-model-api 草案 | P0 | docs/tasks/M1-01-back.md | DONE（M1 通过，6bd425e） |
-| MUSE-M1-02 | Muse-front | 门户首页、登录注册、角色底档页、授权核验流程、真实 API 对接 | P0 | docs/tasks/M1-02-front.md | DONE（M1 通过，e0e0cf6；已上线 muse.linkling.cn） |
+| MUSE-M1-02 | Muse-front | 门户首页、登录注册、角色底档页、授权核验流程、真实 API 对接 | P0 | docs/tasks/M1-02-front.md | DONE（M1 通过，e0e0cf6；已上线 sentiluna.linkling.cn） |
 | MUSE-M1-03 | Muse-model | CPU ASR 授权核验服务 127.0.0.1:18091 + 接口对齐 | P0 | docs/tasks/M1-03-model.md | DONE（M1 通过，6153442） |
 | MUSE-M1-04 | Muse-PR | M1 审查与接口测试 | P0 | docs/tasks/M1-04-pr.md | DONE（M1 APPROVE，cca70d1） |
 

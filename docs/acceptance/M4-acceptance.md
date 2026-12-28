@@ -2,7 +2,7 @@
 
 - 验收人：Muse-captain
 - 日期：2026-12-27
-- 结论：**M4 通过并已上线 https://muse.linkling.cn**
+- 结论：**M4 通过并已上线 https://sentiluna.linkling.cn**
 
 ## 依据
 
@@ -10,7 +10,7 @@
 - 交付提交：
   - Muse-back：`c7bcc63`（契约 v0.2.0 冻结）+ `752066f`（M4-01/M4-04：通行票/权益/管理员模型管理/账户摘要/订阅/AI 标识/审计/bootstrap admin/5 系列公开）。
   - Muse-front：`f849ece` + `71f982d`（M4-02/M4-06：通行票页/管理端/账户/设置/订阅/AI 标识与非商用声明/降级态；软质压膜浮雕 §1–6；§7 淡彩胶囊；footer 署名「CUG刘袁缘课题组」）。
-- Captain 线上复核（`https://muse.linkling.cn`，curl）：
+- Captain 线上复核（`https://sentiluna.linkling.cn`，curl）：
   - 首页 200，产物 `assets/index-Ce-Pjp7-.js` + `index-CkLU9TAn.css`；footer 含「CUG刘袁缘课题组」；CSS 无 `chip-green/chip-red`，`chip-reject` 4 处、`soft-raised` 10 处、`chip-muse` 2 处。
   - `/api/v1/health` 200 `status=ok`（db/redis ok）。
   - `/api/v1/models` 公开返回 5 系列：`released / free / is_guest_allowed=true / can_use_now=true`；Muse `is_mock=false`，其余 4 系列暂 `is_mock=true`；均含 `is_ai_generated=true` 与 `non_commercial_notice`。

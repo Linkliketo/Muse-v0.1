@@ -45,7 +45,7 @@
 | Redis-C（用户服务器回环 6381） | 127.0.0.1:16381 | Muse-captain |
 | Backend FastAPI | 127.0.0.1:8000 | Muse-back |
 | Frontend Vite dev | 127.0.0.1:5173 | Muse-front |
-| 部署入口（暂定） | https://muse.linkling.cn（CF tunnel -> nginx -> /var/www/muse-frontend + API/WS -> 127.0.0.1:18100） | Muse-captain |
+| 部署入口（暂定） | https://sentiluna.linkling.cn（CF tunnel -> nginx -> /var/www/muse-frontend + API/WS -> 127.0.0.1:18100） | Muse-captain |
 | ⑤ llama.cpp-omni server | 127.0.0.1:18090 | Muse-model |
 | ④ SoulX-FlashHead Lite bridge | 127.0.0.1:18091 | Muse-model |
 
