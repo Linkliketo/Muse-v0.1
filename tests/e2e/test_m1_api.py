@@ -21,6 +21,7 @@ from conftest import (
     PNG_BYTES,
     E2eUser,
     create_profile,
+    require_session_created_or_skip,
     silent_wav_bytes,
 )
 
@@ -292,8 +293,8 @@ def test_real_consent_flow_and_session_creation(
             "locale": "zh-CN",
         },
     )
+    rt_data = require_session_created_or_skip(rt)
     assert rt.status_code == 201, rt.text
-    rt_data = rt.json()["data"]
     assert set(rt_data) >= {
         "id",
         "persona_profile_id",
@@ -321,8 +322,8 @@ def test_real_consent_flow_and_session_creation(
             "locale": "zh-CN",
         },
     )
+    mp4_data = require_session_created_or_skip(mp4)
     assert mp4.status_code == 201, mp4.text
-    mp4_data = mp4.json()["data"]
     assert mp4_data["delivery_type"] == "turn_mp4"
     assert mp4_data["ws_path"] is None
 
@@ -397,6 +398,7 @@ def test_delete_profile_after_session_is_clean(
             "locale": "zh-CN",
         },
     )
+    require_session_created_or_skip(session)
     assert session.status_code == 201
 
     deleted = http.delete(f"/persona-profiles/{pid}", headers=user_a.headers)

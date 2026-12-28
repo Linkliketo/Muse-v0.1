@@ -18,6 +18,7 @@ from conftest import (
     create_profile,
     db_cursor,
     register_user,
+    require_session_created_or_skip,
 )
 
 
@@ -255,6 +256,7 @@ def test_session_access_matrix_multi_entitlement_and_expiry(
             )
 
         allowed = session_call()
+        require_session_created_or_skip(allowed)
         assert allowed.status_code == 201, (
             "highest daily_turns (50) must be selected without stacking; "
             f"used=20 should allow the session. got {allowed.status_code}: {allowed.text}"

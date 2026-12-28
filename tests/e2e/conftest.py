@@ -124,11 +124,75 @@ def http() -> httpx.Client:
         yield client
 
 
+def recover_email_code(email: str, purpose: str) -> tuple[str, str]:
+    """Recover the 4-digit code in-memory from Redis HMAC hash (stub-mode e2e helper).
+
+    Reads repo-root .env REDIS_C_URL / JWT_SECRET_KEY; never prints the code or
+    secret. Verifies the stored value is a 64-hex HMAC (no plaintext 4-digit code).
+    """
+    try:
+        import hashlib
+        import hmac
+        import redis
+    except ImportError:  # pragma: no cover
+        pytest.skip("redis package not available in test interpreter (use backend/.venv)")
+    env = load_root_env()
+    raw_url = env.get("REDIS_C_URL") or ""
+    secret = env.get("JWT_SECRET_KEY") or ""
+    if not raw_url or not secret:
+        pytest.skip("REDIS_C_URL/JWT_SECRET_KEY not available for email-code e2e helper")
+    url = raw_url.replace("rediss://", "redis://", 1)
+    parts = urllib.parse.urlsplit(url)
+    db_index = int((parts.path or "/0").lstrip("/") or "0")
+    client = redis.Redis(
+        host=parts.hostname or "127.0.0.1",
+        port=parts.port or 6379,
+        password=urllib.parse.unquote(parts.password or None) if parts.password else None,
+        db=db_index,
+        decode_responses=True,
+        socket_connect_timeout=5,
+        socket_timeout=5,
+    )
+    normalized = email.strip().lower()
+    stored = client.get(f"email_code:code:{purpose}:{normalized}")
+    if stored is None:
+        pytest.fail(f"no verification code stored in Redis for purpose={purpose}")
+    if not (isinstance(stored, str) and len(stored) == 64 and all(c in "0123456789abcdef" for c in stored)):
+        pytest.fail("stored verification code must be a 64-hex HMAC hash, never plaintext")
+    message_prefix = f"{purpose}:{normalized}:"
+    for candidate in range(1000, 10000):
+        digest = hmac.new(
+            secret.encode("utf-8"),
+            (message_prefix + str(candidate)).encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if hmac.compare_digest(stored, digest):
+            return str(candidate), stored
+    pytest.fail("could not match stored HMAC against 1000-9999 candidates")
+
+
+def request_email_code(client: httpx.Client, email: str, purpose: str) -> dict:
+    response = client.post("/auth/email-code", json={"email": email, "purpose": purpose})
+    if response.status_code == 429:
+        pytest.skip("email-code rate limit reached; wait a minute and rerun")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["code"] == "OK"
+    return body["data"]
+
+
 def register_user(client: httpx.Client, tag: str, password: str = PASSWORD) -> E2eUser:
     email = f"pr-e2e-{uuid.uuid4().hex[:12]}-{tag}@example.com"
+    request_email_code(client, email, "register")
+    code, _ = recover_email_code(email, "register")
     response = client.post(
         "/auth/register",
-        json={"email": email, "password": password, "nickname": f"e2e-{tag}"},
+        json={
+            "email": email,
+            "password": password,
+            "nickname": f"e2e-{tag}",
+            "email_code": code,
+        },
     )
     if response.status_code == 429:
         pytest.skip("register rate limit reached for this IP; wait a minute and rerun")
@@ -214,6 +278,18 @@ def db_cursor() -> Iterator[object]:
             yield cursor
     finally:
         conn.close()
+
+
+def require_session_created_or_skip(response: httpx.Response) -> dict:
+    """M2: POST /sessions now calls the model bridge; 503 MODEL_UNAVAILABLE is
+    the contract's graceful degradation when the bridge is not deployed/ready.
+    Skip session-dependent live assertions in that case (backend unit tests
+    cover the bridge chain with a fake bridge)."""
+    if response.status_code == 503:
+        body = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
+        if body.get("code") == "MODEL_UNAVAILABLE":
+            pytest.skip("model bridge not ready (503 MODEL_UNAVAILABLE); live session e2e requires bridge")
+    return response.json()["data"]
 
 
 def create_profile(client: httpx.Client, user: E2eUser, name: str = "E2E 底档") -> dict:
