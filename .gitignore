@@ -80,3 +80,6 @@ Thumbs.db
 *.dump
 *.sqlite
 *.db
+
+# local-only helper scripts (untracked; may contain host info)
+.local/
