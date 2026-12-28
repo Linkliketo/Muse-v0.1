@@ -1,0 +1,520 @@
+"""M3-02 realtime WS smoke (real frontend mode + Playwright WebSocket route + fake microphone).
+
+Verifies:
+- POST /sessions(realtime_stream) -> same-origin WS /ws/v1/sessions/{id}?token=...
+- session.start -> session.ready gating (no mic frames before ready)
+- 16 kHz PCM client 0x01 frames: 12-byte big-endian header + 640-byte payload, 20ms timestamp steps
+- 0x02 PCM scheduled via Web Audio (320 samples @ 16k, 20ms spacing), 0x03 JPEG decoded and drawn to canvas
+- reply.start/text_delta/interrupt/done events + subtitle updates
+- barge-in button sends session.interrupt{reason:'user_barge_in'} and stops audio/canvas in < 1s
+- route unmount closes WS, stops microphone tracks and closes AudioContext
+- realtime WS close failure shows friendly fallback hint (not generic model error), turn_mp4 remains available
+- mobile 390x844 realtime screenshot
+"""
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import re
+import struct
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image
+from playwright.sync_api import Page, sync_playwright
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+BASE = os.environ.get("BASE_URL", "http://127.0.0.1:5173")
+OUT = Path(__file__).resolve().parent.parent / "reports" / "screenshots"
+OUT.mkdir(parents=True, exist_ok=True)
+
+USER = {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "email": "realtime@example.com",
+    "nickname": "Realtime Tester",
+    "role": "user",
+    "status": "active",
+    "preferred_locale": "zh-CN",
+    "preferred_theme": "light",
+    "created_at": "2026-12-27T00:00:00Z",
+}
+PERSONA = {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "user_id": USER["id"],
+    "name": "望月",
+    "portrait_file_key": "mock/portraits/wangyue.svg",
+    "ref_audio_file_key": "mock/audio/wangyue.wav",
+    "portrait_url": "",
+    "ref_audio_url": "",
+    "is_voice_consent_verified": True,
+    "voice_consent_at": "2026-12-27T00:00:00Z",
+    "created_at": "2026-12-27T00:00:00Z",
+    "updated_at": "2026-12-27T00:00:00Z",
+}
+MODEL = {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "model_key": "muse-rivus",
+    "version_tag": "0.1.0",
+    "series_slug": "muse",
+    "display_name_zh": "Muse · Rivus",
+    "display_name_en": "Muse · Rivus",
+    "description_zh": "语音直通 2D 数字人",
+    "description_en": "Voice-direct 2D digital human",
+    "status": "released",
+    "access_type": "free",
+    "is_guest_allowed": True,
+    "is_download_allowed": False,
+    "is_mock": False,
+    "adapter_type": "video_mp4",
+    "interaction_mode": "voice_direct",
+    "delivery_types": ["realtime_stream", "turn_mp4"],
+    "input_modalities": ["audio"],
+    "output_modalities": ["video"],
+    "can_use_now": True,
+    "required_action": "none",
+    "is_ai_generated": True,
+    "non_commercial_notice": "非商业科研预览（Non-commercial research preview）",
+}
+NOTICE = "非商业科研预览（Non-commercial research preview）"
+SESSION_ID = "22222222-2222-4222-8222-222222222222"
+
+
+def check(cond: bool, message: str) -> None:
+    if not cond:
+        raise AssertionError(message)
+
+
+def envelope(data: object, code: str = "OK", message: str = "") -> str:
+    return json.dumps({"code": code, "message": message, "data": data, "trace_id": "m3-smoke"})
+
+
+def shot(page: Page, name: str, full_page: bool = False) -> None:
+    page.wait_for_timeout(150)
+    page.screenshot(path=str(OUT / name), full_page=full_page, type="jpeg", quality=82)
+    print(f"  screenshot: {name}", flush=True)
+
+
+def make_jpeg(color: tuple[int, int, int]) -> bytes:
+    img = Image.new("RGB", (512, 512), color)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    return buf.getvalue()
+
+
+def make_pcm_frame() -> bytes:
+    samples = []
+    for i in range(320):
+        samples.append(int(0.12 * 32767 * math.sin(2 * math.pi * 440 * i / 16000)))
+    return struct.pack("<320h", *samples)
+
+
+def ws_frame(frame_type: int, timestamp_ms: int, payload: bytes) -> bytes:
+    return struct.pack(">B3xQ", frame_type, timestamp_ms) + payload
+
+
+class FakeRealtimeServer:
+    def __init__(self, *, close_immediately: bool = False) -> None:
+        self.close_immediately = close_immediately
+        self.ws_url = ""
+        self.client_messages: list[object] = []
+        self.mic_frames: list[dict] = []
+        self.mic_before_ready = 0
+        self.audio_frames_sent = 0
+        self.video_frames_sent = 0
+        self.interrupt_payload: dict | None = None
+        self.closed = False
+        self.reply_sent = False
+        self._ws = None
+        self.jpeg = make_jpeg((210, 70, 110))
+        self.pcm = make_pcm_frame()
+
+    def handle(self, ws) -> None:
+        self._ws = ws
+        self.ws_url = ws.url
+        ws.on_message(self.on_message)
+        ws.on_close(self.on_close)
+
+    def on_close(self, code=None, reason=None) -> None:
+        self.closed = True
+
+    def _send_json(self, payload: dict) -> None:
+        self._ws.send(json.dumps(payload, ensure_ascii=False))
+
+    def on_message(self, message) -> None:
+        ws = self._ws
+        if isinstance(message, str):
+            try:
+                parsed = json.loads(message)
+            except Exception:
+                parsed = message
+            self.client_messages.append(parsed)
+            if isinstance(parsed, dict):
+                if parsed.get("type") == "session.start":
+                    if self.close_immediately:
+                        ws.close(code=4401, reason="realtime ws unavailable")
+                        return
+                    self._send_json({"type": "session.ready", "session_id": SESSION_ID})
+                elif parsed.get("type") == "session.interrupt":
+                    self.interrupt_payload = parsed
+                    self._send_json({"type": "reply.interrupted", "reply_id": "r1"})
+                    self._send_json({"type": "reply.done", "reply_id": "r1", "audio_duration_ms": 1200})
+                elif parsed.get("type") == "session.ping":
+                    pong = {"type": "session.pong"}
+                    if "client_time_ms" in parsed:
+                        pong["client_time_ms"] = parsed["client_time_ms"]
+                    self._send_json(pong)
+            return
+        if isinstance(message, bytes):
+            if len(message) < 12:
+                return
+            frame_type = message[0]
+            reserved = list(message[1:4])
+            timestamp = struct.unpack(">Q", message[4:12])[0]
+            payload = message[12:]
+            if frame_type == 0x01:
+                ready_sent = any(isinstance(m, dict) and m.get("type") == "session.start" for m in self.client_messages)
+                if not ready_sent:
+                    self.mic_before_ready += 1
+                self.mic_frames.append({
+                    "type": frame_type,
+                    "reserved": reserved,
+                    "timestamp_ms": timestamp,
+                    "payload_len": len(payload),
+                    "total_len": len(message),
+                })
+            return
+
+    def send_reply_start(self) -> None:
+        self.reply_sent = True
+        ws = self._ws
+        ws.send(json.dumps({"type": "reply.start", "reply_id": "r1"}))
+        ws.send(json.dumps({"type": "reply.text_delta", "reply_id": "r1", "delta": "你好，", "is_final": False}))
+        ws.send(json.dumps({"type": "reply.text_delta", "reply_id": "r1", "delta": "我是 Sentiluna 实时数字人。", "is_final": True}))
+
+    def send_media(self) -> None:
+        ws = self._ws
+        # 150 x 20ms = 3.0s of 16 kHz mono PCM (0x02)
+        for i in range(150):
+            ws.send(ws_frame(0x02, i * 20, self.pcm))
+            self.audio_frames_sent += 1
+        # 75 JPEG frames (0x03); each timestamp = 40ms tick + 30ms offset (backend passes through verbatim)
+        for i in range(75):
+            ws.send(ws_frame(0x03, i * 40 + 30, self.jpeg))
+            self.video_frames_sent += 1
+
+
+INIT_SCRIPT = """(() => {
+  window.__rtAudioStarts = [];
+  window.__rtAudioStops = 0;
+  window.__audioClosed = 0;
+  window.__tracksStopped = 0;
+  try {
+    const proto = window.AudioBufferSourceNode && window.AudioBufferSourceNode.prototype;
+    if (proto) {
+      const origStart = proto.start;
+      proto.start = function(...args) {
+        try {
+          window.__rtAudioStarts.push({
+            when: typeof args[0] === 'number' ? args[0] : 0,
+            length: this.buffer ? this.buffer.length : 0,
+            sampleRate: this.buffer ? this.buffer.sampleRate : 0,
+          });
+        } catch (e) {}
+        return origStart.apply(this, args);
+      };
+      const origStop = proto.stop;
+      proto.stop = function(...args) {
+        window.__rtAudioStops += 1;
+        return origStop.apply(this, args);
+      };
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC && AC.prototype && AC.prototype.close) {
+      const origClose = AC.prototype.close;
+      AC.prototype.close = function(...args) {
+        window.__audioClosed += 1;
+        return origClose.apply(this, args);
+      };
+    }
+    if (window.MediaStreamTrack && window.MediaStreamTrack.prototype && window.MediaStreamTrack.prototype.stop) {
+      const origStop = window.MediaStreamTrack.prototype.stop;
+      window.MediaStreamTrack.prototype.stop = function(...args) {
+        window.__tracksStopped += 1;
+        return origStop.apply(this, args);
+      };
+    }
+  } catch (e) {}
+})();"""
+
+
+def install_rest_routes(context, session_mode: str = "ok") -> None:
+    def handler(route) -> None:
+        request = route.request
+        path = request.url.split("/api/v1", 1)[-1].split("?")[0]
+        method = request.method
+        headers = {"content-type": "application/json; charset=utf-8"}
+        if path == "/me":
+            route.fulfill(status=200, headers=headers, body=envelope(USER))
+            return
+        if path == "/persona-profiles" and method == "GET":
+            route.fulfill(status=200, headers=headers, body=envelope({"items": [PERSONA]}))
+            return
+        if path == "/models" and method == "GET":
+            route.fulfill(status=200, headers=headers, body=envelope({"items": [MODEL]}))
+            return
+        if path == "/sessions" and method == "POST":
+            if session_mode == "unavailable":
+                route.fulfill(
+                    status=503,
+                    headers=headers,
+                    body=json.dumps({"code": "MODEL_UNAVAILABLE", "message": "realtime ws not deployed", "data": None, "trace_id": "m3-smoke"}),
+                )
+                return
+            route.fulfill(
+                status=201,
+                headers=headers,
+                body=envelope({
+                    "id": SESSION_ID,
+                    "persona_profile_id": PERSONA["id"],
+                    "model_version_id": MODEL["id"],
+                    "interaction_mode": "voice_direct",
+                    "delivery_type": "realtime_stream",
+                    "status": "created",
+                    "worker_session_id": "worker-m3-1",
+                    "ws_path": f"/ws/v1/sessions/{SESSION_ID}",
+                    "locale": "zh-CN",
+                    "created_at": "2026-12-28T00:00:00Z",
+                    "is_ai_generated": True,
+                    "non_commercial_notice": NOTICE,
+                }),
+            )
+            return
+        route.fulfill(status=404, headers=headers, body=envelope(None, "RESOURCE_NOT_FOUND", "not mocked"))
+    context.route("**/api/v1/**", handler)
+
+
+def make_context(browser, *, mobile: bool = False, session_mode: str = "ok", ws_close: bool = False):
+    viewport = {"width": 390, "height": 844} if mobile else {"width": 1280, "height": 900}
+    context = browser.new_context(
+        viewport=viewport,
+        locale="zh-CN",
+        is_mobile=mobile,
+        has_touch=mobile,
+        permissions=["microphone"],
+    )
+    context.add_init_script(
+        "localStorage.setItem('sentiluna.auth.v1', JSON.stringify({accessToken:'test-token', refreshToken:'test-refresh', user:"
+        + json.dumps(USER)
+        + "})); localStorage.setItem('sentiluna.locale', 'zh-CN');"
+        + INIT_SCRIPT
+    )
+    install_rest_routes(context, session_mode)
+    server = FakeRealtimeServer(close_immediately=ws_close)
+    context.route_web_socket("**/ws/v1/sessions/**", server.handle)
+    return context, server
+
+
+def canvas_pixel(page: Page) -> list[int]:
+    return page.evaluate(
+        """() => {
+          const c = document.querySelector('main canvas');
+          if (!c) return [0,0,0,0];
+          const ctx = c.getContext('2d');
+          const d = ctx.getImageData(Math.floor(c.width/2), Math.floor(c.height/2), 1, 1).data;
+          return [d[0], d[1], d[2], d[3]];
+        }"""
+    )
+
+
+def wait_canvas_painted(page: Page, timeout: int = 8000) -> list[int]:
+    page.wait_for_function(
+        """() => {
+          const c = document.querySelector('main canvas');
+          if (!c) return false;
+          const ctx = c.getContext('2d');
+          const d = ctx.getImageData(Math.floor(c.width/2), Math.floor(c.height/2), 1, 1).data;
+          return d[0] > 120 && d[1] < 140 && d[2] > 40;
+        }""",
+        timeout=timeout,
+    )
+    return canvas_pixel(page)
+
+
+def wait_canvas_cleared(page: Page, timeout: int = 1000) -> None:
+    page.wait_for_function(
+        """() => {
+          const c = document.querySelector('main canvas');
+          if (!c) return true;
+          const ctx = c.getContext('2d');
+          const d = ctx.getImageData(Math.floor(c.width/2), Math.floor(c.height/2), 1, 1).data;
+          return d[0] <= 20 && d[1] <= 25 && d[2] <= 35;
+        }""",
+        timeout=timeout,
+    )
+
+
+def assert_mic_frames(server: FakeRealtimeServer) -> None:
+    check(len(server.mic_frames) >= 3, f"expected >=3 client mic frames, got {len(server.mic_frames)}")
+    check(server.mic_before_ready == 0, "mic frames must not be sent before session.ready")
+    for i, frame in enumerate(server.mic_frames[:12]):
+        check(frame["type"] == 0x01, f"mic frame type must be 0x01: {frame}")
+        check(frame["reserved"] == [0, 0, 0], f"mic frame reserved bytes must be zero: {frame}")
+        check(frame["payload_len"] == 640, f"mic frame payload must be 640 bytes (20ms@16k): {frame}")
+        check(frame["total_len"] == 652, f"mic frame total must be 12+640=652 bytes: {frame}")
+        if i > 0:
+            diff = frame["timestamp_ms"] - server.mic_frames[i - 1]["timestamp_ms"]
+            check(diff == 20, f"mic timestamp step must be 20ms, got {diff} at frame {i}")
+
+
+def run_success_flow(browser, *, mobile: bool = False) -> None:
+    context, server = make_context(browser, mobile=mobile)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+    page.goto(f"{BASE}/studio/muse", wait_until="networkidle")
+    page.wait_for_timeout(800)
+
+    # Realtime mode is the Muse default; no under-development block once backend WS is available.
+    connect_btn = page.get_by_role("button", name="连接实时流")
+    check(connect_btn.count() >= 1 and connect_btn.first.is_visible(), "live Studio should offer connect realtime button")
+    connect_btn.first.click()
+    page.wait_for_selector("text=已就绪", timeout=10000)
+    page.wait_for_timeout(200)
+    check(server.ws_url.startswith("ws://") and f"/ws/v1/sessions/{SESSION_ID}" in server.ws_url and "token=test-token" in server.ws_url, f"WS URL: {server.ws_url}")
+    check(any(isinstance(m, dict) and m.get("type") == "session.start" and m.get("sample_rate") == 16000 for m in server.client_messages), "session.start sample_rate=16000 sent")
+
+    # Start talking -> capture 16k PCM frames -> fake server sends reply frames.
+    mic_btn = page.locator('button[aria-label="开始说话"]')
+    check(mic_btn.count() == 1, "exact mic start button visible")
+    mic_btn.first.click()
+    deadline = time.monotonic() + 6.0
+    while len(server.mic_frames) < 3 and time.monotonic() < deadline:
+        page.wait_for_timeout(80)
+    assert_mic_frames(server)
+    # Stop talking -> generating wait state (first backend packet may take ~10-15s in production).
+    stop_btn = page.locator('button[aria-label="结束并发送"]')
+    check(stop_btn.count() == 1, "stop-and-send mic button visible while capturing")
+    stop_btn.first.click()
+    page.wait_for_timeout(350)
+    wait_text = page.locator("main").inner_text()
+    check("生成中…" in wait_text, "generating wait status visible after speech ends")
+    check("正在生成回复" in wait_text, "generating wait hint visible")
+    # reply.start may arrive ~10s before first media frame: UI must stay in Generating wait state.
+    server.send_reply_start()
+    page.wait_for_timeout(300)
+    waiting_after_start = page.locator("main").inner_text()
+    check("生成中…" in waiting_after_start, "reply.start without media must stay in generating wait state")
+    check("回复中" not in waiting_after_start, "must not report speaking before first audio/video frame")
+    server.send_media()
+    page.wait_for_function("() => window.__rtAudioStarts && window.__rtAudioStarts.length >= 5", timeout=10000)
+    wait_canvas_painted(page)
+    page.wait_for_timeout(250)
+    check(server.reply_sent and server.audio_frames_sent == 150 and server.video_frames_sent == 75, "fake server sent reply audio/video frames")
+
+    starts = page.evaluate("() => window.__rtAudioStarts")
+    check(len(starts) >= 5, f"expected scheduled Web Audio sources, got {len(starts)}")
+    for item in starts[:10]:
+        check(item["length"] == 320, f"audio buffer must be 320 samples (20ms@16k): {item}")
+        check(item["sampleRate"] == 16000, f"audio buffer sampleRate must be 16000: {item}")
+    for i in range(1, min(len(starts), 6)):
+        diff = starts[i]["when"] - starts[i - 1]["when"]
+        check(0.005 <= diff <= 0.040, f"audio scheduling spacing should follow 20ms timestamps, got {diff:.4f}s at {i}")
+    text = page.locator("main").inner_text()
+    check("你好，我是 Sentiluna 实时数字人。" in text, "reply.text_delta subtitle/messages rendered")
+    check("AI 生成" in text and "非商业科研预览" in text, "AI label and non-commercial notice visible")
+    check("回复中" in text, "speaking status visible")
+    pixel = canvas_pixel(page)
+    check(pixel[0] > 120 and pixel[1] < 140 and pixel[2] > 40, f"canvas should show decoded JPEG frame, got {pixel}")
+    if not mobile:
+        shot(page, "m3-realtime-speaking.jpg")
+    else:
+        shot(page, "m3-realtime-mobile.jpg")
+        overflow = page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+        check(overflow, "390x844 realtime studio must not overflow horizontally")
+
+    # Interrupt: sends session.interrupt, stops audio + clears canvas immediately (<1s).
+    interrupt_btn = page.get_by_role("button", name="打断", exact=True)
+    check(interrupt_btn.count() >= 1 and interrupt_btn.first.is_enabled(), "interrupt button enabled while speaking")
+    t0 = time.monotonic()
+    interrupt_btn.first.click()
+    page.wait_for_function("() => window.__rtAudioStops > 0", timeout=1000)
+    page.wait_for_timeout(60)
+    wait_canvas_cleared(page, timeout=900)
+    elapsed = time.monotonic() - t0
+    check(elapsed < 1.0, f"interrupt must stop audio/canvas within 1s, took {elapsed:.3f}s")
+    page.wait_for_timeout(250)
+    check(server.interrupt_payload is not None, "session.interrupt JSON not received by server")
+    check(server.interrupt_payload.get("type") == "session.interrupt" and server.interrupt_payload.get("reason") == "user_barge_in", f"interrupt payload: {server.interrupt_payload}")
+    check("已打断当前回复" in page.locator("main").inner_text(), "interrupted notice visible after barge-in")
+    pixel_after = canvas_pixel(page)
+    check(pixel_after[0] <= 20 and pixel_after[1] <= 25 and pixel_after[2] <= 35, f"canvas cleared after interrupt: {pixel_after}")
+    if not mobile:
+        shot(page, "m3-realtime-interrupted.jpg")
+
+    # Unmount/route change -> close WS, stop mic tracks, close AudioContext.
+    page.evaluate("window.history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate'))")
+    page.wait_for_timeout(600)
+    cleanup = page.evaluate("() => ({ tracks: window.__tracksStopped, audioClosed: window.__audioClosed })")
+    check(cleanup["tracks"] >= 1, f"microphone tracks must be stopped on unmount: {cleanup}")
+    check(cleanup["audioClosed"] >= 1, f"AudioContext must be closed on unmount: {cleanup}")
+    check(server.closed, "WebSocket must be closed when leaving Studio")
+    check(not errors, f"page errors: {errors}")
+    perr = [e for e in errors if "Failed to load resource" not in e]
+    check(not perr, f"unexpected page errors: {perr}")
+    context.close()
+    print(f"  realtime success flow ({'mobile' if mobile else 'desktop'}) PASS; interrupt latency {elapsed:.3f}s", flush=True)
+
+
+def run_failure_flow(browser, *, ws_close: bool) -> None:
+    context, server = make_context(browser, session_mode="ok" if ws_close else "unavailable", ws_close=ws_close)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.goto(f"{BASE}/studio/muse", wait_until="networkidle")
+    page.wait_for_timeout(800)
+    connect = page.get_by_role("button", name=re.compile("连接实时流|重试实时连接"))
+    check(connect.count() >= 1, "connect button visible")
+    connect.first.click()
+    page.wait_for_selector("text=实时语音直通正在开发中，暂不可用，请使用按轮生成视频（MP4）", timeout=12000)
+    body_text = page.locator("main").inner_text()
+    check("实时语音直通暂不可用，请切换到按轮生成视频（MP4）继续体验。" in body_text, "friendly realtime fallback hint shown")
+    check("模型服务暂不可用" not in body_text and "模型服务待接入" not in body_text, "WS failure must not show misleading model-unavailable copy")
+    switch = page.get_by_role("button", name="切换到按轮生成视频（MP4）").first
+    check(switch.is_visible(), "fallback alert offers switch-to-turn-MP4 action")
+    if not ws_close:
+        shot(page, "m3-realtime-fallback.jpg")
+    switch.click()
+    page.wait_for_timeout(400)
+    check(page.locator("#turn-record-button").count() == 1, "switching to turn_mp4 works after realtime failure")
+    check(not errors, f"page errors: {errors}")
+    context.close()
+    print(f"  realtime failure flow ({'ws close' if ws_close else 'REST 503'}) PASS", flush=True)
+
+
+def main() -> None:
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=[
+                "--use-fake-device-for-media-stream",
+                "--use-fake-ui-for-media-stream",
+                "--autoplay-policy=no-user-gesture-required",
+            ],
+        )
+        run_success_flow(browser, mobile=False)
+        run_success_flow(browser, mobile=True)
+        run_failure_flow(browser, ws_close=False)
+        run_failure_flow(browser, ws_close=True)
+        browser.close()
+    print("M3 REALTIME SMOKE PASSED", flush=True)
+
+
+if __name__ == "__main__":
+    main()
