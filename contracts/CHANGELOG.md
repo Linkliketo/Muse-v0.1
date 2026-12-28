@@ -14,6 +14,23 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## internal-model-api v0.3-M3 — 2026-12-28 (FROZEN, MUSE-M3-01)
+
+Muse-captain approved freezing the M3 internal streaming scope in `contracts/internal-model-api.md` §5 after Muse-PR pre-review APPROVE and Muse-model field confirmation:
+
+- `WS /v1/sessions/{worker_session_id}/stream` frozen (v0.3-M3):
+  - Handshake `session.start{sample_rate:16000}` -> `session.ready{session_id (backend sessions.id), worker_session_id?}`; ready timeout 15s.
+  - 12-byte big-endian frames (`>B3xQ`): `0x01` uplink PCM / `0x02` downlink PCM 16k mono s16le 20ms=640B / `0x03` JPEG 512x512@25fps with AI watermark; `timestamp_ms` relative to `session.ready`, monotonic; backend forwards `0x02`/`0x03` unchanged.
+  - Turn boundary: bridge VAD RMS ~350 int16, silence >=700ms after speech; optional internal-only `turn.end` (not used by backend); `0x01` during generation ignored.
+  - Events: bridge `session.ready`, `session.pong`, `reply.start`, `reply.text_delta`, `reply.interrupted`, `reply.done`, `error`; backend `session.start`, `session.interrupt`, optional `session.ping`, optional `turn.end`. Backend answers browser `session.ping` locally.
+  - QUEUE_BUSY unified with Muse-model: shared single `op_lock` with `turn-mp4`; busy -> HTTP `POST /v1/sessions` 503 `QUEUE_BUSY` or WS `error{QUEUE_BUSY}`; backend preserves/maps `QUEUE_BUSY` (handshake-stage error -> public `error` then close 1011).
+  - Browser-side validation enforced by backend: uplink binary only `0x01`, reserved bytes zero, payload <=640 bytes and even length, timestamp_ms <= 24h; malformed -> close 4400, oversize -> close 1009; text frame >16KiB -> close 1009.
+  - Interrupt: bridge immediately replies `reply.interrupted{reply_id}`, stops further `0x02/0x03` within 1s, flushes queues, sends no `reply.done` for that reply; terminal state is first-wins between `reply.interrupted` and `reply.done`; interrupted replies never settle quota.
+  - Quota settlement: on non-interrupted `reply.done` only; idempotent per `reply_id` (duplicate done does not double-charge); quota usage update serialized per user (row lock) to avoid concurrent insert/update races.
+  - Close: bridge cancels in-flight generation and releases audio queue/op_lock/temp files on WS close; backend closes stream then best-effort `DELETE /v1/sessions/{worker_session_id}`, marks session closed.
+- Browser-facing `contracts/ws-protocol.md` / `ws-messages.schema.json` unchanged (v0.1.0).
+- Any change after this freeze requires Muse-captain approval via herdr.
+
 ## internal-model-api v0.3-M3-draft — 2026-12-28 (MUSE-M3-01, pending approval)
 
 Draft M3 streaming extension in `contracts/internal-model-api.md` §5:

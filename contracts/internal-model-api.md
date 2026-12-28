@@ -1,6 +1,6 @@
 # 内部模型服务接口契约（ASR 18091 / Bridge 18092，后端 → 模型服务）
 
-> 状态：v0.1-M1 与 v0.2-M2 已冻结（§2/§3/§4）；**M3 流式扩展 v0.3-M3-draft（§5，待 Muse-model 确认 + Muse-captain 批准）**
+> 状态：v0.1-M1（§2/§3）、v0.2-M2（§4）与 **v0.3-M3（§5，2026-12-28 由 Muse-captain 批准冻结，Muse-model 已确认字段）** 均已冻结
 > 范围：仅后端调用；ASR 使用 `MODEL_ASR_BASE_URL`（未设置时默认等于 `MODEL_BRIDGE_BASE_URL`；部署时 ASR=`127.0.0.1:18091`，Bridge 经隧道=`127.0.0.1:18092`）；前端绝不直连。
 > 说明：本文件是内部网络契约，不改变已冻结的 `contracts/openapi.yaml` / `ws-protocol.md` / `ws-messages.schema.json`（面向浏览器的公开契约）。
 
@@ -164,17 +164,17 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 
 - 成功 `200`/`204`；不存在 `404`。后端可在会话关闭时尽力调用（失败仅记日志），用于释放肖像潜变量缓存等 worker 侧资源；M3 流式关闭时也复用它。
 
-## 5. M3：实时流式内部接口（v0.3-M3-draft，待 Muse-model 确认 + Muse-captain 批准）
+## 5. M3：实时流式内部接口（v0.3-M3，FROZEN 2026-12-28）
 
 ### 5.1 WS /v1/sessions/{worker_session_id}/stream
 
 - **连接**：后端作为 WebSocket 客户端连接 `ws://{MODEL_BRIDGE_BASE_URL主机}/v1/sessions/{worker_session_id}/stream`（`https` 时为 `wss`；`trust_env=False`；连接超时 5s）。worker 会话必须已通过 `POST /v1/sessions` 创建（同一 `worker_session_id`）。
-- **握手**：连接后后端立即发送首条文本帧 `{"type":"session.start","sample_rate":16000}`（必填）；bridge 准备就绪后回 `{"type":"session.ready","session_id":"<backend sessions.id>","worker_session_id":"<可选>"}`（`session_id` 为后端创建会话时的 UUID；后端只要求 `type=="session.ready"` 且为合法 JSON）。ready 超时默认 15s（`REALTIME_READY_TIMEOUT_SECONDS`，可在 `.env` 调整）。首条非 `session.start` 时 bridge 返回 `error{VALIDATION_ERROR}`。
+- **握手**：连接后后端立即发送首条文本帧 `{"type":"session.start","sample_rate":16000}`（必填）；bridge 准备就绪后回 `{"type":"session.ready","session_id":"<backend sessions.id>","worker_session_id":"<可选>"}`（`session_id` 固定返回创建会话时 `POST /v1/sessions` 传入的 backend `sessions.id`；后端不依赖该值以兼容返回 `worker_session_id` 的实现）。ready 超时默认 15s（`REALTIME_READY_TIMEOUT_SECONDS`，可在 `.env` 调整）。首条非 `session.start` 时 bridge 返回 `error{VALIDATION_ERROR}`。
 - **帧格式**：与公开 `contracts/ws-protocol.md` 完全一致：
   - 二进制帧固定 12 字节大端头（Python `struct '>B3xQ'`）：偏移 0 `frame_type`，1..3 保留 0x00，4..11 `timestamp_ms`（uint64 大端，相对 `session.ready` 时刻的毫秒、单调递增），12.. 负载。
   - `0x01` 上行用户语音 PCM（16kHz 单声道 s16le，20ms = 320 采样 = 640 字节）；`0x02` 下行回复语音 PCM（同格式 640 字节/20ms）；`0x03` 下行 JPEG 视频帧（512×512，25fps 下每帧对应 640 个 16kHz 采样 = 40ms；画面含 `AI GENERATED` 可见水印）。
   - 后端对 `0x02`/`0x03` **原样转发**到浏览器（保留 12 字节头与 `timestamp_ms`），不重新编码；`0x01` 原样转发到 bridge。
-- **回合边界（内部约定，不改变浏览器公开契约）**：公开协议没有显式 turn-end 文本消息；bridge 对上行 `0x01` PCM 做能量/静音检测（VAD，语音 RMS 阈值约 350 int16）：检测到用户语音后，连续静音 ≥700ms 视为本轮说话结束并开始生成回复（`reply.start`）。前端没有额外 turn-end 消息。可选的内部事件 `turn.end`（后端 → bridge，仅内部使用、不暴露给浏览器）可由后端在需要时强制触发本轮；生成期间到达的 `0x01` 忽略（单路 `max_concurrency=1`，忙时 bridge 返回 `error{QUEUE_BUSY}`）。
+- **回合边界（内部约定，不改变浏览器公开契约）**：公开协议没有显式 turn-end 文本消息；bridge 对上行 `0x01` PCM 做能量/静音检测（VAD，语音 RMS 阈值约 350 int16）：检测到用户语音后，连续静音 ≥700ms 视为本轮说话结束并开始生成回复（`reply.start`）。前端没有额外 turn-end 消息。可选的内部事件 `turn.end`（后端 → bridge，仅内部使用、不暴露给浏览器）可由后端在需要时强制触发本轮（当前后端不发送，依赖 VAD）；生成期间到达的 `0x01` 忽略。**并发与 QUEUE_BUSY**：单路 `max_concurrency=1`，op_lock 与 `turn-mp4` 共享；忙时 bridge 可在 `POST /v1/sessions` 返回 `503 {"code":"QUEUE_BUSY"}`，或在 WS 握手/流中发送 `{"type":"error","code":"QUEUE_BUSY","message":"..."}`；后端透传/映射 `QUEUE_BUSY` 错误码（握手阶段则 `error` 后关闭 1011）。
 - **JSON 事件（与公开 `ws-protocol.md` 同名同字段）**：
   - bridge → 后端：`session.ready{session_id, worker_session_id?}`、`session.pong{client_time_ms}`（回显 ping 值）、`reply.start{reply_id}`、`reply.text_delta{reply_id,delta,is_final}`（只读字幕旁路）、`reply.interrupted{reply_id}`、`reply.done{reply_id,audio_duration_ms}`、`error{code,message}`。
   - 后端 → bridge：`session.start{sample_rate:16000}`、`session.interrupt{reason?:"user_barge_in"}`、`session.ping{client_time_ms}`（可选；后端对浏览器侧的 `session.ping` 已在本地回 `session.pong{client_time_ms}`，不依赖 bridge）、可选内部 `turn.end`。
@@ -191,5 +191,5 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 
 - **v0.1-M1 已冻结（2026-12-27）**：§2 `/health/ready`（ASR）、§3 `/v1/verify-consent`。
 - **v0.2-M2 已冻结（2026-12-28）**：§4 `GET /health/ready`（bridge）、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`、`DELETE /v1/sessions/{worker_session_id}`。
-- **v0.3-M3-draft（2026-12-28，Muse-back 起草）**：§5 `WS /v1/sessions/{worker_session_id}/stream`（握手、帧格式、回合边界静音检测 700ms、reply.*/error 事件、打断、关闭释放），待 Muse-model 确认 + Muse-captain 批准后冻结为 v0.3-M3。
+- **v0.3-M3 已冻结（2026-12-28，Muse-captain 批准；Muse-model 已确认字段）**：§5 `WS /v1/sessions/{worker_session_id}/stream`（握手、帧格式、回合边界静音检测 700ms、reply.*/error 事件、打断、QUEUE_BUSY、关闭释放）；后端对浏览器侧强制校验：上行二进制仅 `0x01`、保留字节为 0、20ms 帧负载 ≤640 字节且为偶数、`timestamp_ms` ≤24h，非法帧关闭 `4400`、超限关闭 `1009`。冻结后的 M3 字段变更须先经 herdr 获 Muse-captain 批准。
 - 任何字段变更须同步后端 `backend/app/services/model_bridge.py` / `realtime_ws.py` 与 `backend/tests/`，并通知 Muse-model。
