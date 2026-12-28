@@ -56,7 +56,7 @@
 - [ ] `EMAIL_SENDER=smtp|stub`；smtp 用 `aiosmtplib` 异步发送（或 `asyncio.to_thread`），显式超时（如 10–15s），不阻塞事件循环；SSL/端口/用户名来自 `.env`；不在代码/日志/错误信息输出授权码或密码。
 - [ ] 发送失败：记录日志（不含凭据），验证码接口返回通用 `EMAIL_SEND_FAILED`（非 500/非堆栈）；审核发放 email 模式失败时事务回滚或明确失败状态（不得标记 approved 但未发信/不得吞错），错误对外通用。
 - [ ] 邮件模板含：4 位验证码 / 明文通行票、10 分钟有效说明（验证码）、非商业科研预览声明、发件人名称；非 HTML 注入（用户邮箱/姓名若进入模板需转义，header injection 校验 CRLF）；主题/正文 UTF-8。
-- [ ] SMTP 授权码/密码不入库：git 历史与当前跟踪文件不包含真实 `***REMOVED_SMTP_AUTH_CODE***`；不包含 `SMTP_AUTH_CODE=` 真值（仅 `.env.example` 占位符/空值）；`.env` 未被 git 跟踪；报告/测试/日志无泄漏（审查时用脚本只扫描不打印 secret）。
+- [ ] SMTP 授权码/密码不入库：git 历史与当前跟踪文件不包含真实 SMTP 授权码字面量；不包含 `SMTP_AUTH_CODE=` 真值（仅 `.env.example` 占位符/空值）；`.env` 未被 git 跟踪；报告/测试/日志无泄漏（审查时用脚本只扫描不打印 secret）。
 
 ### 2.4 数据库/命名/迁移
 - [ ] Alembic 新迁移在 MySQL 5.7.44 可 upgrade/downgrade/upgrade；新增表/列命名符合 Ch15.1（复数表、`id`、`<单数>_id`、`is_*`、`_at`、`*_type`、`status`、`pk_/fk_/uk_/ck_/idx_`）；应用层枚举/范围校验有测试；无 JSONB/gen_random_uuid/asyncpg。
@@ -103,7 +103,7 @@
 ## 5. 执行步骤（back `[DONE]` 后）
 
 1. 契约预审：读 v0.3.0-draft diff、OpenAPI 校验、逐项比对 §1 并回报 captain（先于实现）。
-2. 代码审查：git scope/密钥扫描（含 git 历史 SMTP 授权码模式 `***REMOVED_SMTP_AUTH_CODE***`，只查不打印）、静态扫描异步/编码/命名、人工走查验证码/申请/Fernet/SMTP/审计。
+2. 代码审查：git scope/密钥扫描（含 git 历史 SMTP 授权码真实授权码字面量模式，只查不打印）、静态扫描异步/编码/命名、人工走查验证码/申请/Fernet/SMTP/审计。
 3. 独立运行 backend pytest、alembic 状态、新增 M5 e2e（真实隧道 + stub）、M1/M4 e2e 回归。
 4. 前端 `tsc`/vitest/build/clean build + 390×844 冒烟（含 M5 新页面、页脚链接、浮雕/淡彩规范）+ 链接 href 校验。
 5. 写 `reviews/M5-review.md`（文件+位置+原因+严重级别+修改要求），通过 herdr 发 `[REVIEW]`；仅 `git add reviews tests/e2e` 提交。
