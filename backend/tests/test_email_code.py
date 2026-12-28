@@ -42,8 +42,25 @@ async def test_email_code_send_register_and_single_use(api_client: httpx.AsyncCl
     message = _sender(api_client).messages_to(email)[0]
     code = _sender(api_client).latest_code(email)
     assert len(code) == 4 and 1000 <= int(code) <= 9999
+    assert message["subject"] == f"Sentiluna Muse 邮箱验证码：{code}"
     assert "Non-commercial research preview" in message["body"]
     assert "non-commercial" in message["body"].lower()
+    assert "用于注册 Sentiluna Muse" in message["body"]
+    assert "CUG刘袁缘课题组" in message["body"]
+    assert "link@cug.edu.cn" in message["body"]
+    html = message["html_body"]
+    assert html
+    assert f"font-size:40px" in html and "letter-spacing:0.3em" in html
+    assert code in html
+    assert "用于注册 Sentiluna Muse" in html
+    assert "10 分钟内有效" in html and "仅可使用一次" in html and "请勿转发" in html
+    assert "Sentiluna · Muse" in html
+    assert "#FCE5EF" in html and "#E4EEFF" in html
+    assert "CUG刘袁缘课题组" in html
+    assert "mailto:link@cug.edu.cn" in html
+    assert "非商业科研预览" in html
+    assert "<script" not in html.lower() and "<img" not in html.lower()
+    assert "http://" not in html and "https://" not in html
     assert code not in str(data)
 
     # Redis stores only a keyed HMAC hash, never the plaintext code.
@@ -241,6 +258,11 @@ async def test_password_reset_flow_revokes_all_refresh_sessions(
     )
     assert request.status_code == 200
     code = _sender(api_client).latest_code("reset-flow@example.com")
+    reset_mail = _sender(api_client).messages_to("reset-flow@example.com")[-1]
+    assert reset_mail["subject"] == f"Sentiluna Muse 邮箱验证码：{code}"
+    assert "用于重置密码" in reset_mail["body"]
+    assert "用于重置密码" in reset_mail["html_body"]
+    assert reset_mail["html_body"]
 
     wrong = await api_client.post(
         "/api/v1/auth/password-reset/confirm",

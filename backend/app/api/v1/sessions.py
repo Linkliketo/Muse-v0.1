@@ -19,7 +19,7 @@ from app.core.errors import AppError, ErrorCode, envelope
 from app.models.entities import User
 from app.schemas.session import SessionCreateRequest
 from app.services.model_bridge import ModelBridgeClient
-from app.services.session_service import create_session
+from app.services.session_service import create_session, get_owned_session
 from app.services.storage import StorageService
 from app.services.turn_service import process_turn_mp4
 from app.services.uploads import detect_audio_type, read_upload_limited
@@ -51,6 +51,8 @@ async def turn_mp4(
     storage: StorageService = Depends(get_storage),
     bridge: ModelBridgeClient = Depends(get_model_bridge),
 ) -> dict:
+    # Authorization first: non-owners always get 404 before reading the upload.
+    await get_owned_session(db, user, str(id))
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
     audio_data = await read_upload_limited(audio_file, max_bytes)
     audio_type = detect_audio_type(audio_data, allow_webm=True)

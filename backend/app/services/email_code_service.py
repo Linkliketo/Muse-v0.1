@@ -134,9 +134,11 @@ async def send_email_code(
         logger.warning("email code store failed (redis error: %s)", type(exc).__name__)
         raise _service_unavailable() from exc
 
-    subject, body = build_verification_email(code=code, purpose=purpose)
+    subject, body, html_body = build_verification_email(code=code, purpose=purpose)
     try:
-        await sender.send(to=normalized, subject=subject, body=body)
+        await sender.send(
+            to=normalized, subject=subject, body=body, html_body=html_body
+        )
     except Exception as exc:  # noqa: BLE001 - never leak sender details
         logger.warning("verification email send failed: %s", type(exc).__name__)
         try:

@@ -30,11 +30,20 @@ class RecordingEmailSender:
         self.fail_next = False
         self.fail_always = False
 
-    async def send(self, *, to: str, subject: str, body: str) -> None:
+    async def send(
+        self, *, to: str, subject: str, body: str, html_body: str | None = None
+    ) -> None:
         if self.fail_always or self.fail_next:
             self.fail_next = False
             raise EmailSendError("simulated delivery failure")
-        self.messages.append({"to": to.lower(), "subject": subject, "body": body})
+        self.messages.append(
+            {
+                "to": to.lower(),
+                "subject": subject,
+                "body": body,
+                "html_body": html_body,
+            }
+        )
 
     def messages_to(self, email: str) -> list[dict[str, str]]:
         return [m for m in self.messages if m["to"] == email.strip().lower()]

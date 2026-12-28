@@ -92,3 +92,16 @@ M5 新增测试（`tests/test_email_code.py`、`tests/test_email_sender.py`、`t
 - 修改 `backend/` 与 `contracts/`（冻结 commit `86c2119`）；未改 `frontend/`、`gpu_workers/`、`infra/`、`docs/`、根配置与根 `.env`。
 - 未提交 `.env`/`.venv`/上传文件/真实密码或密钥；真实 SMTP 授权码未出现在任何代码、测试、报告或 CHANGELOG 中（仅测试占位符）。
 - 与 M2-02 实现同批提交（共享 backend 文件）；两者契约 commit 各自独立（M2 `37a916c`、M5 `86c2119`）。
+
+
+## 8. P0-UX 验证码邮件改版（MUSE-M5-04）
+
+- **标题固定格式**：注册与找回密码验证码邮件 Subject 均为 `Sentiluna Muse 邮箱验证码：{4位码}`。
+- **用途说明**：正文明确用途（注册：「用于注册 Sentiluna Muse」；找回密码：「用于重置密码」），中英双语并列，便于不同语言用户阅读。
+- **HTML + 纯文本 fallback**：`SmtpEmailSender` 使用 `EmailMessage.set_content(text)` + `add_alternative(html, subtype="html")` 生成 `multipart/alternative`；HTML 采用 QQ 邮箱兼容的 `table` 布局 + 内联 CSS，不含外部图片/字体/脚本或外链资源。
+  - 品牌头 `Sentiluna · Muse`，淡彩卡片底色 `#FCE5EF`（品牌头）/`#E4EEFF`（验证码区），墨色文字（`#1F2430`/`#141A26`，对比度 > 4.5:1）。
+  - 4 位验证码使用 40px 等宽字体（Consolas / Courier New / monospace）并设置 `letter-spacing:0.3em`，居中醒目。
+  - 提示「10 分钟内有效 · 仅可使用一次 · 请勿转发」（附英文提示）与「Sentiluna 非商业科研预览 · Non-commercial research preview」、`CUG刘袁缘课题组 · 中国地质大学` 署名；页脚联系邮箱 `link@cug.edu.cn`（`mailto:` 链接）。
+- 纯文本 fallback 同步更新标题、用途、提示、非商业声明、课题组署名与联系邮箱。
+- `EmailSender` 协议增加可选 `html_body` 参数（stub/失败/录制 sender 同步适配；通行票发放邮件继续使用纯文本）；`StubEmailSender` 仍只记录收件人/主题，日志不输出正文、验证码或凭据。
+- 测试：`tests/test_email_sender.py` 与 `tests/test_email_code.py` 增加标题/HTML/纯文本/QQ 兼容（无 script/img/外链）/multipart/alternative 断言；全量 `pytest` 通过（140 passed）。未包含任何真实 SMTP 授权码。
