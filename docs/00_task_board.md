@@ -82,7 +82,7 @@
 
 | 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| MUSE-M3-01 | Muse-back | 公开 WS `/ws/v1/sessions/{id}`、bridge 内部流转发、打断透传、清理、配额结算 | P0 | docs/tasks/M3-01-back.md | TODO |
-| MUSE-M3-02 | Muse-front | 实时模式麦克风推流、Web Audio + canvas 音画同步、打断、字幕只读、降级回退 turn_mp4 | P0 | docs/tasks/M3-02-front.md | TODO |
-| MUSE-M3-03 | Muse-model | bridge 内部 WS 流（0x02/0x03 帧、静音判停、打断）、水印、延迟实测 | P0 | docs/tasks/M3-03-model.md | TODO |
-| MUSE-M3-04 | Muse-PR | M3 审查与端到端实时流测试 | P0 | docs/tasks/M3-04-pr.md | TODO |
+| MUSE-M3-01 | Muse-back | 公开 WS、bridge 转发、打断、清理、配额结算 | P0 | docs/tasks/M3-01-back.md | DONE（M3 通过，56912f3） |
+| MUSE-M3-02 | Muse-front | 实时模式麦克风推流、音画同步、打断、降级回退 | P0 | docs/tasks/M3-02-front.md | DONE（M3 通过，fb1eace/360bf08） |
+| MUSE-M3-03 | Muse-model | bridge 内部 WS 流、VAD、打断、水印、延迟实测 | P0 | docs/tasks/M3-03-model.md | DONE（M3 通过，b011acf） |
+| MUSE-M3-04 | Muse-PR | M3 审查与端到端实时流测试 | P0 | docs/tasks/M3-04-pr.md | DONE（M3 APPROVE，ba6b8e0） |
