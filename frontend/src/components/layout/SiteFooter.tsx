@@ -51,7 +51,7 @@ export function SiteFooter() {
             <Link to="/#series" className="inline-flex min-h-11 items-center text-fg-secondary transition-colors hover:text-fg">
               {t('home.footerExplore')}
             </Link>
-            <Link to="/muse" className="inline-flex min-h-11 items-center text-fg-secondary transition-colors hover:text-fg">
+            <Link to="/studio/muse" className="inline-flex min-h-11 items-center text-fg-secondary transition-colors hover:text-fg">
               {t('home.footerStudio')}
             </Link>
             <Link to="/redeem" className="inline-flex min-h-11 items-center text-fg-secondary transition-colors hover:text-fg">
@@ -80,7 +80,7 @@ export function SiteFooter() {
       <div className="border-t border-hairline">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-1 px-4 py-5 text-xs text-fg-tertiary sm:flex-row sm:items-center sm:justify-between md:px-6">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-            <span>Sentiluna · Muse-v0.1 · {t('common.nonCommercialShort')}</span>
+            <span>Sentiluna · {t('common.nonCommercialShort')}</span>
             <span className="chip chip-tint-pink">{t('home.footerAttribution')}</span>
           </span>
           <span>{locale === 'zh-CN' ? '中国地质大学（CUG）课题组' : 'China University of Geosciences (CUG) research group'}</span>

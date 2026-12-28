@@ -96,7 +96,7 @@ export function SiteHeader() {
             <Link to="/#series" className={navLinkClass()} aria-current={currentPath === '/' ? 'page' : undefined}>
               {seriesLabel}
             </Link>
-            <Link to="/muse" className={navLinkClass()} aria-current={currentPath.startsWith('/muse') ? 'page' : undefined}>
+            <Link to="/studio/muse" className={navLinkClass()} aria-current={currentPath.startsWith('/studio') || currentPath.startsWith('/muse') ? 'page' : undefined}>
               {t('nav.studio')}
             </Link>
             <Link to="/redeem" className={navLinkClass()} aria-current={currentPath.startsWith('/redeem') ? 'page' : undefined}>
@@ -214,7 +214,7 @@ export function SiteHeader() {
               {seriesLabel}
             </Link>
             <Link
-              to="/muse"
+              to="/studio/muse"
               onClick={() => setMobileOpen(false)}
               className="soft-tab flex min-h-12 items-center rounded-xl px-3 text-[15px]"
             >

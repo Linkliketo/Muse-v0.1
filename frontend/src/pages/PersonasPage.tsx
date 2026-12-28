@@ -296,7 +296,7 @@ function PersonaCard({
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         {verified ? (
-          <Link to={`/muse?persona=${encodeURIComponent(profile.id)}`} className="btn btn-primary btn-sm">
+          <Link to={`/studio/muse?persona=${encodeURIComponent(profile.id)}`} className="btn btn-primary btn-sm">
             {t('personas.toStudio')}
           </Link>
         ) : (

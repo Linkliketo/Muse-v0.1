@@ -57,6 +57,11 @@
   --emboss-ink-inset-shadow: inset 4px 4px 10px rgba(0, 0, 0, 0.38), inset -3px -3px 8px rgba(255, 255, 255, 0.12);
   --emboss-screen-shadow: inset 4px 4px 12px rgba(0, 0, 0, 0.35), inset -2px -2px 8px rgba(255, 255, 255, 0.05), 0 8px 20px rgba(0, 0, 0, 0.16);
   --emboss-focus-ring: 0 0 0 3px var(--emboss-ring), 0 0 0 8px var(--emboss-ring-soft);
+  --emboss-hover-brightness: 1.03;
+  --emboss-hover-sheen: rgba(255, 255, 255, 0.05);
+  --emboss-water-1: rgba(255, 255, 255, 0.34);
+  --emboss-water-2: rgba(255, 255, 255, 0.22);
+  --emboss-water-3: rgba(255, 255, 255, 0.14);
 
   --app-height: 100dvh;
 }
@@ -90,6 +95,11 @@
   --emboss-shadow-light: rgba(255, 255, 255, 0.06);
   --emboss-ring: rgba(238, 241, 248, 0.24);
   --emboss-ring-soft: rgba(238, 241, 248, 0.10);
+  --emboss-hover-brightness: 1.04;
+  --emboss-hover-sheen: rgba(255, 255, 255, 0.035);
+  --emboss-water-1: rgba(255, 255, 255, 0.20);
+  --emboss-water-2: rgba(255, 255, 255, 0.13);
+  --emboss-water-3: rgba(255, 255, 255, 0.08);
 
   --emboss-raised-bg: linear-gradient(145deg, #1e2540 0%, #1a2037 100%);
   --emboss-raised-hover-bg: linear-gradient(145deg, #222a47 0%, #1e2540 100%);
@@ -213,11 +223,6 @@
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   touch-action: manipulation;
-  transition:
-    transform 140ms ease,
-    box-shadow 140ms ease,
-    background-color 140ms ease,
-    color 140ms ease;
 }
 
 /* §8 flat containers: cards, panels, modal shells and wrappers never carry emboss. */
@@ -276,36 +281,39 @@
 }
 
 /* ---------------------------------------------------------------------------
-   §8.2 touch/narrow base rules (any of hover:none / pointer:coarse / <=767px):
-   clickable controls default flat; press/selected goes directly to a slight raised state
-   (120-160ms), never an inset. Desktop media query below restores raised -> hover -> inset.
+   §9 unified two-state controls (raised / inset) for desktop and touch.
+   Raised = default / unselected / released; inset = pressed / selected.
+   Shape switches instantly (§9); no translate/scale or hover shape changes.
    Inputs (.field) keep their recessed material at all widths.
    --------------------------------------------------------------------------- */
 .soft-raised {
-  background: var(--emboss-flat-bg);
-  box-shadow: none;
+  background: var(--emboss-raised-bg);
+  box-shadow: var(--emboss-raised-shadow);
   color: var(--text-primary);
 }
 .soft-raised:active:not(:disabled):not([aria-disabled="true"]),
 .soft-raised[aria-pressed="true"],
 .soft-raised[aria-selected="true"] {
-  background: var(--emboss-raised-bg);
-  box-shadow: var(--emboss-raised-shadow);
+  background: var(--emboss-inset-bg);
+  box-shadow: var(--emboss-inset-shadow);
   color: var(--text-primary);
-  transition-duration: 140ms;
 }
 .soft-raised:disabled,
 .soft-raised[aria-disabled="true"] {
   opacity: 0.55;
   background: var(--emboss-flat-bg);
-  box-shadow: none;
+  box-shadow: var(--emboss-disabled-shadow);
   color: var(--text-secondary);
 }
 .soft-raised:focus-visible {
   box-shadow: var(--emboss-focus-ring), var(--emboss-raised-shadow);
 }
+.soft-raised[aria-pressed="true"]:focus-visible,
+.soft-raised[aria-selected="true"]:focus-visible {
+  box-shadow: var(--emboss-focus-ring), var(--emboss-inset-shadow);
+}
 
-/* Tabs: unselected flat plain text + series dot; selected / touched item slightly raised. */
+/* Tabs / segmented controls: each item is raised; selected current item is inset. */
 .soft-tab-slot {
   /* Legacy flat group wrapper; markup should omit this class (no recessed outer trough). */
   background: transparent;
@@ -314,62 +322,70 @@
 }
 .soft-tab {
   border: 0 !important;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-secondary);
+  background: var(--emboss-raised-bg);
+  box-shadow: var(--emboss-chip-shadow);
+  color: var(--text-primary);
   touch-action: manipulation;
-  transition:
-    transform 140ms ease,
-    box-shadow 140ms ease,
-    background-color 140ms ease,
-    color 140ms ease;
 }
 .soft-tab:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+  background: var(--emboss-flat-bg);
+  box-shadow: var(--emboss-disabled-shadow);
+  color: var(--text-secondary);
 }
 .soft-tab[aria-selected="true"],
 .soft-tab[aria-pressed="true"],
 .soft-tab[aria-current="page"],
-.soft-tab[aria-current="true"] {
-  background: var(--emboss-raised-bg);
-  box-shadow: var(--emboss-chip-shadow);
-  color: var(--text-primary);
-}
+.soft-tab[aria-current="true"],
 .soft-tab:active:not(:disabled) {
-  background: var(--emboss-raised-bg);
-  box-shadow: var(--emboss-chip-shadow);
+  background: var(--emboss-inset-bg);
+  box-shadow: var(--emboss-inset-shadow);
   color: var(--text-primary);
-  transition-duration: 140ms;
 }
 .soft-tab:focus-visible {
   box-shadow: var(--emboss-focus-ring), var(--emboss-chip-shadow);
 }
+.soft-tab[aria-selected="true"]:focus-visible,
+.soft-tab[aria-pressed="true"]:focus-visible,
+.soft-tab[aria-current="page"]:focus-visible,
+.soft-tab[aria-current="true"]:focus-visible,
+.soft-tab:active:not(:disabled):focus-visible {
+  box-shadow: var(--emboss-focus-ring), var(--emboss-inset-shadow);
+}
 
-/* Selection chips / options: flat default on touch; pressed/selected slightly raised (never inset). */
+/* Options / choice buttons: raised default; pressed or selected stays inset. */
 .soft-choice {
-  background: var(--emboss-flat-bg);
-  box-shadow: none;
-  color: var(--text-secondary);
+  background: var(--emboss-raised-bg);
+  box-shadow: var(--emboss-chip-shadow);
+  color: var(--text-primary);
 }
 .soft-choice:active:not(:disabled),
 .soft-choice[aria-pressed="true"],
 .soft-choice[aria-checked="true"],
 .soft-choice[aria-selected="true"] {
-  background: var(--emboss-raised-bg);
-  box-shadow: var(--emboss-chip-shadow);
+  background: var(--emboss-inset-bg);
+  box-shadow: var(--emboss-inset-shadow);
   color: var(--text-primary);
-  transition-duration: 140ms;
 }
 .soft-choice:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+  background: var(--emboss-flat-bg);
+  box-shadow: var(--emboss-disabled-shadow);
+  color: var(--text-secondary);
 }
 .soft-choice:focus-visible {
   box-shadow: var(--emboss-focus-ring), var(--emboss-chip-shadow);
 }
+.soft-choice:active:not(:disabled):focus-visible,
+.soft-choice[aria-pressed="true"]:focus-visible,
+.soft-choice[aria-checked="true"]:focus-visible,
+.soft-choice[aria-selected="true"]:focus-visible {
+  box-shadow: var(--emboss-focus-ring), var(--emboss-inset-shadow);
+}
 
-/* Switches: recessed track + raised thumb; touch press keeps the thumb raised. */
+/* Switches: recessed track + raised thumb; checked/active state is inset. */
 .soft-switch {
   border: 0 !important;
   background: transparent;
@@ -385,9 +401,6 @@
   background: var(--emboss-inset-bg);
   box-shadow: var(--emboss-inset-shadow);
   border: 0 !important;
-  transition:
-    background-color 140ms ease,
-    box-shadow 140ms ease;
 }
 .soft-switch[aria-checked="true"] .soft-switch-track {
   background: var(--emboss-ink-bg);
@@ -400,18 +413,14 @@
   border-radius: 9999px;
   background: var(--emboss-raised-bg);
   box-shadow: var(--emboss-chip-shadow);
-  transition:
-    transform 140ms ease,
-    box-shadow 140ms ease,
-    background-color 140ms ease;
 }
 .soft-switch[aria-checked="true"] .soft-switch-thumb {
   transform: translateX(20px);
   background: var(--emboss-ink-fg);
+  box-shadow: var(--emboss-inset-shadow);
 }
 .soft-switch:active:not(:disabled) .soft-switch-thumb {
-  box-shadow: var(--emboss-chip-shadow);
-  transition-duration: 140ms;
+  box-shadow: var(--emboss-inset-shadow);
 }
 .soft-switch:disabled {
   opacity: 0.45;
@@ -421,7 +430,7 @@
   box-shadow: var(--emboss-focus-ring);
 }
 
-/* Native checkbox styled as recessed well + raised check dot. */
+/* Native checkbox: recessed well; checked/active inset deep. */
 .soft-checkbox {
   appearance: none;
   -webkit-appearance: none;
@@ -433,12 +442,10 @@
   background: var(--emboss-inset-bg);
   box-shadow: var(--emboss-inset-shadow);
   cursor: pointer;
-  transition:
-    box-shadow 140ms ease,
-    background-color 140ms ease;
 }
 .soft-checkbox:checked {
   background-image: radial-gradient(circle at 42% 38%, #ffffff 0 6%, var(--text-primary) 32%, var(--text-primary) 52%, transparent 58%);
+  box-shadow: var(--emboss-inset-deep-shadow);
 }
 .soft-checkbox:disabled {
   opacity: 0.5;
@@ -449,7 +456,8 @@
 }
 
 /* ---------------------------------------------------------------------------
-   Buttons — ink/white pills. Touch base: flat -> raised on press.
+   Buttons — two states only (§9): raised default -> inset while pressed/selected.
+   No hover lift/shape change; §10 only adds brightness + slow water-light sheen.
    --------------------------------------------------------------------------- */
 .btn {
   display: inline-flex;
@@ -460,9 +468,9 @@
   padding: 0.625rem 1.25rem;
   border-radius: 9999px;
   border: 0 !important;
-  background: var(--emboss-flat-bg);
+  background: var(--emboss-raised-bg);
   color: var(--text-primary);
-  box-shadow: none;
+  box-shadow: var(--emboss-raised-shadow);
   font-size: 14px;
   font-weight: 500;
   line-height: 1.2;
@@ -472,62 +480,66 @@
   touch-action: manipulation;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-  transition:
-    transform 140ms ease,
-    box-shadow 140ms ease,
-    background-color 140ms ease,
-    color 140ms ease,
-    opacity 140ms ease;
+  transition: filter 160ms ease;
 }
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-  transform: none;
   background: var(--emboss-flat-bg);
-  box-shadow: none;
+  box-shadow: var(--emboss-disabled-shadow);
   color: var(--text-secondary);
 }
 .btn:active:not(:disabled) {
-  transform: none;
-  background: var(--emboss-raised-bg);
-  box-shadow: var(--emboss-raised-shadow);
-  transition-duration: 140ms;
+  background: var(--emboss-inset-bg);
+  box-shadow: var(--emboss-inset-shadow);
+  color: var(--text-primary);
 }
 .btn:focus-visible {
   box-shadow: var(--emboss-focus-ring), var(--emboss-raised-shadow);
 }
+.btn:active:not(:disabled):focus-visible {
+  box-shadow: var(--emboss-focus-ring), var(--emboss-inset-shadow);
+}
 .btn-primary {
   background: var(--emboss-ink-bg);
   color: var(--emboss-ink-fg);
+  box-shadow: var(--emboss-raised-shadow);
 }
 .btn-primary:active:not(:disabled) {
   background: var(--emboss-ink-bg);
-  box-shadow: var(--emboss-raised-shadow);
+  box-shadow: var(--emboss-ink-inset-shadow);
   color: var(--emboss-ink-fg);
 }
 .btn-primary:disabled {
   background: var(--emboss-flat-bg);
   color: var(--text-secondary);
-  box-shadow: none;
+  box-shadow: var(--emboss-disabled-shadow);
 }
-.btn-primary.is-recording {
+.btn-primary.is-recording,
+.btn-primary.is-recording:active:not(:disabled) {
+  background: var(--emboss-inset-bg);
+  color: var(--text-primary);
+  box-shadow: var(--emboss-inset-shadow);
+}
+.btn-secondary {
   background: var(--emboss-raised-bg);
   color: var(--text-primary);
   box-shadow: var(--emboss-raised-shadow);
 }
-.btn-secondary {
-  background: var(--emboss-flat-bg);
-  color: var(--text-primary);
-}
 .btn-ghost {
-  background: var(--emboss-flat-bg);
+  background: var(--emboss-raised-bg);
   color: var(--text-secondary);
-  box-shadow: none;
+  box-shadow: var(--emboss-chip-shadow);
+}
+.btn-ghost:active:not(:disabled) {
+  background: var(--emboss-inset-bg);
+  box-shadow: var(--emboss-inset-shadow);
+  color: var(--text-primary);
 }
 .btn-danger {
-  background: var(--emboss-flat-bg);
+  background: var(--emboss-raised-bg);
   color: var(--text-primary);
-  box-shadow: none;
+  box-shadow: var(--emboss-raised-shadow);
 }
 .btn-sm {
   min-height: 40px;
@@ -552,150 +564,6 @@
   }
   .btn-sm {
     min-height: 36px;
-  }
-}
-
-/* ---------------------------------------------------------------------------
-   §8.2 desktop only (mouse + hover + width >= 768):
-   default raised -> hover slight lift -> press smooth inset -> release raised.
-   --------------------------------------------------------------------------- */
-@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
-  .soft-raised,
-  .btn {
-    background: var(--emboss-raised-bg);
-    box-shadow: var(--emboss-raised-shadow);
-    transition:
-      transform 200ms var(--ease-sentiluna),
-      box-shadow 200ms var(--ease-sentiluna),
-      background-color 200ms var(--ease-sentiluna),
-      color 180ms ease;
-  }
-  .btn-primary {
-    background: var(--emboss-ink-bg);
-    color: var(--emboss-ink-fg);
-  }
-  .btn-secondary,
-  .btn-danger {
-    background: var(--emboss-raised-bg);
-    color: var(--text-primary);
-    box-shadow: var(--emboss-raised-shadow);
-  }
-  .btn-ghost {
-    background: var(--emboss-flat-bg);
-    color: var(--text-secondary);
-    box-shadow: var(--emboss-chip-shadow);
-  }
-  .btn:disabled {
-    opacity: 0.5;
-    background: var(--emboss-flat-bg);
-    box-shadow: var(--emboss-disabled-shadow);
-    color: var(--text-secondary);
-  }
-  .btn-primary:disabled {
-    background: var(--emboss-flat-bg);
-    color: var(--text-secondary);
-    box-shadow: var(--emboss-disabled-shadow);
-  }
-
-  .soft-raised:hover:not(:disabled):not(:active):not([aria-disabled="true"]) {
-    transform: translateY(-1px);
-    background: var(--emboss-raised-hover-bg);
-    box-shadow: var(--emboss-raised-hover-shadow);
-  }
-  .soft-raised:active:not(:disabled):not([aria-disabled="true"]) {
-    transform: translateY(0);
-    background: var(--emboss-inset-bg);
-    box-shadow: var(--emboss-inset-shadow);
-    transition-duration: 80ms;
-  }
-
-  .soft-tab {
-    transition:
-      transform 200ms var(--ease-sentiluna),
-      box-shadow 200ms var(--ease-sentiluna),
-      background-color 200ms var(--ease-sentiluna),
-      color 160ms ease;
-  }
-  .soft-tab:hover:not(:disabled):not(:active):not([aria-selected="true"]):not([aria-pressed="true"]):not([aria-current="page"]):not([aria-current="true"]) {
-    transform: translateY(-1px);
-    color: var(--text-primary);
-    background: var(--emboss-raised-bg);
-    box-shadow: var(--emboss-chip-shadow);
-  }
-  .soft-tab:active:not(:disabled) {
-    transform: translateY(0);
-    background: var(--emboss-inset-bg);
-    box-shadow: var(--emboss-inset-shadow);
-    color: var(--text-primary);
-    transition-duration: 80ms;
-  }
-
-  .soft-choice {
-    background: var(--emboss-raised-bg);
-    box-shadow: var(--emboss-chip-shadow);
-    color: var(--text-primary);
-    transition:
-      transform 200ms var(--ease-sentiluna),
-      box-shadow 200ms var(--ease-sentiluna),
-      background-color 200ms var(--ease-sentiluna),
-      color 160ms ease;
-  }
-  .soft-choice:hover:not(:disabled):not(:active):not([aria-pressed="true"]):not([aria-checked="true"]):not([aria-selected="true"]) {
-    transform: translateY(-1px);
-    color: var(--text-primary);
-    background: var(--emboss-raised-hover-bg);
-    box-shadow: var(--emboss-raised-hover-shadow);
-  }
-  .soft-choice:active:not(:disabled) {
-    transform: translateY(0);
-    background: var(--emboss-inset-bg);
-    box-shadow: var(--emboss-inset-shadow);
-    color: var(--text-primary);
-    transition-duration: 80ms;
-  }
-
-  .btn:hover:not(:disabled):not(:active) {
-    transform: translateY(-1px);
-    background: var(--emboss-raised-hover-bg);
-    box-shadow: var(--emboss-raised-hover-shadow);
-  }
-  .btn-primary:hover:not(:disabled):not(:active) {
-    background: var(--emboss-ink-hover-bg);
-    color: var(--emboss-ink-fg);
-  }
-  .btn-ghost:hover:not(:disabled),
-  .btn-secondary:hover:not(:disabled),
-  .btn-danger:hover:not(:disabled) {
-    color: var(--text-primary);
-  }
-  .btn:active:not(:disabled) {
-    transform: translateY(0);
-    background: var(--emboss-inset-bg);
-    box-shadow: var(--emboss-inset-shadow);
-    transition-duration: 80ms;
-  }
-  .btn-primary:active:not(:disabled) {
-    background: var(--emboss-ink-bg);
-    box-shadow: var(--emboss-ink-inset-shadow);
-    color: var(--emboss-ink-fg);
-  }
-  .btn-primary.is-recording,
-  .btn-primary.is-recording:active:not(:disabled) {
-    background: var(--emboss-inset-bg);
-    color: var(--text-primary);
-    box-shadow: var(--emboss-inset-shadow);
-  }
-
-  .soft-switch-track,
-  .soft-switch-thumb {
-    transition-duration: 200ms;
-  }
-  .soft-switch:active:not(:disabled) .soft-switch-thumb {
-    box-shadow: var(--emboss-inset-shadow);
-    transition-duration: 80ms;
-  }
-  .soft-checkbox {
-    transition-duration: 180ms;
   }
 }
 
@@ -876,44 +744,97 @@ select.field:focus-visible {
 button.chip,
 a.chip {
   touch-action: manipulation;
-  box-shadow: none;
-  transition:
-    transform 140ms ease,
-    box-shadow 140ms ease,
-    background-color 140ms ease;
-}
-button.chip:active:not(:disabled),
-a.chip:active {
   background: var(--emboss-raised-bg);
   box-shadow: var(--emboss-chip-shadow);
   color: var(--text-primary);
-  transition-duration: 140ms;
+  transition: filter 160ms ease;
+}
+button.chip:active:not(:disabled),
+a.chip:active {
+  background: var(--emboss-inset-bg);
+  box-shadow: var(--emboss-inset-shadow);
+  color: var(--text-primary);
 }
 button.chip:focus-visible,
 a.chip:focus-visible {
   box-shadow: var(--emboss-focus-ring), var(--emboss-chip-shadow);
 }
-@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
-  button.chip,
-  a.chip {
-    box-shadow: var(--emboss-chip-shadow);
-    transition:
-      transform 200ms var(--ease-sentiluna),
-      box-shadow 200ms var(--ease-sentiluna),
-      background-color 200ms var(--ease-sentiluna);
+button.chip:active:not(:disabled):focus-visible,
+a.chip:active:focus-visible {
+  box-shadow: var(--emboss-focus-ring), var(--emboss-inset-shadow);
+}
+
+/* ---------------------------------------------------------------------------
+   §10 Hover light enhancement: only on mouse devices (hover:hover + pointer:fine).
+   Shape stays identical (no translate/scale, no stronger shape shadow).
+   - surface brightens ~3-4% and gets a faint white sheen;
+   - 3 low-contrast radial light spots drift slowly (4.2s, 6-12px) behind content;
+   - never on touch devices; reduced-motion keeps brightness/sheen without drift.
+   --------------------------------------------------------------------------- */
+:is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip) {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+:is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip)::before {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(circle at 20% 26%, var(--emboss-water-1) 0%, transparent 22%),
+    radial-gradient(circle at 78% 64%, var(--emboss-water-2) 0%, transparent 20%),
+    radial-gradient(circle at 46% 82%, var(--emboss-water-3) 0%, transparent 18%);
+  background-repeat: no-repeat;
+  background-size: 55% 55%, 45% 45%, 50% 50%;
+  background-position: 0% 0%, 100% 100%, 50% 50%;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 160ms ease;
+}
+:is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: var(--emboss-hover-sheen);
+  transition: opacity 160ms ease;
+}
+@keyframes emboss-water-drift {
+  0% { transform: translate3d(-4px, 3px, 0) scale(1); }
+  50% { transform: translate3d(5px, -4px, 0) scale(1.02); }
+  100% { transform: translate3d(-3px, 3px, 0) scale(1); }
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.btn:not(:disabled):not([aria-disabled="true"]):not(:active),
+       .soft-raised:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]),
+       .soft-tab:not(:disabled):not(:active):not([aria-selected="true"]):not([aria-pressed="true"]):not([aria-current="page"]):not([aria-current="true"]),
+       .soft-choice:not(:disabled):not(:active):not([aria-pressed="true"]):not([aria-checked="true"]):not([aria-selected="true"]),
+       button.chip:not(:disabled):not(:active),
+       a.chip:not(:active)):hover {
+    filter: brightness(var(--emboss-hover-brightness));
   }
-  button.chip:hover:not(:disabled):not(:active),
-  a.chip:hover:not(:active) {
-    transform: translateY(-1px);
-    box-shadow: var(--emboss-raised-hover-shadow);
+  :is(.btn:not(:disabled):not([aria-disabled="true"]):not(:active),
+       .soft-raised:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]),
+       .soft-tab:not(:disabled):not(:active):not([aria-selected="true"]):not([aria-pressed="true"]):not([aria-current="page"]):not([aria-current="true"]),
+       .soft-choice:not(:disabled):not(:active):not([aria-pressed="true"]):not([aria-checked="true"]):not([aria-selected="true"]),
+       button.chip:not(:disabled):not(:active),
+       a.chip:not(:active)):hover::after {
+    opacity: 1;
   }
-  button.chip:active:not(:disabled),
-  a.chip:active {
-    transform: translateY(0);
-    background: var(--emboss-inset-bg);
-    box-shadow: var(--emboss-inset-shadow);
-    color: var(--text-primary);
-    transition-duration: 80ms;
+  :is(.btn:not(:disabled):not([aria-disabled="true"]):not(:active),
+       .soft-raised:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]),
+       .soft-tab:not(:disabled):not(:active):not([aria-selected="true"]):not([aria-pressed="true"]):not([aria-current="page"]):not([aria-current="true"]),
+       .soft-choice:not(:disabled):not(:active):not([aria-pressed="true"]):not([aria-checked="true"]):not([aria-selected="true"]),
+       button.chip:not(:disabled):not(:active),
+       a.chip:not(:active)):hover::before {
+    opacity: 1;
+    animation: emboss-water-drift 4.2s ease-in-out infinite;
   }
 }
 
@@ -1290,14 +1211,17 @@ input[type="range"] {
   .orb-body {
     animation: none;
   }
-  .btn:hover,
-  .btn:active,
-  .soft-raised:hover,
-  .soft-raised:active,
-  .soft-choice:hover,
-  .soft-choice:active,
-  .soft-tab:hover,
-  .soft-tab:active {
+  :is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip)::before {
+    animation: none !important;
+    opacity: 0 !important;
+    transform: none !important;
+  }
+  .btn,
+  .soft-tab,
+  .soft-choice,
+  .soft-raised,
+  button.chip,
+  a.chip {
     transform: none !important;
   }
 }

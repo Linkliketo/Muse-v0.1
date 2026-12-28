@@ -173,7 +173,7 @@ export function AccountPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-medium text-fg">{t('account.entitlements')}</h2>
           <div className="flex flex-wrap items-center gap-2">
-            <Link to="/muse" className="btn btn-ghost btn-sm hidden sm:inline-flex">
+            <Link to="/studio/muse" className="btn btn-ghost btn-sm hidden sm:inline-flex">
               {t('nav.studio')}
             </Link>
             <Link to="/apply-pass" className="btn btn-ghost btn-sm">

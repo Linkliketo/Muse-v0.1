@@ -105,7 +105,7 @@ export function HomePage() {
               {t('home.heroLede')}
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-center md:justify-start">
-              <Link to="/muse" className="btn btn-primary min-h-12 px-6 text-[15px] sm:w-auto">
+              <Link to="/studio/muse" className="btn btn-primary min-h-12 px-6 text-[15px] sm:w-auto">
                 {t('home.ctaExperience')}
                 <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} />
               </Link>
@@ -410,7 +410,7 @@ export function HomePage() {
                 <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-fg-secondary">{t('home.demoDesc')}</p>
                 <p className="mt-3 max-w-xl text-sm leading-relaxed text-fg-tertiary">{t('home.demoNote')}</p>
                 <div className="mt-6 flex flex-wrap gap-2">
-                  <Link to="/muse" className="btn btn-primary min-h-12 px-6 text-[15px]">
+                  <Link to="/studio/muse" className="btn btn-primary min-h-12 px-6 text-[15px]">
                     {t('home.demoCta')}
                     <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} />
                   </Link>

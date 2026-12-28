@@ -73,21 +73,21 @@ describe('pass helpers', () => {
         id: 'p1',
         pass_plain: 'SL-MUSE-7K9P-2XQ8-M4RN',
         masked_pass: 'SL-MUSE-****-****-M4RN',
-        invite_url: 'https://muse.linkling.cn/redeem?pass=SL-MUSE-7K9P-2XQ8-M4RN',
+        invite_url: 'https://sentiluna.linkling.cn/redeem?pass=SL-MUSE-7K9P-2XQ8-M4RN',
         status: 'unused',
       },
       {
         id: 'p2',
         pass_plain: 'SL-MUSE-ABCD-EFGH-JKMN',
         masked_pass: 'SL-MUSE-****-****-JKMN',
-        invite_url: 'https://muse.linkling.cn/redeem?pass=SL-MUSE-ABCD-EFGH-JKMN',
+        invite_url: 'https://sentiluna.linkling.cn/redeem?pass=SL-MUSE-ABCD-EFGH-JKMN',
         status: 'unused',
       },
     ];
     const csv = buildPassCsv(batch, passes);
     expect(csv.startsWith('\uFEFFpass_plain,masked_pass,invite_url,status,ticket_type')).toBe(true);
     expect(csv).toContain('SL-MUSE-7K9P-2XQ8-M4RN');
-    expect(csv).toContain('https://muse.linkling.cn/redeem?pass=SL-MUSE-ABCD-EFGH-JKMN');
+    expect(csv).toContain('https://sentiluna.linkling.cn/redeem?pass=SL-MUSE-ABCD-EFGH-JKMN');
     expect(csv).toContain('"Batch, ""A"""');
     expect(csv.split('\r\n').filter(Boolean)).toHaveLength(3);
   });
@@ -116,7 +116,7 @@ describe('pass helpers', () => {
         id: 'p1',
         pass_plain: 'SL-OTHER-ABCD-EFGH-JKMN',
         masked_pass: maskPassCode('SL-OTHER-ABCD-EFGH-JKMN'),
-        invite_url: 'https://muse.linkling.cn/redeem?pass=SL-OTHER-ABCD-EFGH-JKMN',
+        invite_url: 'https://sentiluna.linkling.cn/redeem?pass=SL-OTHER-ABCD-EFGH-JKMN',
         status: 'unused',
       },
     ];

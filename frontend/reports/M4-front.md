@@ -227,7 +227,7 @@ M4-06 截图（本地 `reports/screenshots/`，`soft_emboss_screens.py` 复现�
 
 ## 6. 说明与待办
 
-- 线上 `muse.linkling.cn` 仍是 M1 旧构建（因此用户当前看到的仍是旧绿色/深玫红、旧 footer）；本次提交后请 captain 用新 `dist/` 部署即可生效（`VITE_API_BASE_URL=/api/v1`、`VITE_WS_BASE_URL=/ws/v1` 同源相对路径）。
+- 线上 `sentiluna.linkling.cn` 仍是 M1 旧构建（因此用户当前看到的仍是旧绿色/深玫红、旧 footer）；本次提交后请 captain 用新 `dist/` 部署即可生效（`VITE_API_BASE_URL=/api/v1`、`VITE_WS_BASE_URL=/ws/v1` 同源相对路径）。
 - 真实联调会向共享数据库写入测试用户与测试批次（唯一时间戳前缀）；管理员下载开关已还原为 false。
 - 脚本 `m4_live_smoke.py` 不包含任何账号密码；读取 root `.env` 的 `BOOTSTRAP_ADMIN_EMAIL/PASSWORD` 或环境变量 `M4_ADMIN_EMAIL/M4_ADMIN_PASSWORD`。
 - M2/M3 真实 `turn-mp4` 与实时 WS 音画仍未接入；工作台继续显示「模型服务待接入 / 高算力服务暂未上线」，不伪造结果；所有五系列卡片进入 `/muse` 仍走登录/权限逻辑。

@@ -90,7 +90,10 @@ def main() -> None:
             check("Free · 免费体验" in panel_text, f"{series} panel should show Free access")
             check("已上线" in panel_text and "体验开放" in panel_text, f"{series} panel should show live/trial status: {panel_text[:120]}")
             check("即将推出" not in panel_text and "Coming soon" not in panel_text, f"{series} must not show coming soon")
-            check(panel.get_by_role("link", name="立即体验").first.is_visible(), f"{series} has Try now CTA")
+            try_link = panel.get_by_role("link", name="立即体验").first
+            check(try_link.is_visible(), f"{series} has Try now CTA")
+            href = try_link.get_attribute("href") or ""
+            check(href == f"/studio/{series.lower()}", f"{series} Try now should go to its own series studio, got {href}")
         page.get_by_role("tab", name="Muse").click()
         page.wait_for_timeout(250)
         hero_tag = page.locator(".chip-muse").first
@@ -135,7 +138,7 @@ def main() -> None:
 
         # 4. Studio download note + AI badge + non-commercial
         print("[4] Studio: AI badge, non-commercial, download disabled note", flush=True)
-        page.goto(f"{BASE}/muse", wait_until="networkidle")
+        page.goto(f"{BASE}/studio/muse", wait_until="networkidle")
         page.wait_for_timeout(700)
         studio_text = page.locator("body").inner_text()
         check("AI 生成" in studio_text, "studio has AI-generated badge")

@@ -37,8 +37,8 @@ function ScrollManager() {
 
 function PublicLayout() {
   const location = useLocation();
-  // /muse is a full-viewport workbench with its own top bar.
-  if (location.pathname === '/muse') {
+  // /studio/:series is a full-viewport workbench with its own top bar.
+  if (location.pathname.startsWith('/studio/')) {
     return <Outlet />;
   }
   return (
@@ -52,6 +52,11 @@ function PublicLayout() {
   );
 }
 
+function MuseRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/studio/muse${location.search}${location.hash}`} replace />;
+}
+
 export default function App() {
   return (
     <>
@@ -63,8 +68,9 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/muse" element={<MuseRedirect />} />
           <Route
-            path="/muse"
+            path="/studio/:series"
             element={
               <ProtectedRoute>
                 <StudioPage />

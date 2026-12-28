@@ -724,7 +724,16 @@ export const mockApi = {
         throw new ApiError(404, 'RESOURCE_NOT_FOUND', isZh() ? '角色底档不存在。' : 'Persona not found.');
       }
       if (input.interaction_mode !== 'voice_direct') {
-        throw new ApiError(400, 'MODEL_UNSUPPORTED_MODE', isZh() ? 'Muse-v0.1 仅支持 voice_direct。' : 'Muse-v0.1 supports voice_direct only.');
+        throw new ApiError(400, 'MODEL_UNSUPPORTED_MODE', isZh() ? 'Sentiluna 仅支持 voice_direct。' : 'Sentiluna supports voice_direct only.');
+      }
+      const targetModel = input.model_version_id
+        ? state.models.find((item) => item.id === input.model_version_id)
+        : state.models.find((item) => item.series_slug === 'muse' && !item.is_mock);
+      if (!targetModel) {
+        throw new ApiError(404, 'MODEL_NOT_FOUND', isZh() ? '模型版本不存在。' : 'Model version not found.');
+      }
+      if (targetModel.is_mock || targetModel.adapter_type === 'mock') {
+        throw new ApiError(503, 'MODEL_UNAVAILABLE', isZh() ? '该系列模型服务待接入。' : 'This series model service is pending.');
       }
       if (!persona.is_voice_consent_verified) {
         throw new ApiError(
@@ -749,6 +758,7 @@ export const mockApi = {
       return {
         id,
         persona_profile_id: persona.id,
+        model_version_id: targetModel.id,
         interaction_mode: input.interaction_mode,
         delivery_type: input.delivery_type,
         status: 'created',

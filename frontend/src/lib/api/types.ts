@@ -197,6 +197,8 @@ export interface VoiceConsentVerifyResult {
 
 export interface CreateSessionRequest {
   persona_profile_id: string;
+  /** Contract v0.4.0: target model version; omitted/null defaults to Muse voice_direct. */
+  model_version_id?: string | null;
   interaction_mode: InteractionMode;
   delivery_type: DeliveryType;
   locale?: 'zh-CN' | 'en-US';
@@ -206,6 +208,7 @@ export interface CreateSessionRequest {
 export interface SessionResource {
   id: string;
   persona_profile_id: string;
+  model_version_id: string;
   interaction_mode: InteractionMode;
   delivery_type: DeliveryType;
   status: 'created' | 'active' | 'closed' | 'failed';

@@ -289,7 +289,7 @@ export function RedeemPage() {
             <Link to="/account" className="btn btn-primary min-h-12 px-6 text-[15px]">
               {t('redeem.goAccount')}
             </Link>
-            <Link to="/muse" className="btn btn-secondary min-h-12 px-5 text-[15px]">
+            <Link to="/studio/muse" className="btn btn-secondary min-h-12 px-5 text-[15px]">
               {t('redeem.goStudio')}
             </Link>
             <button type="button" onClick={resetToInput} className="btn btn-ghost min-h-12">

@@ -134,6 +134,8 @@ READ_STYLE_JS = """(el) => {
     active: el.matches(':active'),
     bg: cs.backgroundColor,
     bgImage: cs.backgroundImage,
+    filter: cs.filter,
+    transitionProperty: cs.transitionProperty,
     cls: String(el.className),
   };
 }"""
@@ -253,15 +255,13 @@ def assert_emboss(page: Page, label: str) -> None:
         check("soft-tab-slot" not in info["tablist"]["cls"], f"[{label}] tablist must not use soft-tab-slot: {info['tablist']['cls']}")
         check(info["tablist"]["shadow"] == "none", f"[{label}] tablist outer wrapper must be flat (§8): {info['tablist']['shadow']}")
     if info["selectedTab"]:
-        check(info["selectedTab"]["outer"] >= 2, f"[{label}] selected tab should be slightly raised (§8): {info['selectedTab']['shadow'][:100]}")
+        check(info["selectedTab"]["outer"] == 0 and info["selectedTab"]["inset"], f"[{label}] selected tab must be inset (§9): {info['selectedTab']['shadow'][:100]}")
     if info["unselectedTab"]:
-        check(info["unselectedTab"]["shadow"] == "none", f"[{label}] unselected tab should be flat (§8): {info['unselectedTab']['shadow'][:100]}")
+        check(info["unselectedTab"]["outer"] >= 2, f"[{label}] unselected tab must be raised (§9): {info['unselectedTab']['shadow'][:100]}")
     if info["btn"]:
         check(info["btn"]["border"] == "0px", f"[{label}] .btn border must be 0: {info['btn']}")
-        if info["isDesktop"]:
-            check(info["btn"]["outer"] >= 2, f"[{label}] desktop .btn default must be raised: {info['btn']['shadow'][:120]}")
-        else:
-            check(info["btn"]["shadow"] == "none" or info["btn"]["outer"] == 0, f"[{label}] touch/narrow .btn default must be flat (§8): {info['btn']['shadow'][:120]}")
+        check(info["btn"]["outer"] >= 2, f"[{label}] .btn default must be raised on both desktop and touch (§9): {info['btn']['shadow'][:120]}")
+        check(info["btn"]["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] .btn must not translate (§9): {info['btn']['transform']}")
     if info["chip"]:
         check(info["chip"]["outer"] >= 2 and "inset" in info["chip"]["shadow"], f"[{label}] .chip info hint needs multi-layer emboss shadow: {info['chip']['shadow'][:120]}")
     if info["field"]:
@@ -299,6 +299,19 @@ def assert_footer_contacts(page: Page, label: str) -> None:
     check("noopener" in (github.get_attribute("rel") or ""), f"[{label}] github footer link rel noopener")
 
 
+def assert_brand(page: Page, label: str) -> None:
+    check(page.title() == 'Sentiluna', f"[{label}] document title must be Sentiluna: {page.title()!r}")
+    footer = page.locator("footer")
+    if footer.count():
+        ftext = footer.inner_text()
+        check("Sentiluna · Muse-v0.1" not in ftext, f"[{label}] footer brand must not say Sentiluna · Muse-v0.1")
+        check("/muse" not in " ".join((footer.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href') || '')") or [])) or footer.locator('a[href="/studio/muse"]').count() >= 1, f"[{label}] footer Studio link must target /studio/muse")
+        check(footer.locator('a[href="/studio/muse"]').count() >= 1, f"[{label}] footer should link to /studio/muse")
+    header = page.locator("header")
+    if header.count():
+        check(header.locator('a[href="/studio/muse"]').count() >= 1, f"[{label}] header Studio link should target /studio/muse")
+
+
 def assert_no_overflow(page: Page, label: str) -> None:
     width = page.evaluate("document.documentElement.scrollWidth")
     inner = page.evaluate("window.innerWidth")
@@ -309,57 +322,89 @@ def read_style(locator: Locator) -> dict:
     return locator.evaluate(READ_STYLE_JS)
 
 
+PSEUDO_JS = """(el) => {
+  const before = getComputedStyle(el, '::before');
+  const after = getComputedStyle(el, '::after');
+  return {
+    beforeContent: before.content,
+    beforeOpacity: before.opacity,
+    beforeAnimation: before.animationName,
+    beforeTransform: before.transform,
+    afterOpacity: after.opacity,
+  };
+}"""
+
+
+def read_pseudo(locator: Locator) -> dict:
+    return locator.evaluate(PSEUDO_JS)
+
+
 def press_mobile_and_check(page: Page, locator: Locator, label: str, active_shot: str | None = None, full_page: bool = False) -> None:
-    """§8.2 touch/narrow active: flat -> slightly raised, no inset press, transition <=160ms, no displacement."""
+    """§9 mobile/touch: raised default -> inset while :active -> raised after release; instant switch, no hover light.
+
+    Uses CDP CSS.forcePseudoState('active') in the touch context (hover:none/pointer:coarse) to emulate a pressed
+    control without triggering any mouse-hover media query or synthesizing a hover state.
+    """
     locator.scroll_into_view_if_needed()
     before = read_style(locator)
-    check(before["shadow"] == "none" or before["outer"] == 0, f"[{label}] touch default should be flat before press: {before['shadow'][:100]}")
+    check(before["outer"] >= 2, f"[{label}] touch default should be raised (§9): {before['shadow'][:120]}")
+    pseudo = read_pseudo(locator)
+    check(pseudo["beforeOpacity"] in ("0", "0.0") and pseudo["beforeAnimation"] == "none", f"[{label}] touch must not trigger hover water light: {pseudo}")
+    locator.evaluate("el => el.setAttribute('data-qa-active-target', '1')")
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("DOM.enable")
+    cdp.send("CSS.enable")
+    doc = cdp.send("DOM.getDocument", {"depth": 0})
+    node = cdp.send("DOM.querySelector", {"nodeId": doc["root"]["nodeId"], "selector": '[data-qa-active-target="1"]'})
+    check(bool(node.get("nodeId")), f"[{label}] could not locate control node for active simulation")
+    cdp.send("CSS.forcePseudoState", {"nodeId": node["nodeId"], "forcedPseudoClasses": ["active"]})
+    page.wait_for_timeout(90)
+    during = read_style(locator)
+    check(during["active"], f"[{label}] :active should match while pressed")
+    check(during["outer"] == 0 and during["inset"], f"[{label}] touch press must switch raised -> inset (§9): {during['shadow'][:140]}")
+    check(during["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] touch press must not translate (§9): {during['transform']}")
+    prop = during.get("transitionProperty", "")
+    check("box-shadow" not in prop and "transform" not in prop, f"[{label}] shape switch must not animate shadow/transform on touch (§9): {prop}")
+    pseudo_during = read_pseudo(locator)
+    check(pseudo_during["beforeOpacity"] in ("0", "0.0") and pseudo_during["beforeAnimation"] == "none", f"[{label}] touch press must not use hover water light: {pseudo_during}")
+    if active_shot:
+        shot(page, active_shot, full_page=full_page)
+    cdp.send("CSS.forcePseudoState", {"nodeId": node["nodeId"], "forcedPseudoClasses": []})
+    locator.evaluate("el => el.removeAttribute('data-qa-active-target')")
+    page.wait_for_timeout(120)
+    after = read_style(locator)
+    check(after["outer"] >= 2 and not after["active"], f"[{label}] touch release must return to raised (§9): {after['shadow'][:120]}")
+    print(f"  touch press ok [{label}]: raised -> inset(outer=0) -> raised; instant shape, no hover light", flush=True)
+
+
+def press_desktop_and_check(page: Page, locator: Locator, label: str, expect_flat_release: bool = False) -> None:
+    """§9/§10 desktop: raised -> hover (same shape, brightness + drifting water light) -> press inset -> release raised."""
+    locator.scroll_into_view_if_needed()
+    before = read_style(locator)
+    check(before["outer"] >= 2, f"[{label}] desktop default should be raised (§9): {before['shadow'][:120]}")
     box = locator.bounding_box()
     check(box is not None, f"[{label}] control has bounding box")
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     page.mouse.move(x, y)
+    page.wait_for_timeout(260)
+    hover = read_style(locator)
+    hover_pseudo = read_pseudo(locator)
+    check(hover_pseudo["beforeOpacity"] == "1", f"[{label}] hover water light overlay should show (§10): {hover_pseudo}")
+    check("emboss-water-drift" in hover_pseudo["beforeAnimation"], f"[{label}] hover water light should drift (§10): {hover_pseudo}")
+    check(hover_pseudo["afterOpacity"] == "1", f"[{label}] hover sheen should show (§10): {hover_pseudo}")
+    check("brightness(" in hover.get("filter", ""), f"[{label}] hover should brighten surface (§10): {hover.get('filter')}")
+    check(hover["outer"] >= 2 and hover["shadow"] == before["shadow"], f"[{label}] hover must not change raised shape/shadow (§9/§10): {hover['shadow'][:120]}")
+    check(hover["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] hover must not translate (§9/§10): {hover['transform']}")
     page.mouse.down()
-    page.wait_for_timeout(150)
+    page.wait_for_timeout(90)
     during = read_style(locator)
     check(during["active"], f"[{label}] :active should match while pressed")
-    check(during["outer"] >= 2, f"[{label}] touch press must transition flat -> raised (not inset-only): {during['shadow'][:140]}")
-    check(during["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] touch press should not displace: {during['transform']}")
-    check(max_seconds(during["transitionDuration"]) <= 0.1601, f"[{label}] touch press transition must be <=160ms: {during['transitionDuration']}")
-    if active_shot:
-        shot(page, active_shot, full_page=full_page)
+    check(during["outer"] == 0 and during["inset"], f"[{label}] desktop press must switch raised -> inset (§9): {during['shadow'][:140]}")
     page.mouse.up()
     page.wait_for_timeout(220)
     after = read_style(locator)
-    check(after["shadow"] == "none" or after["outer"] == 0, f"[{label}] touch release should return flat when still unselected: {after['shadow'][:120]}")
-    print(f"  touch press ok [{label}]: default flat -> active outer={during['outer']} transform={during['transform']} dur={during['transitionDuration']} -> release flat", flush=True)
-
-
-def press_desktop_and_check(page: Page, locator: Locator, label: str, default_flat: bool = False, expect_flat_release: bool = False) -> None:
-    """§8.2 desktop: raised default (or flat unselected tab) -> hover lift -> press inset -> release raised/flat."""
-    locator.scroll_into_view_if_needed()
-    before = read_style(locator)
-    if default_flat:
-        check(before["shadow"] == "none" or before["outer"] == 0, f"[{label}] unselected tab desktop default should be flat: {before['shadow'][:120]}")
-    else:
-        check(before["outer"] >= 2, f"[{label}] desktop default should be raised: {before['shadow'][:120]}")
-    box = locator.bounding_box()
-    check(box is not None, f"[{label}] control has bounding box")
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    page.mouse.move(x, y)
-    page.wait_for_timeout(280)
-    hover = read_style(locator)
-    check(hover["outer"] >= 2, f"[{label}] desktop hover should lift to raised: {hover['shadow'][:120]}")
-    page.mouse.down()
-    page.wait_for_timeout(150)
-    during = read_style(locator)
-    check(during["active"], f"[{label}] :active should match while pressed")
-    check(during["outer"] == 0 and during["inset"], f"[{label}] desktop press must transition to inset: {during['shadow'][:140]}")
-    page.mouse.up()
-    page.wait_for_timeout(280)
-    after = read_style(locator)
-    # The pointer is still over the control after release: desktop hover/selected keeps it raised.
-    check(after["outer"] >= 2, f"[{label}] release should return raised (hover/selected): {after['shadow'][:120]}")
-    print(f"  desktop press ok [{label}]: default={'flat' if default_flat else 'raised'} -> hover raised -> press inset(outer=0) -> release outer={after['outer']}", flush=True)
+    check(after["outer"] >= 2, f"[{label}] release should return raised (§9): {after['shadow'][:120]}")
+    print(f"  desktop press ok [{label}]: raised -> hover(brightness+water) -> press inset(outer=0) -> release raised", flush=True)
 
 
 def block_clicks(page: Page) -> None:
@@ -382,8 +427,12 @@ def login_demo(page: Page, which: int = 0) -> None:
 def main() -> None:
     # Static CSS/JSX guards for §8 scope and media-query gating.
     css = (ROOT / "src" / "index.css").read_text(encoding="utf-8")
-    check("@media (hover: hover) and (pointer: fine) and (min-width: 768px)" in css, "desktop hover/pointer/width media query missing (§8.2)")
-    check("@media (hover: hover) {" not in css, "bare @media (hover: hover) must be gated by pointer:fine and >=768px (§8.2)")
+    check("@media (hover: hover) and (pointer: fine)" in css, "hover media query missing (§10: hover:hover + pointer:fine)")
+    check("@media (hover: hover) {" not in css, "bare @media (hover: hover) must be gated by pointer:fine (§10)")
+    check("@keyframes emboss-water-drift" in css, "hover water-light drift keyframes missing (§10)")
+    check("--emboss-hover-brightness" in css, "hover brightness token missing (§10)")
+    check("translateY(-1px)" not in css, "hover translate lift must be removed (§9)")
+    check("emboss-raised-hover-shadow)" not in css, "hover enhanced shape shadow must be removed (§9)")
     homepage_tsx = (ROOT / "src" / "pages" / "HomePage.tsx").read_text(encoding="utf-8")
     check("soft-tab-slot" not in homepage_tsx, "HomePage tablist must not use soft-tab-slot (§8.1)")
     for tsx in (ROOT / "src").rglob("*.tsx"):
@@ -404,11 +453,44 @@ def main() -> None:
         assert_emboss(dp, "desktop-home")
         check(dp.evaluate("matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)').matches"), "desktop context should match desktop media query")
         shot(dp, "m4-emboss-desktop-home.jpg", full_page=False)
+        # §10 hover evidence: brightness + drifting water light, same raised shape (no translate).
+        hover_btn = dp.locator("main .btn.btn-secondary").first
+        hover_btn.scroll_into_view_if_needed()
+        hbox = hover_btn.bounding_box()
+        dp.mouse.move(hbox["x"] + hbox["width"] / 2, hbox["y"] + hbox["height"] / 2)
+        dp.wait_for_timeout(280)
+        hover_state = read_style(hover_btn)
+        hover_pseudo = read_pseudo(hover_btn)
+        check("brightness(" in hover_state.get("filter", ""), f"desktop hover should brighten surface: {hover_state.get('filter')}")
+        check("emboss-water-drift" in hover_pseudo["beforeAnimation"], f"desktop hover should drift water light: {hover_pseudo}")
+        check(hover_state["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"desktop hover must not translate: {hover_state['transform']}")
+        shot(dp, "m6-emboss-desktop-hover.jpg", full_page=False)
+        dp.mouse.move(0, 0)
+        dp.wait_for_timeout(200)
         block_clicks(dp)
         press_desktop_and_check(dp, dp.locator("main .btn.btn-secondary").first, "desktop-btn")
-        press_desktop_and_check(dp, dp.locator("#series-tab-mirror"), "desktop-unselected-tab", default_flat=True)
+        press_desktop_and_check(dp, dp.locator("#series-tab-mirror"), "desktop-unselected-tab")
         unblock_clicks(dp)
         desktop.close()
+
+        # §10 reduced-motion: hover keeps brightness/sheen but disables water drift.
+        reduce_ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="zh-CN", reduced_motion="reduce")
+        rp = reduce_ctx.new_page()
+        rp.on("pageerror", lambda err: errors.append(f"reduced-motion pageerror: {err}"))
+        rp.goto(f"{BASE}/", wait_until="networkidle")
+        rp.wait_for_selector("#series-panel-muse", timeout=8000)
+        rp.wait_for_timeout(400)
+        rbtn = rp.locator("main .btn.btn-secondary").first
+        rbtn.scroll_into_view_if_needed()
+        rbox = rbtn.bounding_box()
+        rp.mouse.move(rbox["x"] + rbox["width"] / 2, rbox["y"] + rbox["height"] / 2)
+        rp.wait_for_timeout(240)
+        rstyle = read_style(rbtn)
+        rpseudo = read_pseudo(rbtn)
+        check("brightness(" in rstyle.get("filter", ""), f"reduced-motion hover should keep brightness (§10): {rstyle.get('filter')}")
+        check(rpseudo["beforeAnimation"] == "none", f"reduced-motion hover must disable drift animation (§10): {rpseudo}")
+        check(rstyle["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), "reduced-motion hover must not translate")
+        reduce_ctx.close()
 
         # Mobile 390x844 public pages
         mobile = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="zh-CN")
@@ -424,6 +506,7 @@ def main() -> None:
         assert_no_overflow(mp, "mobile-home")
         assert_emboss(mp, "mobile-home")
         assert_pastel(mp, "mobile-home-light")
+        assert_brand(mp, "mobile-home-light")
         footer_text = mp.locator("footer").inner_text()
         check("CUG刘袁缘课题组" in footer_text, "zh footer must contain exact attribution CUG刘袁缘课题组")
         attribution = mp.locator("footer .chip-tint-pink", has_text="CUG刘袁缘课题组")
@@ -432,20 +515,26 @@ def main() -> None:
         assert_footer_contacts(mp, "mobile-home-light")
         shot(mp, "m4-emboss-mobile-01-home.jpg")
 
-        # Selected tab raised; unselected tabs flat (HomePage series selector).
-        check(read_style(mp.locator("#series-tab-muse"))["outer"] >= 2, "selected Muse tab should be raised on mobile")
-        check(read_style(mp.locator("#series-tab-mind"))["shadow"] == "none", "unselected Mind tab should be flat on mobile")
+        # §9: unselected tabs raised; selected tab is inset.
+        muse_tab = read_style(mp.locator("#series-tab-muse"))
+        mind_tab = read_style(mp.locator("#series-tab-mind"))
+        check(muse_tab["outer"] == 0 and muse_tab["inset"], "selected Muse tab should be inset on mobile (§9)")
+        check(mind_tab["outer"] >= 2, "unselected Mind tab should be raised on mobile (§9)")
 
         mp.get_by_role("tab", name="Mind").click()
         mp.wait_for_timeout(300)
         check(mp.locator("#series-panel-mind").count() == 1, "Mind tab panel visible")
+        selected_mind = read_style(mp.locator("#series-tab-mind"))
+        unselected_muse = read_style(mp.locator("#series-tab-muse"))
+        check(selected_mind["outer"] == 0 and selected_mind["inset"], "clicked Mind tab should be inset (§9)")
+        check(unselected_muse["outer"] >= 2, "previous Muse tab should return raised (§9)")
         shot(mp, "m4-emboss-mobile-02-home-tab-mind.jpg", full_page=False)
 
         # §8.2 touch press: button flat -> active raised (no inset), transition <=160ms; tab same.
         block_clicks(mp)
         press_mobile_and_check(mp, mp.locator("main .btn.btn-secondary").first, "mobile-btn", active_shot="m4-emboss-mobile-23-touch-btn-active.jpg")
         press_mobile_and_check(mp, mp.locator("#series-tab-mirror"), "mobile-unselected-tab", active_shot="m4-emboss-mobile-24-touch-tab-active.jpg")
-        check(read_style(mp.locator("#series-tab-mind"))["outer"] >= 2, "selected Mind tab stays raised after touch press")
+        check(read_style(mp.locator("#series-tab-mind"))["outer"] == 0, "selected Mind tab stays inset after touch press (§9)")
         unblock_clicks(mp)
 
         mp.goto(f"{BASE}/models/mind", wait_until="networkidle")
@@ -498,7 +587,23 @@ def main() -> None:
         # Mobile logged-in pages (demo user)
         print("[2] Mobile user pages", flush=True)
         login_demo(mp, 0)
-        mp.goto(f"{BASE}/muse", wait_until="networkidle")
+        mp.goto(f"{BASE}/muse?from=legacy", wait_until="networkidle")
+        mp.wait_for_timeout(650)
+        check(mp.url.endswith("/studio/muse?from=legacy"), f"legacy /muse should redirect to /studio/muse: {mp.url}")
+
+        # Non-Muse series studio: pending placeholder only, never Muse UI/results.
+        mp.goto(f"{BASE}/studio/mirror", wait_until="networkidle")
+        mp.wait_for_timeout(600)
+        assert_no_overflow(mp, "mobile-studio-mirror")
+        assert_emboss(mp, "mobile-studio-mirror")
+        mirror_text = mp.locator("main").inner_text()
+        check("Mirror 系列模型待接入" in mirror_text, f"Mirror studio should show pending placeholder: {mirror_text[:120]}")
+        check("Muse" not in mirror_text, "Mirror studio must not fall through to Muse content")
+        check(mp.locator("#turn-record-button").count() == 0, "Mirror placeholder must not expose Muse controls")
+        check(mp.locator("main video").count() == 0, "Mirror placeholder must not render fake video")
+        shot(mp, "m6-emboss-mobile-01-studio-mirror.jpg")
+
+        mp.goto(f"{BASE}/studio/muse", wait_until="networkidle")
         mp.wait_for_timeout(700)
         assert_no_overflow(mp, "mobile-studio")
         assert_emboss(mp, "mobile-studio")
@@ -564,9 +669,10 @@ def main() -> None:
         shot(mp, "m4-emboss-mobile-14-settings.jpg")
         # §8.2 soft-choice: selected raised; unselected flat -> press raised (no inset).
         selected_choice = mp.locator("button.soft-choice[aria-pressed='true']").first
-        check(read_style(selected_choice)["outer"] >= 2, "selected option should be raised on mobile")
+        selected_style = read_style(selected_choice)
+        check(selected_style["outer"] == 0 and selected_style["inset"], "selected option should be inset on mobile (§9)")
         unselected_choice = mp.locator("button.soft-choice[aria-pressed='false']").first
-        check(read_style(unselected_choice)["shadow"] == "none", "unselected option should be flat on mobile")
+        check(read_style(unselected_choice)["outer"] >= 2, "unselected option should be raised on mobile (§9)")
         block_clicks(mp)
         press_mobile_and_check(mp, unselected_choice, "mobile-choice")
         unblock_clicks(mp)
@@ -638,6 +744,7 @@ def main() -> None:
         assert_no_overflow(dk, "dark-home")
         assert_emboss(dk, "dark-home")
         assert_pastel(dk, "dark-home", dark=True)
+        assert_brand(dk, "mobile-home-dark")
         dk_footer_text = dk.locator("footer").inner_text()
         check("CUG刘袁缘课题组" in dk_footer_text, "dark zh footer must contain exact attribution CUG刘袁缘课题组")
         assert_footer_contacts(dk, "mobile-home-dark")
@@ -665,6 +772,15 @@ def main() -> None:
         shot(dk, "m5-emboss-mobile-12-forgot-dark.jpg")
 
         login_demo(dk, 0)
+        dk.goto(f"{BASE}/studio/world", wait_until="networkidle")
+        dk.wait_for_timeout(600)
+        assert_no_overflow(dk, "dark-studio-world")
+        assert_emboss(dk, "dark-studio-world")
+        world_text = dk.locator("main").inner_text()
+        check("World 系列模型待接入" in world_text, "World studio should show pending placeholder in dark theme")
+        check("Muse" not in world_text, "World placeholder must not show Muse content")
+        shot(dk, "m6-emboss-mobile-02-studio-world-dark.jpg")
+
         dk.goto(f"{BASE}/account", wait_until="networkidle")
         dk.wait_for_timeout(650)
         assert_no_overflow(dk, "dark-account")

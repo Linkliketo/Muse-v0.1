@@ -63,7 +63,8 @@ MODEL = {
     "access_type": "free",
     "is_guest_allowed": True,
     "is_download_allowed": False,
-    "is_mock": True,
+    "is_mock": False,
+    "adapter_type": "video_mp4",
     "interaction_mode": "voice_direct",
     "delivery_types": ["realtime_stream", "turn_mp4"],
     "input_modalities": ["audio"],
@@ -123,6 +124,7 @@ def install_routes(
                 body=envelope({
                     "id": "11111111-1111-4111-8111-111111111111",
                     "persona_profile_id": PERSONA["id"],
+                    "model_version_id": MODEL["id"],
                     "interaction_mode": "voice_direct",
                     "delivery_type": "turn_mp4",
                     "status": "created",
@@ -177,7 +179,7 @@ def install_routes(
 
 
 def open_turn_mode(page: Page, target: str = "turn_mp4") -> None:
-    page.goto(f"{BASE}/muse", wait_until="networkidle")
+    page.goto(f"{BASE}/studio/muse", wait_until="networkidle")
     page.wait_for_timeout(900)
     if target == "turn_mp4":
         page.locator('button[aria-pressed]').filter(has_text=re.compile("按轮")).first.click()
@@ -226,6 +228,7 @@ def main() -> None:
         session_body = state1["session_bodies"][0]
         check(session_body.get("delivery_type") == "turn_mp4", f"session delivery_type turn_mp4: {session_body}")
         check(session_body.get("persona_profile_id") == PERSONA["id"], "session persona_profile_id sent")
+        check(session_body.get("model_version_id") == MODEL["id"], f"session model_version_id sent: {session_body}")
         check(session_body.get("interaction_mode") == "voice_direct", "session interaction_mode voice_direct")
         turns1 = state1.get("turn_requests", [])
         check(len(turns1) == 1, "POST /sessions/{id}/turn-mp4 called once")

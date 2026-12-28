@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import type { ModelVersion } from '../lib/api/types';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { cn } from '../lib/cn';
+import { studioLoginPath, studioPath } from '../lib/platform';
 
 /**
  * Renders the primary CTA for a portal model using the contract's
@@ -42,7 +43,7 @@ export function ModelAction({
   }
   if (model.can_use_now) {
     return (
-      <Link to="/muse" className={base}>
+      <Link to={studioPath(model.series_slug)} className={base}>
         {t('home.tryNow')}
         {size === 'md' ? <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} /> : null}
       </Link>
@@ -50,7 +51,7 @@ export function ModelAction({
   }
   if (model.required_action === 'login') {
     return (
-      <Link to={`/login?redirect=${encodeURIComponent('/muse')}`} className={base}>
+      <Link to={studioLoginPath(model.series_slug)} className={base}>
         {t('home.loginToUse')}
       </Link>
     );

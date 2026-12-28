@@ -293,7 +293,7 @@ export function VoiceConsentPage() {
             <p className="mt-2 text-xs text-fg-tertiary">{t('consent.verifySuccessAt', { date: formatDate(verifiedAt) })}</p>
           ) : null}
           <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
-            <Link to={`/muse?persona=${encodeURIComponent(profile.id)}`} className="btn btn-primary min-h-12 px-6 text-[15px]">
+            <Link to={`/studio/muse?persona=${encodeURIComponent(profile.id)}`} className="btn btn-primary min-h-12 px-6 text-[15px]">
               {t('consent.goStudio')}
             </Link>
             <Link to="/muse/personas" className="btn btn-secondary min-h-12 px-5 text-[15px]">

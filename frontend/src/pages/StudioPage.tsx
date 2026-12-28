@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   AudioLines,
@@ -25,12 +25,15 @@ import {
 import { Alert } from '../components/ui/Alert';
 import { Spinner } from '../components/ui/Spinner';
 import { MoodOrb } from '../components/MoodOrb';
+import { SeriesChip } from '../components/ModelBadges';
 import { api, USE_MOCK } from '../lib/api/endpoints';
 import { withMediaToken } from '../lib/api/client';
 import { isAbortError, isApiError } from '../lib/api/errors';
 import { errorText } from '../lib/api/errorText';
-import type { AccountSummary, PersonaProfile, TurnMp4Result } from '../lib/api/types';
-import { SERIES, type DeliveryType } from '../lib/constants/series';
+import type { AccountSummary, ModelVersion, PersonaProfile, TurnMp4Result } from '../lib/api/types';
+import { SERIES, isSeriesSlug, type DeliveryType } from '../lib/constants/series';
+import { localizedModelName } from '../lib/models';
+import { isStudioSeriesPending } from '../lib/platform';
 import { enUS, zhCN, type TranslationKey } from '../lib/i18n/translations';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { useAuth } from '../lib/auth/AuthContext';
@@ -79,6 +82,11 @@ export function StudioPage() {
   const { t, locale } = useI18n();
   const { token } = useAuth();
   const [searchParams] = useSearchParams();
+  const { series: seriesParam } = useParams<{ series: string }>();
+  const normalizedSeries = (seriesParam ?? 'muse').toLowerCase();
+  const validSeries = isSeriesSlug(normalizedSeries);
+  const seriesSlug = validSeries ? normalizedSeries : 'muse';
+  const seriesDef = validSeries ? SERIES[seriesSlug] : null;
   const recorder = useRecorder({ audioBitsPerSecond: 64000 });
 
   const [personas, setPersonas] = useState<PersonaProfile[]>([]);
@@ -86,6 +94,8 @@ export function StudioPage() {
   const [personaId, setPersonaId] = useState('');
   const [summary, setSummary] = useState<AccountSummary | null>(null);
   const [downloadAllowed, setDownloadAllowed] = useState(false);
+  const [models, setModels] = useState<ModelVersion[]>([]);
+  const [modelsLoaded, setModelsLoaded] = useState(false);
 
   const [mode, setMode] = useState<DeliveryType>('realtime_stream');
   const [connection, setConnection] = useState<ConnectionState>('idle');
@@ -125,6 +135,12 @@ export function StudioPage() {
 
   const turnAudioPreviewUrl = useObjectUrl(turnFile);
   const selectedPersona = useMemo(() => personas.find((item) => item.id === personaId) ?? null, [personas, personaId]);
+  const selectedModel = useMemo(() => {
+    const candidates = models.filter((item) => item.series_slug === seriesSlug);
+    return candidates.find((item) => !isStudioSeriesPending(item)) ?? candidates[0] ?? null;
+  }, [models, seriesSlug]);
+  const seriesPending = modelsLoaded && isStudioSeriesPending(selectedModel);
+  const seriesTitle = seriesDef ? t('studio.seriesTitle', { series: seriesDef.name }) : t('studio.title');
   const replyLocaleResolved: 'zh-CN' | 'en-US' = replyLocale === 'auto' ? locale : replyLocale;
   const personaBlocked = !!selectedPersona && !selectedPersona.is_voice_consent_verified;
 
@@ -153,29 +169,49 @@ export function StudioPage() {
   }, [t]);
 
   useEffect(() => {
-    void loadPersonas();
     let cancelled = false;
+    setModelsLoaded(false);
     api.models
       .list()
       .then((list) => {
         if (cancelled) return;
-        const muse = list.find((model) => model.series_slug === 'muse');
-        setDownloadAllowed(!!muse?.is_download_allowed);
+        setModels(list);
+        const candidates = list.filter((model) => model.series_slug === seriesSlug);
+        const target = candidates.find((model) => !isStudioSeriesPending(model)) ?? candidates[0];
+        setDownloadAllowed(!!target?.is_download_allowed && !isStudioSeriesPending(target));
       })
-      .catch(() => undefined);
-    // /account/summary is not in frozen openapi v0.1.0 yet (M4 contract extension); only the Mock layer serves it.
-    if (USE_MOCK) {
-      api.account
-        .summary()
-        .then((data) => {
-          if (!cancelled) setSummary(data);
-        })
-        .catch(() => undefined);
-    }
+      .catch(() => {
+        if (!cancelled) {
+          setModels([]);
+          setDownloadAllowed(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setModelsLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
+  }, [seriesSlug]);
+
+  useEffect(() => {
+    if (!modelsLoaded || seriesPending) return;
+    void loadPersonas();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelsLoaded, seriesPending, loadPersonas]);
+
+  useEffect(() => {
+    if (!USE_MOCK) return;
+    let cancelled = false;
+    api.account
+      .summary()
+      .then((data) => {
+        if (!cancelled) setSummary(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -352,6 +388,10 @@ export function StudioPage() {
       setWorkspaceError(t('studio.personaRequired'));
       return false;
     }
+    if (!selectedModel || seriesPending) {
+      setWorkspaceError(t('studio.modelOfflineTitle'));
+      return false;
+    }
     setWorkspaceError(null);
     setConsentBlocked(null);
     setDockNotice('');
@@ -359,6 +399,7 @@ export function StudioPage() {
     try {
       const session = await api.sessions.create({
         persona_profile_id: selectedPersona.id,
+        model_version_id: selectedModel.id,
         interaction_mode: 'voice_direct',
         delivery_type: 'realtime_stream',
         locale: replyLocaleResolved,
@@ -434,7 +475,7 @@ export function StudioPage() {
       }
       return false;
     }
-  }, [handleServerMessage, replyLocaleResolved, selectedPersona, t, token]);
+  }, [handleServerMessage, replyLocaleResolved, selectedModel, selectedPersona, seriesPending, t, token]);
 
   const handlePersonaChange = (nextId: string) => {
     handleInterrupt(true);
@@ -474,6 +515,10 @@ export function StudioPage() {
     }
     if (!selectedPersona.is_voice_consent_verified) {
       setConsentBlocked(selectedPersona.id);
+      return;
+    }
+    if (!selectedModel || seriesPending) {
+      setWorkspaceError(t('studio.modelOfflineTitle'));
       return;
     }
     if (mode === 'turn_mp4') {
@@ -598,6 +643,10 @@ export function StudioPage() {
       setConsentBlocked(selectedPersona.id);
       return;
     }
+    if (!selectedModel || seriesPending) {
+      setWorkspaceError(t('studio.modelOfflineTitle'));
+      return;
+    }
     const audioFile = fileOverride ?? turnFile;
     if (!audioFile) {
       setTurnError(t('studio.turnNoFile'));
@@ -616,6 +665,7 @@ export function StudioPage() {
     try {
       const session = await api.sessions.create({
         persona_profile_id: selectedPersona.id,
+        model_version_id: selectedModel.id,
         interaction_mode: 'voice_direct',
         delivery_type: 'turn_mp4',
         locale: replyLocaleResolved,
@@ -704,6 +754,81 @@ export function StudioPage() {
   })();
 
   const activeReplyOngoing = status === 'speaking' || status === 'thinking' || activeReplyIdRef.current !== null;
+
+  /* --------------------------- series placeholder gates ---------------------- */
+
+  if (!validSeries || !seriesDef) {
+    return (
+      <div className="app-viewport flex items-center justify-center bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)] px-4 text-center">
+        <div className="w-full max-w-sm space-y-4">
+          <Alert variant="error">{t('common.pageNotFound')}</Alert>
+          <Link to="/" className="btn btn-secondary min-h-12 w-full">
+            {t('studio.backHome')}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!modelsLoaded) {
+    return (
+      <div className="app-viewport flex items-center justify-center bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)] text-fg-tertiary">
+        <Spinner size={22} />
+        <span className="ml-2 text-sm">{t('common.loading')}</span>
+      </div>
+    );
+  }
+
+  if (seriesPending) {
+    return (
+      <div className="app-viewport flex flex-col overflow-hidden bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)]">
+        <header className="safe-top shrink-0 border-b border-hairline bg-[var(--bg-page-from)]">
+          <div className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-2 px-3 md:px-5">
+            <Link to="/" aria-label={t('studio.backHome')} className="btn btn-ghost btn-icon">
+              <ArrowLeft aria-hidden="true" size={19} strokeWidth={1.5} />
+            </Link>
+            <span className="truncate text-sm font-medium text-fg">{seriesTitle}</span>
+            <span className="chip chip-outline hidden md:inline-flex">{t('common.nonCommercialShort')}</span>
+          </div>
+        </header>
+        <main className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-10">
+          <section className="w-full max-w-lg text-center">
+            <div className="mx-auto flex justify-center">
+              <MoodOrb
+                colorStart={seriesDef.colorStart}
+                colorEnd={seriesDef.colorEnd}
+                size={150}
+                interactive={false}
+                label={`${seriesDef.name} Mood Orb`}
+              />
+            </div>
+            <div className="mt-5 flex justify-center">
+              <SeriesChip slug={seriesSlug}>{seriesDef.name}</SeriesChip>
+            </div>
+            <h1 className="mt-4 text-2xl font-medium leading-tight text-fg md:text-3xl">
+              {t('studio.seriesPendingTitle', { series: seriesDef.name })}
+            </h1>
+            <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-fg-secondary">
+              {t('studio.seriesPendingDesc', { series: seriesDef.name })}
+            </p>
+            {selectedModel ? (
+              <p className="mt-2 font-mono text-xs text-fg-tertiary">
+                {localizedModelName(selectedModel, locale)} · v{selectedModel.version_tag}
+              </p>
+            ) : null}
+            <div className="mt-6 flex flex-wrap justify-center gap-2">
+              <Link to={`/models/${seriesSlug}`} className="btn btn-primary min-h-12 px-5 text-[15px]">
+                {t('studio.seriesView', { series: seriesDef.name })}
+              </Link>
+              <Link to="/" className="btn btn-secondary min-h-12 px-5 text-[15px]">
+                {t('studio.backHome')}
+              </Link>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
 
   /* ------------------------------- sub-renders ------------------------------ */
 
@@ -902,7 +1027,7 @@ export function StudioPage() {
             <ArrowLeft aria-hidden="true" size={19} strokeWidth={1.5} />
           </Link>
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="truncate text-sm font-medium text-fg">{t('studio.title')}</span>
+            <span className="truncate text-sm font-medium text-fg">{seriesTitle}</span>
             <span className="chip chip-outline hidden md:inline-flex">{t('common.nonCommercialShort')}</span>
             <span
               className={cn(

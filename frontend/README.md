@@ -1,10 +1,11 @@
-# Sentiluna · Muse-v0.1 Web Frontend
+# Sentiluna Web Frontend
 
 Sentiluna 模型门户与 Muse 语音直通数字人体验平台的 React 前端。
 
 - M0：工程骨架、主题/i18n、全部 P0 页面与 Mock 流程、WS 帧/消息协议封装（已验收）
 - M1：门户模型列表、登录/注册/401 自动 refresh、角色底档上传与管理、音色授权朗读核验已接通真实 FastAPI 后端；模型服务未接入时工作台明确显示「模型服务待接入 / 高算力服务暂未上线」，不伪造结果
 - M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站控件采用软质压膜浮雕（Soft-Laminated Emboss）风格，仅「重要信息提示 + 可点按控件」带浮雕，外层容器/卡片/弹窗/分段外框全部平面；移动端按压为平→凸（无凹陷），桌面保留凸→悬停轻抬→按下凹陷；状态/开放/Free/系列标签采用 §7 低饱和淡彩胶囊，仅拒绝/不可用状态使用墨色；清理 AI 腔对举文案；全站页脚署名「CUG刘袁缘课题组」
+- M6：Sentiluna 平台化——站点 title/页眉页脚品牌统一为 Sentiluna（不再使用 Sentiluna · Muse-v0.1）；新增受保护路由 `/studio/:series`，`ModelAction`「立即体验」按模型 `series_slug` 跳 `/studio/<series>`，`/muse` 兼容重定向到 `/studio/muse`（保留 query/hash），`/muse/personas*` 保留；Studio 经 `GET /models` 匹配该系列 `model_version_id` 并在 `POST /sessions` 携带；非 Muse 系列（mock/占位模型）显示「该系列模型待接入」占位，不串到 Muse 且不伪造结果；按钮按 §9 只保留凸起（默认/未选中）与凹陷（按下/选中）两态，取消 hover 位移/形态变化；§10 hover 仅鼠标设备生效：表面亮度 +3–4% + 3 个低对比柔和光斑 4.2s 缓慢漂移（不位移、不改凹凸形态、`prefers-reduced-motion` 只留亮度）
 - M5：按冻结契约 v0.3.0 完成 4 位邮箱验证码注册（60 秒倒计时）、找回密码、教育资格通行票申请与我的申请、个人中心被发放通行票（账户模式明文 + 去激活、邮箱模式发送状态）、管理端 `/admin/pass-applications` 审核（选择 unused 票 + email/account 发放方式 + 拒绝原因）、全站页脚联系方式（邮箱 `link@cug.edu.cn`、电话 `17857509001`、GitHub `https://github.com/Linkliketo/Muse-v0.1`）
 - M2-03：工作台 `turn_mp4` 保底链路支持麦克风录音/上传 -> `POST /sessions` + `POST /sessions/{id}/turn-mp4` -> 播放带音轨 MP4（原生控件、AI 生成标识、非商业声明、`is_download_allowed` 下载控制）；GPU bridge 不可用时保持「模型服务待接入」提示，不伪造结果
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind CSS 4（CSS-first token）+ React Router 7 + Lucide 线性图标
@@ -85,7 +86,8 @@ npm run dev
 | `/models/:series` | 系列详情页 | 公开 | 已接通；`POST /series/{slug}/subscribe` 真实上线通知订阅 |
 | `/login`、`/register` | 登录 / 注册 | 访客 | 已接通；注册需 4 位邮箱验证码（`/auth/email-code` + 60 秒倒计时）；支持站内 `redirect` 安全回跳与 `?pass=` 参数接力 |
 | `/forgot-password` | 找回密码 | 访客 | 已接通（契约 v0.3.0）：`POST /auth/password-reset/request` 统一提示 → 4 位验证码 + 新密码 → `POST /auth/password-reset/confirm` → 跳登录并提示 |
-| `/muse` | Muse 语音直通工作台 | 登录 | 角色绑定/模型离线提示已接通；`/sessions` 权限闸已接通；AI 生成标识 + 非商业声明 + 下载权限提示；真实音画 M2/M3 |
+| `/studio/:series` | 多系列 Studio 工作台 | 登录 | `GET /models` 匹配该系列 model_version，`POST /sessions` 传 `model_version_id`；Muse 为语音直通工作台；非 Muse 占位模型显示「{series} 系列模型待接入」，不伪造结果、不串系列 |
+| `/muse` | 兼容重定向 | — | 重定向到 `/studio/muse`（保留 query/hash）；未登录由 `/studio/muse` 的 ProtectedRoute 跳登录 |
 | `/muse/personas` | 角色底档管理 | 登录 | 已接通（multipart 上传、预览 media token、删除级联） |
 | `/muse/personas/:id/consent` | 音色授权朗读 | 登录 | 已接通（随机授权句 + 4 位数字等宽高亮 + 有效期倒计时 + 录音转 WAV + 校验结果） |
 | `/redeem` | 通行票兑换 | 登录 | 已接通 v0.2.0：预览确认弹窗 → 幂等激活；文案统一通行票/潮汐票/涌浪票；页面提供「申请通行票」入口 |
@@ -112,12 +114,12 @@ frontend/
 │  ├─ m5_smoke.py              # M5 Mock 全流程（验证码/找回密码/申请/审核/account 发放/页脚联系方式）
 │  ├─ m5_live_smoke.py         # M5 真实后端 v0.3.0 API 联调（申请/审核/account|email 发放/去激活/拒绝/403）
 │  ├─ m2_turn_smoke.py         # M2-03 turn_mp4 录音->上传->MP4 播放 + AI/非商用/下载控制/离线降级
-│  └─ soft_emboss_screens.py   # M4/M5 软质压膜浮雕 + §7 淡彩 + §8 按压 + 390×844 浅/深色截图与样式断言
+│  └─ soft_emboss_screens.py   # M4/M5/M6 浮雕/淡彩/两态 §9/hover §10 + 390×844 浅/深色截图与样式断言
 ├─ reports/
 │  ├─ M0-front.md / M1-front.md / M4-front.md
 │  └─ screenshots/             # 本地生成（根 .gitignore 忽略 *.jpg，可脚本复现）
 └─ src/
-   ├─ main.tsx / App.tsx       # Provider 装配、路由与布局（/muse 全屏工作台）
+   ├─ main.tsx / App.tsx       # Provider 装配、路由与布局（/studio/:series 全屏工作台；/muse → /studio/muse）
    ├─ index.css                # 设计 Token（月光白/月夜深蓝）、@layer components、Mood Orb、动效
    ├─ components/
    │  ├─ layout/               # SiteHeader、SiteFooter、AuthShell
@@ -160,6 +162,7 @@ frontend/
 - 申请：`POST /pass-applications`（`{contact_email, real_name, organization, department, identity_type, education_info, reason, requested_series?}` -> 201 `PassApplication`, `status=pending`；重复 pending 409 `PASS_APPLICATION_PENDING`）；`GET /pass-applications/me` -> `{items: PassApplication[]}`。
 - 审核：`GET /admin/pass-applications?status=pending|approved|rejected` -> `{items: PassApplicationAdmin[]}`（含 `user_email/user_nickname`）；`POST /admin/pass-applications/{id}/approve`（`{pass_id, delivery_mode: email|account, note?}` -> `PassGrant`，不含明文）；`POST /admin/pass-applications/{id}/reject`（`{reason}` -> `PassApplication`，`review_note=reason`）。
 - 个人中心：`GET /account/summary.granted_passes` 与 `GET /account/pass-grants` -> `{items: AccountPassGrant[]}`；`pass_plain` 仅 `delivery_mode=account && status=unclaimed` 时非 null；状态 `unclaimed|claimed|expired|revoked`；账户模式去激活调用既有 `POST /passes/redeem`（UUID `Idempotency-Key`）。
+- Session 路由：`POST /sessions` 新增可选 `model_version_id`（省略/null 默认 Muse voice_direct）；`GET /models` 按 `series_slug` 匹配；非 Muse mock/占位模型显示待接入占位，不调用会话接口。
 - 新错误码本地化：`AUTH_CODE_INVALID`、`AUTH_CODE_EXPIRED`、`EMAIL_SEND_FAILED`、`PASS_APPLICATION_PENDING`、`PASS_APPLICATION_NOT_PENDING`、`PASS_GRANT_UNAVAILABLE`（zh-CN / en-US 均覆盖；`AUTH_RATE_LIMITED` 复用既有 `errors.rateLimited`）。
 - 安全：前端只调用同源 `/api/v1/auth/email-code` 与 `/api/v1/auth/password-reset/*`；不包含、不读取、不提交任何 SMTP 授权码/密码或服务器密钥。
 
@@ -189,18 +192,18 @@ python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --por
 
 ## M4 设计规范：软质压膜浮雕 + §7 淡彩 + 文案（用户反馈整改）
 
-规范来源：`docs/design/soft-emboss-design.md`（§1–6 软质压膜浮雕，§7 淡彩补充优先级最高，§8 浮雕作用范围与移动端按压优先级最高）。
+规范来源：`docs/design/soft-emboss-design.md`（§1–6 软质压膜浮雕，§7 淡彩，§8 浮雕作用范围，§9 两态按钮，§10 hover 变亮+水流光感；§9/§10 为最新优先级，覆盖 §8.2 的按压/悬浮形态描述）。
 
-- 控件「软质压膜浮雕」：移除所有控件轮廓 border 与 backdrop-filter（玻璃拟态），改用多层体积阴影（外阴影 + 外高光 + 内阴影/内高光 + 2–4% 曲率渐变），光源固定左上；焦点为外围柔光环（非细描边）；`prefers-reduced-motion` 关闭位移动画、`forced-colors` 保留系统 outline；移动端 390×844 阴影扩散缩小 30–40%，触控热区 ≥44px。桌面端（`@media (hover: hover) and (pointer: fine) and (min-width: 768px)`）保留凸起默认 → hover 轻抬 → 按下凹陷；移动端改为平面默认 → 按下/选中凸起（见 §8 条目）。
+- 控件「软质压膜浮雕」：移除所有控件轮廓 border 与 backdrop-filter（玻璃拟态），改用多层体积阴影（外阴影 + 外高光 + 内阴影/内高光 + 2–4% 曲率渐变），光源固定左上；焦点为外围柔光环（非细描边）；`prefers-reduced-motion` 关闭位移动画、`forced-colors` 保留系统 outline；移动端 390×844 阴影扩散缩小 30–40%，触控热区 ≥44px。
 - 组件基元：`.soft-raised`、`.soft-inset`、`.soft-flat`、`.soft-chip`、`.soft-choice`、`.soft-tab`、`.soft-switch*`、`.soft-checkbox`、`.soft-float`、`.soft-screen`、`.soft-ink`、`.stage-chip`；输入/按钮/标签/Tab/开关/复选框改用该体系。
 - §8 浮雕作用范围与移动端按压：
   - 浮雕只用于「重要信息提示」（状态/提示胶囊、Alert/Toast、关键标签）与「可点按控件」（按钮、Tab/选项、输入框、开关、复选框）；外层容器/框架一律平面（无外阴影/内阴影/高光）：`.glass-card`、`.card-hairline`、`.soft-flat`、`.soft-float`（弹窗/抽屉/下拉/移动菜单）、`.soft-screen`、`.soft-ink` 均为 `box-shadow: none` 同层表面；`soft-tab-slot` 外槽类已从全部 TSX 移除，分段控件容器为平面透明。
   - 首页系列选择条：`role="tablist"` 容器无 `soft-tab-slot`（平面透明，仅保留横向滚动与间距）；未选中 Tab 为平面纯文字+系列色点，选中 Tab 轻微凸起（chip 阴影）。
-  - 触屏/窄屏（`(hover: none)`、`(pointer: coarse)` 或 `max-width: 767px` 任一命中，390×844）：可点按控件默认平面 → 点按/选中直接轻微凸起（`140ms`，无位移、无凹陷态）；输入框/文本域保持默认凹陷材质不参与；focus 柔光环保留。
-  - 桌面（`@media (hover: hover) and (pointer: fine) and (min-width: 768px)`）：按钮/选项默认凸起 → 悬停轻抬 → 按下平滑转凹陷 → 松开回凸起；未选中 Tab 默认平面、悬停凸起、按下凹陷、选中凸起；输入框默认凹陷 + focus 柔光环；所有 hover 规则均由 `hover:hover + pointer:fine + min-width:768px` 门控。
+  - **§9 两态（覆盖 §8.2 的移动平面/按压描述）**：所有可点按控件（`.btn`、`.soft-tab`、`.soft-choice`、`.soft-raised`、可点击 chip、开关/复选框）仅保留凸起（默认/未选中/松开）与凹陷（`:active`/选中/已切换）两态；切换瞬时（无形态过渡动画、无位移）；Tab/选项未选中凸起、选中保持凹陷；瞬时按钮按下凹陷松开凸起；输入框/文本域/下拉仍为凹陷材质；focus 柔光环保留。
+  - **§10 hover（仅 `@media (hover: hover) and (pointer: fine)`）**：hover 不改变凹凸形态、不位移，仅叠加轻微明度提升（`filter: brightness(1.03/1.04)`）+ 淡白 sheen + 3 个低对比柔和径向光斑以 4.2s 周期在 6–12px 内缓慢漂移（伪元素 `pointer-events:none`、只变 transform/opacity）；`prefers-reduced-motion` 关闭漂移只留亮度；触屏不触发 hover。
 - §7 低饱和淡彩胶囊（`chip-green/red/amber/rose/lavender` 等旧语义色已移除，无高饱和纯绿/纯红）：`已上线 · 体验开放` = 淡青 `chip-tint-cyan`；`Free · 免费体验` = 淡黄 `chip-tint-yellow`；通行票/角色授权/生效中等 = 同色系淡彩；系列标签用 PRD 五色马卡龙（Mirror 蓝 / Muse 粉 / Mind 紫 / Sense 青 / World 黄）；淡彩胶囊使用同色系低透明阴影与内高光，浅/深色文字对比度均 ≥ 4.5:1（脚本实测 5.4–8.1:1）。墨色仅用于拒绝/不可用状态（`chip-reject`：已下线、维护中、已用完、已过期、已作废等）；主 CTA 仍为墨白胶囊（浅色墨底白字 / 深色月白底墨字）。首页 Hero 的 Muse 标签使用 `.chip-muse` 柔底 + 次级文字，不再使用深玫红 `chip-rose`。
 - 全站页脚（`SiteFooter`）在「非商业科研预览」声明旁展示署名淡彩胶囊：中文逐字为「CUG刘袁缘课题组」，英文为「CUG Liu Yuanyuan Research Group」；并展示联系方式：`mailto:link@cug.edu.cn`、`tel:17857509001`、`https://github.com/Linkliketo/Muse-v0.1`（新标签页 + `rel="noopener"`）；390×844 下纵向/横向可换行、不溢出。
-- M5 新增页面（注册验证码、找回密码、`/apply-pass`、个人中心被发放通行票/申请、`/admin/pass-applications` 审核列表与弹窗）全部沿用 §6/§7/§8：容器/卡片/弹窗平面无浮雕、输入框凹陷+focus 柔光环、按钮/Tab/选项触屏平→凸、状态胶囊淡彩（拒绝/不可用 `chip-reject`）、无边框/无毛玻璃。
+- M5/M6 新增页面与工作台（注册验证码、找回密码、`/apply-pass`、个人中心被发放通行票/申请、`/admin/pass-applications` 审核、`/studio/:series` 占位）全部沿用 §6/§7/§8/§9/§10：容器/卡片/弹窗平面无浮雕、输入框凹陷+focus 柔光环、按钮/Tab/选项两态（凸起/凹陷）、状态胶囊淡彩（拒绝/不可用 `chip-reject`）、无边框/无毛玻璃。
 - 清理“不是…是/而是…”AI 腔：`home.demoTitle` 改为「声音直达，表情随声而生」/「Voice straight through, expression follows」；`admin.forbiddenDesc` 改为「仅管理员可访问管理后台」/「Administrator access is required for the admin area.」；单元测试对 zh/en 文案做正则防回归。
 - 通行票相关中文文案不含“码”字：统一「通行票 / 输入通行票 / 潮汐票 / 涌浪票」；列表脱敏字段为「脱敏展示」；英语统一 Pass / Tide Pass / Swell Pass。
 
@@ -241,4 +244,4 @@ python <webapp-testing>/scripts/with_server.py --server "npm run dev" --port 517
 
 `m4_live_smoke.py` 覆盖：公开 `/models` 5 系列 released/free、`/muse` 未登录仍跳登录、`/series/world/subscribe` 200、注册 201、`/account/summary` 200、管理员登录 200、`PATCH /admin/models/{id}` 下载开关（验证后还原）、`POST /admin/passes` 201（潮汐票 + 涌浪票，含 `quota_config.daily_turns/daily_video_seconds/max_concurrency`、一次性明文/邀请链接/CSV/脱敏列表）、`GET /admin/passes?status=unused` 200 且列表状态为「未使用」、`POST /passes/preview` 200、`POST /passes/redeem` 200（带 UUID `Idempotency-Key`）、同键重放 `is_replayed=true`、新键重复兑换 409 `PASS_ALREADY_REDEEMED`、个人中心资格卡展示、非管理员 `/admin/passes` 403。
 
-`soft_emboss_screens.py` 覆盖：390×844 首页/系列页/登录/注册/工作台/角色底档/授权核验/通行票/确认弹窗/个人中心/设置/管理端模型/管理端通行票/生成弹窗（浅色与深色）+ 桌面首页，并逐页断言：控件无 border、全页无 backdrop-filter；§8 外层容器/卡片/弹窗/列表全部平面（`box-shadow: none`）且全站无 `soft-tab-slot`；首页 tablist 无外槽、未选中 Tab 平面、选中 Tab 凸起；移动端按钮/Tab/选项默认平面 → 按住 `:active` 直接凸起（outer layer ≥2、无位移、过渡 ≤160ms、非凹陷），松开回平面；桌面按钮/Tab 保留凸起/平面 → 悬停轻抬 → 按下 inset（outer=0）→ 松开回凸起；输入框默认凹陷 + focus 柔光环；无横向溢出、主要触控目标 ≥44px；淡彩胶囊文字对比度 ≥4.5:1 且非拒绝状态无黑底白字；页脚中文署名逐字一致且不溢出；产出触屏按压态截图 `m4-emboss-mobile-23-touch-btn-active.jpg`、`24-touch-tab-active.jpg`。
+`soft_emboss_screens.py` 覆盖：390×844 首页/系列页/登录/注册/找回密码/角色底档/授权核验/通行票/确认弹窗/个人中心/设置/管理端/工作台（Muse 与 Mirror/World 待接入占位）/弹窗（浅色与深色）+ 桌面首页，并逐页断言：控件无 border、全页无 backdrop-filter；外层容器/卡片/弹窗/列表全部平面（`box-shadow: none`）且全站无 `soft-tab-slot`；§9 未选中 Tab/选项凸起、选中/按下凹陷，按钮默认凸起→` :active` 凹陷(outer=0)→松开凸起，触控通过 CDP `forcePseudoState('active')` 模拟且无 hover；§10 桌面 hover 亮度/水波光斑/不位移/形态阴影不变，`prefers-reduced-motion` 关闭漂移保留亮度，触屏不触发 hover；输入框默认凹陷 + focus 柔光环；无横向溢出、主要触控目标 ≥44px；淡彩胶囊文字对比度 ≥4.5:1 且非拒绝状态无黑底白字；页脚中文署名/联系方式/品牌标题 `Sentiluna`；产出 `m6-emboss-desktop-hover.jpg`、`m6-emboss-mobile-01-studio-mirror.jpg`、`m6-emboss-mobile-02-studio-world-dark.jpg`。

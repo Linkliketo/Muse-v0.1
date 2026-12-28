@@ -126,8 +126,8 @@ describe('API client token refresh (contract /auth/refresh)', () => {
     expect(withMediaToken('http://localhost:5173/api/v1/media/abc/play')).toBe(
       'http://localhost:5173/api/v1/media/abc/play?token=old-access',
     );
-    expect(withMediaToken('https://muse.linkling.cn/api/v1/media/abc/play')).toBe(
-      'https://muse.linkling.cn/api/v1/media/abc/play',
+    expect(withMediaToken('https://sentiluna.linkling.cn/api/v1/media/abc/play')).toBe(
+      'https://sentiluna.linkling.cn/api/v1/media/abc/play',
     );
     expect(withMediaToken('https://evil.example/api/v1/media/abc/play')).toBe('https://evil.example/api/v1/media/abc/play');
     expect(withMediaToken('blob:http://localhost:5173/x')).toBe('blob:http://localhost:5173/x');
