@@ -28,3 +28,13 @@ CUDA_VISIBLE_DEVICES=1 bash scripts/run_bridge_remote.sh
 - `flashhead_engine.py`：FlashHead Lite 常驻引擎（加载一次、warmup、肖像潜变量复用、24 帧/块流式生成、水印、MP4 封装）。
 - `audio_utils.py`：ffmpeg 解码转 16kHz 单声道 WAV、`resample_poly` 重采样、640 采样点/帧对齐。
 - `config.py`：环境变量配置（默认 `$HOME/data/Muse/...`，不含连接信息）。
+
+## M3 内部实时流 WS（已实现，v0.3.0）
+
+- `WS /v1/sessions/{worker_session_id}/stream`（同端口 18091）：
+  - 握手：首条 `session.start{sample_rate:16000}` -> `session.ready{session_id,worker_session_id}`；未知会话 `error{NOT_FOUND}` + close 4404；首条非法 `error{VALIDATION_ERROR}` + close 4400。
+  - 二进制帧同公开 `ws-protocol.md`：12 字节大端头 `>B3xQ`，`0x01` 上行 PCM（16k mono s16le 20ms=640B）、`0x02` 下行 PCM、`0x03` 下行 JPEG 512×512@25fps（每帧 640 采样/40ms，AI GENERATED 水印），timestamp_ms 相对 session.ready 单调递增（音频 ts、ts+20；视频 ts+30；下一 tick ts+40）。
+  - VAD：20ms 帧 RMS 阈值 350 int16；检测到语音后静音 >=700ms 触发本轮；支持可选内部 `turn.end`；生成期间上行 0x01 忽略。
+  - 事件：`reply.start`（触发即发）-> `reply.text_delta`（16 字分片，只读旁路）-> 40ms tick 2×0x02 + 1×0x03 -> `reply.done{audio_duration_ms}`；`session.interrupt` 立即回 `reply.interrupted{reply_id}` 并停止该 reply 后续帧/不发 done（实测 5.6ms，0 后续帧）；`session.ping` -> `session.pong`。
+  - 并发：复用 `op_lock` 单路，忙时 `error{QUEUE_BUSY}`；WS 断开取消在途生成、释放锁并清理临时目录；DELETE 释放会话。
+  - 测试：`tests/ws_smoke.py`（node-3，httpx + websockets）；实测报告见 `reports/M3-model.md`。

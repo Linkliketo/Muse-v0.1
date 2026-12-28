@@ -1,17 +1,23 @@
 """FastAPI app for the M2 session bridge (127.0.0.1:18091 on node-3, tunneled to backend 18092)."""
 from __future__ import annotations
 
+import asyncio
 import base64
+import io
 import json
 import logging
+import shutil
+import struct
 import threading
 import time
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+import numpy as np
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
@@ -27,8 +33,16 @@ from .config import BridgeSettings
 from .flashhead_engine import FlashHeadEngine, FlashHeadSettings
 from .omni_client import OmniClient, OmniError
 
-SERVICE_VERSION = "0.2.0"
+SERVICE_VERSION = "0.3.0"
+
+
+def HEADER_PACK(frame_type: int, ts_ms: int) -> bytes:
+    return struct.pack(">B3xQ", frame_type, int(ts_ms))
 logger = logging.getLogger("muse.bridge")
+
+
+class TurnCancelled(Exception):
+    """Raised when an in-flight WS reply is cancelled by session.interrupt."""
 
 
 @dataclass
@@ -246,13 +260,18 @@ def create_app(
         if fh_engine.current_session_id != state.worker_session_id:
             fh_engine.prepare_session(state.worker_session_id, state.portrait_path)
 
-    def _run_turn(state: SessionState, user_wav: Path, turn_id: str, work_dir: Path) -> dict:
+    def _generate_core(
+        state: SessionState,
+        user_pcm: np.ndarray,
+        turn_id: str,
+        work_dir: Path,
+        cancel_event: threading.Event | None = None,
+    ) -> dict:
+        """Run one turn: user PCM -> omni reply text/audio -> FlashHead frames (without muxing)."""
         started = time.perf_counter()
+        if user_pcm is None or len(user_pcm) == 0:
+            raise ValueError("empty user audio")
         _ensure_active(state)
-        # split user audio into 1s chunks (always send full 1s chunks to omni prefill)
-        sr, user_pcm = read_wav_s16(user_wav)
-        if sr != 16000:
-            user_pcm = resample_pcm16(user_pcm, sr, 16000)
         chunk_dir = work_dir / "chunks"
         chunk_dir.mkdir(parents=True, exist_ok=True)
         chunk_len = 16000
@@ -265,10 +284,13 @@ def create_app(
             write_wav_s16(p, chunk, 16000)
             omni_client.prefill_audio(p)
 
+        # Always finish the omni turn even if cancelled so the shared context stays consistent.
         debug_dir = work_dir / "omni_debug"
         reply_text = omni_client.decode(debug_dir)
         wavs = omni_client.wait_for_tts(timeout=180.0)
         omni_client.finish_turn()
+        if cancel_event is not None and cancel_event.is_set():
+            raise TurnCancelled()
 
         tts_rate, tts_pcm = concat_wavs_same_rate(wavs)
         reply_16k = resample_pcm16(tts_pcm, tts_rate, 16000)
@@ -279,15 +301,11 @@ def create_app(
         frames = fh_engine.apply_watermark(frames)
         target_samples = frames.shape[0] * 640  # 25fps -> 640 samples/frame @16k
         reply_padded = pad_or_trim(reply_16k, target_samples)
-        out_mp4 = work_dir / "output.mp4"
-        fh_engine.mux_mp4(frames, reply_padded, out_mp4, work_dir / "mux")
-        out_wav = work_dir / "reply_16k.wav"
-        write_wav_s16(out_wav, reply_padded, 16000)
-
+        if cancel_event is not None and cancel_event.is_set():
+            raise TurnCancelled()
         latency_ms = int((time.perf_counter() - started) * 1000)
-        duration_ms = int(round(frames.shape[0] / 25.0 * 1000))
         logger.info(
-            "turn done turn_id=%s frames=%d chunks=%d gen_ms=%d latency_ms=%d",
+            "turn generated turn_id=%s frames=%d chunks=%d gen_ms=%d latency_ms=%d",
             turn_id,
             frames.shape[0],
             gen_stats["chunks"],
@@ -296,12 +314,42 @@ def create_app(
         )
         return {
             "reply_text": reply_text,
+            "frames": frames,
+            "reply_padded": reply_padded,
+            "gen_stats": gen_stats,
+            "latency_ms": latency_ms,
+        }
+
+    def _encode_jpegs(frames: np.ndarray, quality: int = 85) -> list[bytes]:
+        from PIL import Image
+
+        out: list[bytes] = []
+        for i in range(frames.shape[0]):
+            buf = io.BytesIO()
+            Image.fromarray(frames[i]).save(buf, format="JPEG", quality=quality)
+            out.append(buf.getvalue())
+        return out
+
+    def _run_turn(state: SessionState, user_wav: Path, turn_id: str, work_dir: Path) -> dict:
+        sr, user_pcm = read_wav_s16(user_wav)
+        if sr != 16000:
+            user_pcm = resample_pcm16(user_pcm, sr, 16000)
+        core = _generate_core(state, user_pcm, turn_id, work_dir)
+        frames = core["frames"]
+        reply_padded = core["reply_padded"]
+        out_mp4 = work_dir / "output.mp4"
+        fh_engine.mux_mp4(frames, reply_padded, out_mp4, work_dir / "mux")
+        out_wav = work_dir / "reply_16k.wav"
+        write_wav_s16(out_wav, reply_padded, 16000)
+        duration_ms = int(round(frames.shape[0] / 25.0 * 1000))
+        return {
+            "reply_text": core["reply_text"],
             "audio_base64": base64.b64encode(out_wav.read_bytes()).decode("ascii"),
             "audio_mime_type": "audio/wav",
             "video_base64": base64.b64encode(out_mp4.read_bytes()).decode("ascii"),
             "video_mime_type": "video/mp4",
             "duration_ms": duration_ms,
-            "latency_ms": latency_ms,
+            "latency_ms": core["latency_ms"],
         }
 
     @app.post("/v1/sessions/{worker_session_id}/turn-mp4")
@@ -354,6 +402,262 @@ def create_app(
             return JSONResponse(status_code=200, content=result)
         finally:
             op_lock.release()
+
+    @app.websocket("/v1/sessions/{worker_session_id}/stream")
+    async def stream_ws(ws: WebSocket, worker_session_id: str) -> None:
+        await ws.accept()
+        with sessions_lock:
+            state = sessions.get(worker_session_id)
+        if not fh_engine.ready:
+            await ws.send_text(json.dumps({"type": "error", "code": "MODEL_UNAVAILABLE", "message": "session bridge is not ready yet"}))
+            await ws.close(code=1011)
+            return
+        if state is None:
+            await ws.send_text(json.dumps({"type": "error", "code": "NOT_FOUND", "message": "worker session not found"}))
+            await ws.close(code=4404)
+            return
+
+        send_lock = asyncio.Lock()
+
+        async def send_json(obj: dict) -> None:
+            async with send_lock:
+                await ws.send_text(json.dumps(obj, ensure_ascii=False))
+
+        async def send_bin(frame_type: int, ts_ms: int, payload: bytes) -> None:
+            async with send_lock:
+                await ws.send_bytes(HEADER_PACK(frame_type, ts_ms) + payload)
+
+        try:
+            first = await asyncio.wait_for(ws.receive(), timeout=10.0)
+        except asyncio.TimeoutError:
+            await send_json({"type": "error", "code": "VALIDATION_ERROR", "message": "session.start timeout"})
+            await ws.close(code=4400)
+            return
+        except Exception:
+            return
+        if first.get("type") == "websocket.disconnect":
+            return
+        try:
+            start_msg = json.loads(first.get("text") or "")
+        except Exception:
+            await send_json({"type": "error", "code": "VALIDATION_ERROR", "message": "first message must be session.start JSON"})
+            await ws.close(code=4400)
+            return
+        if start_msg.get("type") != "session.start" or int(start_msg.get("sample_rate") or 0) != 16000:
+            await send_json({"type": "error", "code": "VALIDATION_ERROR", "message": "first message must be session.start with sample_rate=16000"})
+            await ws.close(code=4400)
+            return
+
+        session_start_mono = time.monotonic()
+        await send_json({"type": "session.ready", "session_id": state.session_id, "worker_session_id": worker_session_id})
+
+        stream: dict = {"reply_id": None, "thread_cancel": None, "task": None, "last_ts": 0, "reply_dirs": []}
+
+        def trigger_turn(pcm_bytes: bytes) -> None:
+            if stream["reply_id"] is not None:
+                return
+            reply_id = uuid.uuid4().hex[:16]
+            work_dir = state.work_dir / "turns" / f"ws-{reply_id}"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            stream["reply_dirs"].append(work_dir)
+            cancel = threading.Event()
+            stream["reply_id"] = reply_id
+            stream["thread_cancel"] = cancel
+            stream["task"] = asyncio.create_task(run_reply(pcm_bytes, work_dir, reply_id, cancel))
+
+        async def run_reply(pcm_bytes: bytes, work_dir: Path, reply_id: str, t_cancel: threading.Event) -> None:
+            if not op_lock.acquire(blocking=False):
+                if stream.get("reply_id") == reply_id:
+                    stream["reply_id"] = None
+                    stream["thread_cancel"] = None
+                await send_json({"type": "error", "code": "QUEUE_BUSY", "message": "worker is busy with another request"})
+                return
+            try:
+                await send_json({"type": "reply.start", "reply_id": reply_id})
+                user_pcm = np.frombuffer(pcm_bytes, dtype="<i2").copy()
+                try:
+                    core = await run_in_threadpool(_generate_core, state, user_pcm, reply_id, work_dir, t_cancel)
+                except TurnCancelled:
+                    return
+                except Exception as exc:
+                    logger.exception("ws turn failed")
+                    if stream.get("reply_id") == reply_id and not t_cancel.is_set():
+                        code = "MODEL_UNAVAILABLE" if isinstance(exc, OmniError) else "INTERNAL_ERROR"
+                        await send_json({"type": "error", "code": code, "message": f"{type(exc).__name__}: {exc}"[:300]})
+                    return
+                if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                    return
+
+                reply_text = (core["reply_text"] or "").strip()
+                pieces = [reply_text[i : i + 16] for i in range(0, len(reply_text), 16)] or [""]
+                for idx, piece in enumerate(pieces):
+                    if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                        return
+                    await send_json({"type": "reply.text_delta", "reply_id": reply_id, "delta": piece, "is_final": idx == len(pieces) - 1})
+
+                frames = core["frames"]
+                jpegs = await run_in_threadpool(_encode_jpegs, frames)
+                now_ms = int((time.monotonic() - session_start_mono) * 1000)
+                base_ms = max(now_ms, int(stream["last_ts"]) + 40)
+                audio_bytes = core["reply_padded"].astype("<i2").tobytes()
+                n_frames = int(frames.shape[0])
+                for i in range(n_frames):
+                    if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                        return
+                    tick = time.monotonic()
+                    ts_audio = base_ms + i * 40
+                    # Hold send_lock for the whole 40ms tick so session.interrupt's
+                    # reply.interrupted can never interleave between audio/video frames of a tick.
+                    async with send_lock:
+                        if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                            return
+                        await ws.send_bytes(HEADER_PACK(0x02, ts_audio) + audio_bytes[i * 640 : (i + 1) * 640])
+                        await ws.send_bytes(HEADER_PACK(0x02, ts_audio + 20) + audio_bytes[(i + 1) * 640 : (i + 2) * 640])
+                        # video frame +30ms so the global frame sequence stays strictly increasing
+                        # (audio ts, ts+20; video ts+30; next tick ts+40).
+                        await ws.send_bytes(HEADER_PACK(0x03, ts_audio + 30) + jpegs[i])
+                    stream["last_ts"] = ts_audio + 40
+                    remain = 0.04 - (time.monotonic() - tick)
+                    if remain > 0:
+                        await asyncio.sleep(remain)
+                if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                    return
+                await send_json({"type": "reply.done", "reply_id": reply_id, "audio_duration_ms": n_frames * 40})
+            except Exception:
+                logger.exception("ws reply task error")
+            finally:
+                if stream.get("reply_id") == reply_id:
+                    stream["reply_id"] = None
+                    stream["thread_cancel"] = None
+                    stream["task"] = None
+                op_lock.release()
+
+        FRAME_BYTES = 640
+        RMS_THRESHOLD = 350.0
+        SILENCE_END_MS = 700
+        pending = bytearray()
+        preroll: deque[bytes] = deque(maxlen=15)
+        collected = bytearray()
+        in_speech = False
+        silence_ms = 0
+        speech_ms = 0
+
+        def reset_vad() -> None:
+            nonlocal in_speech, silence_ms, speech_ms
+            pending.clear()
+            preroll.clear()
+            collected.clear()
+            in_speech = False
+            silence_ms = 0
+            speech_ms = 0
+
+        def finish_turn() -> None:
+            pcm = bytes(collected)
+            reset_vad()
+            if len(pcm) >= FRAME_BYTES:
+                trigger_turn(pcm)
+
+        def process_pcm(payload: bytes) -> None:
+            nonlocal in_speech, silence_ms, speech_ms
+            if stream["reply_id"] is not None:
+                return  # ignore microphone audio while a reply is active
+            pending.extend(payload)
+            while len(pending) >= FRAME_BYTES:
+                chunk = bytes(pending[:FRAME_BYTES])
+                del pending[:FRAME_BYTES]
+                arr = np.frombuffer(chunk, dtype="<i2").astype(np.float32)
+                rms = float(np.sqrt(np.mean(arr * arr))) if len(arr) else 0.0
+                if not in_speech:
+                    preroll.append(chunk)
+                    if rms >= RMS_THRESHOLD:
+                        in_speech = True
+                        speech_ms = 20
+                        silence_ms = 0
+                        collected.clear()
+                        for p in preroll:
+                            collected.extend(p)
+                        preroll.clear()
+                else:
+                    collected.extend(chunk)
+                    if rms >= RMS_THRESHOLD:
+                        speech_ms += 20
+                        silence_ms = 0
+                    else:
+                        silence_ms += 20
+                        if silence_ms >= SILENCE_END_MS:
+                            finish_turn()
+                            break
+
+        async def handle_text(raw: str) -> None:
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                await send_json({"type": "error", "code": "VALIDATION_ERROR", "message": "invalid JSON"})
+                return
+            mtype = msg.get("type")
+            if mtype == "session.interrupt":
+                rid = stream.get("reply_id")
+                if rid is not None:
+                    cancel = stream.get("thread_cancel")
+                    if cancel is not None:
+                        cancel.set()
+                    stream["reply_id"] = None
+                    await send_json({"type": "reply.interrupted", "reply_id": rid})
+            elif mtype == "session.ping":
+                pong: dict = {"type": "session.pong"}
+                if "client_time_ms" in msg:
+                    pong["client_time_ms"] = msg.get("client_time_ms")
+                await send_json(pong)
+            elif mtype == "turn.end":
+                if stream.get("reply_id") is None and in_speech and len(collected) >= FRAME_BYTES:
+                    finish_turn()
+            elif mtype == "session.start":
+                await send_json({"type": "session.ready", "session_id": state.session_id, "worker_session_id": worker_session_id})
+            else:
+                await send_json({"type": "error", "code": "VALIDATION_ERROR", "message": f"unknown message type: {mtype}"})
+
+        try:
+            while True:
+                message = await ws.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
+                text = message.get("text")
+                data = message.get("bytes")
+                if text is not None:
+                    await handle_text(text)
+                    continue
+                if data is None:
+                    continue
+                if len(data) < 12 or data[1:4] != b"\x00\x00\x00":
+                    await send_json({"type": "error", "code": "VALIDATION_ERROR", "message": "invalid binary frame header"})
+                    continue
+                if data[0] == 0x01:
+                    payload = data[12:]
+                    if len(payload) > 65536:
+                        await send_json({"type": "error", "code": "VALIDATION_ERROR", "message": "PCM frame exceeds 64 KiB"})
+                        continue
+                    process_pcm(payload)
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            logger.exception("ws receive loop error")
+        finally:
+            cancel = stream.get("thread_cancel")
+            if cancel is not None:
+                cancel.set()
+            stream["reply_id"] = None
+            task = stream.get("task")
+            if task is not None and not task.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+                except Exception:
+                    pass
+            for d in stream.get("reply_dirs", []):
+                shutil.rmtree(d, ignore_errors=True)
+            try:
+                await ws.close()
+            except Exception:
+                pass
 
     @app.delete("/v1/sessions/{worker_session_id}")
     async def delete_session(worker_session_id: str) -> JSONResponse:
