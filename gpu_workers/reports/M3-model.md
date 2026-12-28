@@ -24,7 +24,7 @@
 
 ## 2. 部署与状态（node-3）
 
-- 同步代码后重启 bridge（screen `muse-bridge`，python PID 11472，`/data/users/lsc/Muse/logs/bridge.pid`；omni 未改仍 PID 58197，GPU0 ~11.95GB）。
+- 同步代码后重启 bridge（screen `muse-bridge`，python PID 11472，`$DATA/Muse/logs/bridge.pid`；omni 未改仍 PID 58197，GPU0 ~11.95GB）。
 - `GET /health/ready` 200（`service_version=0.3.0`, `warmup_done=true`, `warmup_ms≈1002`, `omni_ready=true`, GPU1 6264/24259 MiB）。
 - 本地 Windows 隧道 `127.0.0.1:18092 -> node-3 18091` 仍在线，本地 `http://127.0.0.1:18092/health/ready` = 200；bridge 日志可见后端已通过隧道成功调用 `POST /v1/sessions/.../turn-mp4` 200。
 - 依赖补充：flashhead env 增加 `websockets==14.2`（uvicorn WS 运行时）；其余环境未变（torch 2.6.0+cu118、xfuser 0.4.3、av 14.2.0）。

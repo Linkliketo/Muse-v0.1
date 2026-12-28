@@ -22,6 +22,8 @@ import uuid
 import wave
 from pathlib import Path
 
+DATA_ROOT = Path.home() / "data" / "Muse" / "testdata"
+
 import httpx
 import websockets
 
@@ -60,10 +62,10 @@ async def main() -> int:
         pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-url", default="http://127.0.0.1:18091")
-    ap.add_argument("--portrait", default="/data/users/lsc/Muse/testdata/portrait.png")
-    ap.add_argument("--ref-audio", default="/data/users/lsc/Muse/testdata/ref_audio.wav")
-    ap.add_argument("--user-audio", default="/data/users/lsc/Muse/testdata/user_16k.wav")
-    ap.add_argument("--user-audio-2", default="/data/users/lsc/Muse/testdata/user_16k_2.wav")
+    ap.add_argument("--portrait", default=str(DATA_ROOT / "portrait.png"))
+    ap.add_argument("--ref-audio", default=str(DATA_ROOT / "ref_audio.wav"))
+    ap.add_argument("--user-audio", default=str(DATA_ROOT / "user_16k.wav"))
+    ap.add_argument("--user-audio-2", default=str(DATA_ROOT / "user_16k_2.wav"))
     ap.add_argument("--save-jpeg", default="")
     args = ap.parse_args()
 
