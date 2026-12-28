@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sentiluna Muse-v0.1 Backend API
-  version: 0.3.0-draft
+  version: 0.3.0
   description: |
     REST contract for the Muse-v0.1 voice-direct digital human experience
     (non-commercial research preview; no payment or recharge logic).
@@ -2691,9 +2691,10 @@ components:
           type: array
           maxItems: 5
           default: []
+          description: Optional series slugs (application-layer whitelist mirror/muse/mind/sense/world, deduplicated).
           items:
             type: string
-            pattern: '^[a-z0-9][a-z0-9-]{0,63}$'
+            enum: [mirror, muse, mind, sense, world]
     PassApplication:
       type: object
       required:

@@ -14,6 +14,23 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.3.0 — 2026-12-27 (FROZEN)
+
+Muse-captain approved freezing the M5 contract extension at **v0.3.0** (decision `docs/decisions/M5-02-contract-freeze-v030.md`) after Muse-PR consistency pre-review APPROVE (`reviews/M5-01-contract-preview.md`):
+
+- `contracts/openapi.yaml` `info.version` = `0.3.0`; contents as drafted in `e550f36` plus `PassApplicationCreateRequest.requested_series` items restricted to enum `[mirror, muse, mind, sense, world]` (per pre-review §2.4; backend also validates/deduplicates in the application layer).
+- Implementation requirements accepted from pre-review §2:
+  1. `email-code` / `password-reset/request` anti-enumeration and SMTP-failure semantics are identical for existing and non-existing emails (always send the code; failure -> 503 `EMAIL_SEND_FAILED` for both).
+  2. Verification codes are stored only as keyed HMAC-SHA256 hashes (server secret), never plaintext or bare SHA-256; Redis-C atomic one-time consumption and attempt counting, verification fails closed on Redis errors.
+  3. Send limits 1/email/60s, 5/email/hour, per-IP hourly, with `Retry-After`; no code/credential in logs or HTTP responses.
+  4. `requested_series` whitelist `mirror/muse/mind/sense/world` + dedupe.
+  5. Approve transaction locks `pass_applications` then `passes`; SMTP send has a hard timeout <= 10s inside the transaction; on send failure the whole transaction rolls back (application pending, pass unused, no grant/audit rows) and returns 503 `EMAIL_SEND_FAILED`; `pass_grants.pass_id` has a DB unique constraint.
+  6. Single pending application per user serialized via a user-row lock; duplicate returns 409 `PASS_APPLICATION_PENDING`.
+  7. Password reset enforces the same password strength as registration (8-128 chars with letters and digits, Argon2) and revokes all `auth_sessions` refresh tokens.
+- Pass plaintext needed for granting is stored encrypted at rest (Fernet, `PASS_ENCRYPTION_KEY` env or derived from JWT secret with warning) in `passes.pass_plain_encrypted` and `pass_grants.pass_plain_encrypted`; contract responses/lists never expose it except `AccountPassGrant.pass_plain` for account-mode unclaimed grants of the owner.
+- WebSocket protocol unchanged (`ws-protocol.md`, `ws-messages.schema.json`).
+- Any change after this freeze requires Muse-captain approval via herdr; implementation proceeds in `backend/` (MUSE-M5-01).
+
 ## v0.3.0-draft — 2026-12-27 (MUSE-M5-01, pending captain approval)
 
 Draft contract extension for M5 (email verification codes, password reset, education pass applications + admin review/grant):
