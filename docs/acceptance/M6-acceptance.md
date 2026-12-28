@@ -26,3 +26,10 @@
 ## 遗留
 
 - 真实 `turn_mp4` 端到端验收待 node-3 的 18091 FlashHead bridge 就绪（18090 omni 曾 `status:ok`，当前 node-3 服务进程已不在，Muse-model 正在排查重启）。隧道已备：阿里云 18091（→本机 ASR）、18092（→本机→node-3 18091）。
+
+## 追加：M6-03 / M6-04（§11 hover 简化 + §12 外阴影全包对称）复验通过
+
+- Muse-PR 复审 APPROVE（`reviews/M6-review.md` rev.2，commit df51447）；Muse-front 提交 `5b37a53`。
+- §11：hover 仅整体 `filter: brightness(1.03 浅 / 1.04 深)` 约 160ms，彻底移除 sheen/径向光斑/`@keyframes`/伪元素漂移；不位移、不改凸/凹两态；仅 `(hover:hover) and (pointer:fine)`；触屏不触发；reduced-motion 保留亮度。
+- §12：外阴影全包且对称——新增 `--emboss-ambient-1/2/3`，凸起/胶囊/凹陷/移动端全部居中全向多层阴影（`0 0 6px`/`0 0 16px` + 极小居中 `0 2px 4px`），四边均有柔和阴影，删除旧单侧偏移阴影；inset 双向内阴影四周完整。
+- 线上部署：`assets/index-DJqR3pWJ.js` + `index-C-mcZCWC.css`（commit 5b37a53 构建产物），CSS 抽查 `water-drift`/`sheen`/`translateY(-1px)`/`6px 6px 14px` 均为 0。
