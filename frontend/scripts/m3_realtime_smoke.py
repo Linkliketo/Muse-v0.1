@@ -482,7 +482,7 @@ def run_failure_flow(browser, *, ws_close: bool) -> None:
     connect = page.get_by_role("button", name=re.compile("连接实时流|重试实时连接"))
     check(connect.count() >= 1, "connect button visible")
     connect.first.click()
-    page.wait_for_selector("text=实时语音直通正在开发中，暂不可用，请使用按轮生成视频（MP4）", timeout=12000)
+    page.wait_for_selector("text=实时语音直通暂不可用，请使用按轮生成视频（MP4）", timeout=12000)
     body_text = page.locator("main").inner_text()
     check("实时语音直通暂不可用，请切换到按轮生成视频（MP4）继续体验。" in body_text, "friendly realtime fallback hint shown")
     check("模型服务暂不可用" not in body_text and "模型服务待接入" not in body_text, "WS failure must not show misleading model-unavailable copy")

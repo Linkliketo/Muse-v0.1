@@ -2,7 +2,7 @@
 
 Uses real frontend mode (VITE_USE_MOCK=false) with Playwright network interception, a fake microphone device,
 and a synthetic /sessions + /sessions/{id}/turn-mp4 backend response so the Studio recording/upload/playback path is
-verified without needing the GPU worker. Also verifies graceful "模型服务待接入" fallback when the bridge is down.
+verified without needing the GPU worker. Also verifies no offline banner before a real failure, and the "模型服务暂不可用，请稍后重试" banner + localized error when the bridge is down.
 
 Run:
   python <webapp-testing>/scripts/with_server.py --server "npm run dev" --port 5173 -- python scripts/m2_turn_smoke.py
@@ -219,8 +219,10 @@ def main() -> None:
         page1.on("pageerror", lambda err: errors.append(f"case1 pageerror: {err}"))
         open_turn_mode(page1)
         check(page1.locator("#turn-record-button").count() == 1, "turn_mp4 panel visible")
-        # In turn_mp4 mode, the model-pending notice explains the high-compute bridge state until a turn succeeds.
-        check("模型服务待接入" in page1.locator("main").inner_text(), "turn_mp4 shows model pending notice before first success")
+        # Before any real failure, live mode is unknown/online: turn_mp4 must not show an offline banner.
+        pre_text1 = page1.locator("main").inner_text()
+        check("模型服务待接入" not in pre_text1 and "模型服务暂不可用" not in pre_text1, "turn_mp4 hides offline banner before first real failure")
+        check("高算力服务暂未上线" not in pre_text1, "no legacy high-compute-offline copy by default")
         record_turn(page1)
         # Wait for the mocked turn-mp4 response and playback element.
         page1.wait_for_selector("main video", timeout=12000)
@@ -248,7 +250,7 @@ def main() -> None:
         check(NOTICE in main_text1, "non-commercial notice present near player")
         check("暂不支持下载" in main_text1, "download disabled note shown when is_download_allowed=false")
         check(page1.get_by_role("link", name="下载视频").count() == 0, "download link hidden when is_download_allowed=false")
-        check("模型服务待接入" not in page1.locator("main").inner_text(), "offline notice clears after successful turn")
+        check("模型服务待接入" not in page1.locator("main").inner_text() and "模型服务暂不可用" not in page1.locator("main").inner_text(), "offline notice clears after successful turn")
         check("回复视频已生成" in page1.locator("main").inner_text(), "turn success notice shown")
         shot(page1, "m2-turn-01-recorded-result-no-download.jpg")
 
@@ -278,12 +280,15 @@ def main() -> None:
         page3 = ctx3.new_page()
         page3.on("pageerror", lambda err: errors.append(f"case3 pageerror: {err}"))
         open_turn_mode(page3)
+        pre_text3 = page3.locator("main").inner_text()
+        check("模型服务暂不可用" not in pre_text3 and "模型服务待接入" not in pre_text3, "turn_mp4 hides offline banner before failure")
         record_turn(page3)
         page3.wait_for_timeout(1200)
         text3 = page3.locator("main").inner_text()
         check(len(state3.get("turn_requests", [])) == 1, "failed turn request sent")
-        check("模型服务待接入" in text3, "offline notice stays when bridge unavailable")
-        check("模型服务暂不可用" in text3 or "请求失败" in text3, "turn error localized when bridge unavailable")
+        check("模型服务暂不可用" in text3, "real model failure shows unavailable banner")
+        check("模型服务暂不可用，请稍后重试" in text3, "unavailable banner/error contains retry-later copy")
+        check("模型服务待接入" not in text3 and "高算力服务暂未上线" not in text3, "legacy pending/high-compute copy removed after failure")
         check(page3.locator("main video").count() == 0, "no fake video when bridge unavailable")
         shot(page3, "m2-turn-03-bridge-unavailable.jpg")
         ctx3.close()

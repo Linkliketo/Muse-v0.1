@@ -112,8 +112,13 @@ export function StudioPage() {
 
   const [consentBlocked, setConsentBlocked] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
-  // In live mode we do not assume the high-compute model service is online until a session/turn proves it.
-  const [modelServiceOnline, setModelServiceOnline] = useState<boolean>(USE_MOCK);
+  // Live mode starts as unknown (not offline): only a real model/network failure marks the service unavailable.
+  const [modelServiceFailed, setModelServiceFailed] = useState(false);
+  const isModelUnavailableError = (err: unknown) =>
+    isApiError(err) &&
+    (err.status === 0 ||
+      err.status >= 500 ||
+      ['MODEL_UNAVAILABLE', 'QUEUE_BUSY', 'QUEUE_FULL', 'NETWORK_ERROR', 'WS_ERROR'].includes(err.code));
   const [dockNotice, setDockNotice] = useState<string | null>(null);
   const [realtimeUnavailable, setRealtimeUnavailable] = useState(false);
   const [realtimeMicActive, setRealtimeMicActive] = useState(false);
@@ -413,7 +418,7 @@ export function StudioPage() {
           setConnected(true);
           setConnection('ready');
           setStatus('ready');
-          setModelServiceOnline(true);
+          setModelServiceFailed(false);
           setWorkspaceError(null);
           setDockNotice(t('studio.readyToTalk'));
           break;
@@ -424,7 +429,7 @@ export function StudioPage() {
           // until the first 0x02 audio / 0x03 JPEG frame arrives.
           replyMediaStartedRef.current = false;
           playbackRef.current?.startReply();
-          setModelServiceOnline(true);
+          setModelServiceFailed(false);
           setRealtimeUnavailable(false);
           activeReplyIdRef.current = id;
           clearRealtimeThinking();
@@ -481,7 +486,7 @@ export function StudioPage() {
             setWorkspaceError(errorText(err, t) || message.message || t('errors.generic'));
           }
           if (unavailable) {
-            setModelServiceOnline(false);
+            if (isModelUnavailableError(err)) setModelServiceFailed(true);
             setRealtimeUnavailable(true);
             setDockNotice(t('studio.realtimeFallbackHint'));
             realtimeReadyRef.current = false;
@@ -617,7 +622,7 @@ export function StudioPage() {
             failReadyWaiter(new ApiError(503, 'MODEL_UNAVAILABLE', 'realtime closed'));
             if (wasConnecting) {
               setRealtimeUnavailable(true);
-              setModelServiceOnline(false);
+              setModelServiceFailed(true);
               setDockNotice(t('studio.realtimeFallbackHint'));
               setConnection('error');
               setStatus('error');
@@ -631,7 +636,7 @@ export function StudioPage() {
             setStatus('error');
             failReadyWaiter(new ApiError(401, 'AUTH_REQUIRED', 'unauthorized'));
           } else if (code === 'WS_RECONNECT_EXHAUSTED' || code === 'WS_PROTOCOL_ERROR') {
-            setModelServiceOnline(false);
+            setModelServiceFailed(true);
             setRealtimeUnavailable(true);
             setWorkspaceError(null);
             setDockNotice(t('studio.realtimeFallbackHint'));
@@ -641,7 +646,7 @@ export function StudioPage() {
             playbackRef.current?.interrupt();
             failReadyWaiter(new ApiError(503, 'MODEL_UNAVAILABLE', code));
           } else if (code === 'WS_ERROR') {
-            setModelServiceOnline(false);
+            setModelServiceFailed(true);
             setDockNotice(t('studio.realtimeFallbackHint'));
             failReadyWaiter(new ApiError(503, 'MODEL_UNAVAILABLE', code));
           }
@@ -668,7 +673,7 @@ export function StudioPage() {
         } else {
           setWorkspaceError(null);
         }
-        setModelServiceOnline(false);
+        if (isModelUnavailableError(err)) setModelServiceFailed(true);
         setRealtimeUnavailable(true);
         setDockNotice(t('studio.realtimeFallbackHint'));
       }
@@ -932,7 +937,7 @@ export function StudioPage() {
       const result = await api.sessions.turnMp4(session.id, audioFile, controller.signal);
       if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       setTurnResult(result);
-      setModelServiceOnline(true);
+      setModelServiceFailed(false);
       setTurnNotice(t('studio.turnSuccess'));
       setSubtitle(result.reply_text);
       setMessages((current) => [
@@ -954,11 +959,8 @@ export function StudioPage() {
       } else if (isApiError(err) && err.code === 'CONSENT_NOT_VERIFIED') {
         setConsentBlocked(selectedPersona.id);
       } else {
-        if (
-          isApiError(err) &&
-          (['MODEL_UNAVAILABLE', 'QUEUE_BUSY', 'QUEUE_FULL'].includes(err.code) || err.status >= 500)
-        ) {
-          setModelServiceOnline(false);
+        if (isModelUnavailableError(err)) {
+          setModelServiceFailed(true);
         }
         setTurnError(errorText(err, t));
       }
@@ -1431,7 +1433,7 @@ export function StudioPage() {
               </p>
 
               {/* Notice strip */}
-              {(consentBlocked || personaBlocked || workspaceError || dockNotice || realtimeUnavailable || (!USE_MOCK && !modelServiceOnline && mode === 'turn_mp4')) && (
+              {(consentBlocked || personaBlocked || workspaceError || dockNotice || realtimeUnavailable || (!USE_MOCK && modelServiceFailed && mode === 'turn_mp4')) && (
                 <div className="mt-2.5 space-y-2">
                   {realtimeUnavailable ? (
                     <Alert
@@ -1450,7 +1452,7 @@ export function StudioPage() {
                       {t('studio.realtimeDevelopingSupport')}
                     </Alert>
                   ) : null}
-                  {!USE_MOCK && !modelServiceOnline && mode === 'turn_mp4' ? (
+                  {!USE_MOCK && modelServiceFailed && mode === 'turn_mp4' ? (
                     <Alert variant="warning" title={t('studio.modelOfflineTitle')}>
                       {t('studio.modelOfflineDesc')}
                     </Alert>
@@ -1661,7 +1663,7 @@ export function StudioPage() {
                     </p>
                   ) : (
                     <p className="mx-auto mt-3 max-w-md rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
-                      {modelServiceOnline ? t('studio.realtimeReadyHint') : t('studio.modelOfflineDesc')}
+                      {modelServiceFailed ? t('studio.realtimeFallbackHint') : t('studio.realtimeReadyHint')}
                     </p>
                   )}
                 </div>

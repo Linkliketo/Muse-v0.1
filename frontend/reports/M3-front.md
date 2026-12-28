@@ -4,7 +4,7 @@
 - 负责角色：Muse-front
 - 修改范围：仅 `frontend/`
 - 契约基线：`contracts/ws-protocol.md` v0.1.0（12 字节大端头 0x01/0x02/0x03、10 类 JSON 事件、close codes）；`contracts/openapi.yaml` v0.4.0（`POST /sessions` `delivery_type='realtime_stream'`、`ws_path`）
-- 说明：保留 `ca4bd2a` 的实时未就绪 UX 提示（默认/引导 turn_mp4、无误导性模型离线文案、WS 失败回退提示）；本提交启用实时模式，并在真实失败时动态显示该回退提示。
+- 说明：保留 `ca4bd2a` 的实时失败回退 UX 结构（引导 turn_mp4、无误导性模型离线文案、WS 失败回退提示）；本提交启用实时模式，并在真实失败时动态显示回退提示；M3-05 已移除「开发中」文案并将模型离线横幅改为仅在真实失败后显示「模型服务暂不可用，请稍后重试」。
 
 ## 1. 交付内容
 
@@ -26,7 +26,7 @@
 - 事件：`session.ready` 清空等待/置已连接；`reply.start` 重置上一轮播放队列并清空旧帧、建立助手气泡，因首包可能晚于 `reply.start` ~10s，进入/保持「生成中…」等待态直到第一帧 0x02/0x03 到达才切「回复中」；`reply.text_delta` 追加消息与只读字幕；`reply.interrupted` 停止本地播放并清队列、标记消息 interrupted；`reply.done` 清等待并回 ready/listening；`session.pong` 静默处理；`error` 使用 `ApiError` + `errorText` 本地化（CONSENT_NOT_VERIFIED 引导授权；MODEL_UNAVAILABLE/QUEUE_BUSY/WS_* 关闭连接并显示回退提示）。
 - 打断：点击「打断」立即 `RealtimePlayback.interrupt()`（停止全部 `AudioBufferSourceNode`、清理视频队列并关闭 bitmap、清空 canvas、重置时钟、静音）同时发送 `session.interrupt{reason:'user_barge_in'}`；等待服务端 `reply.interrupted` 更新状态/提示；本地停音画耗时 ~0.16–0.19s（≤1s）。
 - 清理：页面卸载/切换 turn_mp4/切换角色 `cleanup`：关闭 WS（`VoiceSocket.close(1000)` 且不触发重连提示）、`RealtimeMicCapture.stop()` 停止全部麦克风轨道并关闭采集 AudioContext、`RealtimePlayback.dispose()` 停止音频源/清队列/关闭播放 AudioContext。`VoiceSocket` 重连只重连 WS 不重复 `POST /sessions`。
-- 降级：保留 turn_mp4 全部路径；实时连接 REST 503/404 或 WS close/4400/4401/4403/重连耗尽/超时，设置 `realtimeUnavailable` 并展示「实时语音直通正在开发中，暂不可用，请使用按轮生成视频（MP4）」+「切换到按轮生成视频（MP4）」按钮 +「实时语音直通暂不可用，请切换到按轮生成视频（MP4）继续体验。」，不显示误导性的「模型服务暂不可用/模型服务待接入」；连接按钮变「重试实时连接」；turn_mp4 的 bridge 离线提示保持不变。
+- 降级：保留 turn_mp4 全部路径；实时连接 REST 503/404 或 WS close/4400/4401/4403/重连耗尽/超时，设置 `realtimeUnavailable` 并展示「实时语音直通暂不可用，请使用按轮生成视频（MP4）」+「切换到按轮生成视频（MP4）」按钮 +「实时语音直通暂不可用，请切换到按轮生成视频（MP4）继续体验。」，不显示误导性的「模型服务暂不可用/模型服务待接入」；连接按钮变「重试实时连接」；turn_mp4 的 bridge 离线提示保持不变。
 
 ## 2. 测试与证据
 
@@ -54,7 +54,7 @@ M3 REALTIME SMOKE PASSED
 - 下行：解码 512×512 JPEG 后 canvas 中心像素为帧颜色；Web Audio 调度 ≥5 个 320 采样/16000Hz buffer，起始时间按 20ms 递增；`reply.text_delta` 只读字幕/气泡显示；AI 标识与非商业声明可见。
 - 打断：点击精确「打断」按钮；假 WS 收到 `session.interrupt{reason:'user_barge_in'}`；`AudioBufferSourceNode.stop` 立即调用、canvas 清为深色背景；总耗时 0.16–0.19s（<1s）；UI 显示已打断提示；随后收到 `reply.interrupted`/`reply.done`。
 - 清理：popstate 离开 Studio 后麦克风轨道停止计数≥1、AudioContext.close 计数≥1、WebSocket `on_close` 触发。
-- 失败回退：REST 503 与 WS close 4401 两条路径均展示精确「实时语音直通正在开发中，暂不可用，请使用按轮生成视频（MP4）」+ fallback hint，不含「模型服务暂不可用/模型服务待接入」；「切换到按轮生成视频（MP4）」可切回可用 turn_mp4。
+- 失败回退：REST 503 与 WS close 4401 两条路径均展示精确「实时语音直通暂不可用，请使用按轮生成视频（MP4）」+ fallback hint，不含「模型服务暂不可用/模型服务待接入」；「切换到按轮生成视频（MP4）」可切回可用 turn_mp4。
 - 390×844 移动端运行同一流程通过、无横向溢出，并截图。
 
 截图（本地 `reports/screenshots/`）：`m3-realtime-speaking.jpg`、`m3-realtime-interrupted.jpg`、`m3-realtime-mobile.jpg`、`m3-realtime-fallback.jpg`、`m3-realtime-ux-hint.jpg`（优先级提示修复证据）。

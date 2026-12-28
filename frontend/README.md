@@ -3,12 +3,12 @@
 Sentiluna 模型门户与 Muse 语音直通数字人体验平台的 React 前端。
 
 - M0：工程骨架、主题/i18n、全部 P0 页面与 Mock 流程、WS 帧/消息协议封装（已验收）
-- M1：门户模型列表、登录/注册/401 自动 refresh、角色底档上传与管理、音色授权朗读核验已接通真实 FastAPI 后端；模型服务未接入时工作台明确显示「模型服务待接入 / 高算力服务暂未上线」，不伪造结果
+- M1：门户模型列表、登录/注册/401 自动 refresh、角色底档上传与管理、音色授权朗读核验已接通真实 FastAPI 后端；工作台默认不显示离线横幅，仅在真实调用返回模型不可用/5xx/网络失败后显示「模型服务暂不可用，请稍后重试」，不伪造结果
 - M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站控件采用软质压膜浮雕（Soft-Laminated Emboss）风格，仅「重要信息提示 + 可点按控件」带浮雕，外层容器/卡片/弹窗/分段外框全部平面；移动端按压为平→凸（无凹陷），桌面保留凸→悬停轻抬→按下凹陷；状态/开放/Free/系列标签采用 §7 低饱和淡彩胶囊，仅拒绝/不可用状态使用墨色；清理 AI 腔对举文案；全站页脚署名「CUG刘袁缘课题组」
 - M6：Sentiluna 平台化——站点 title/页眉页脚品牌统一为 Sentiluna（不再使用 Sentiluna · Muse-v0.1）；新增受保护路由 `/studio/:series`，`ModelAction`「立即体验」按模型 `series_slug` 跳 `/studio/<series>`，`/muse` 兼容重定向到 `/studio/muse`（保留 query/hash），`/muse/personas*` 保留；Studio 经 `GET /models` 匹配该系列 `model_version_id` 并在 `POST /sessions` 携带；非 Muse 系列（mock/占位模型）显示「该系列模型待接入」占位，不串到 Muse 且不伪造结果；按钮按 §9 只保留凸起（默认/未选中）与凹陷（按下/选中）两态，取消 hover 位移/形态变化；§11 hover 仅鼠标设备生效：控件整体平滑变亮约 3–5%（亮度 1.03/1.04 + 160ms filter 过渡），无 sheen/流动光斑/keyframes/伪元素层，不位移、不改凹凸形态，触屏不触发；§12 外阴影全包对称：凸起控件使用居中全向柔光（`0 0 6px ambient-1`、`0 0 16px ambient-2` + 极小 `0 2px 4px`），四边均有可见阴影、无单侧偏移；凹陷控件内阴影居中+双向包裹四周完整
 - M3-02：实时语音直通（`delivery_type='realtime_stream'`）前端完成——同源 WS `/ws/v1/sessions/{id}?token=`；麦克风 16 kHz 单声道 PCM（640B/20ms）封装 12 字节大端 `0x01` 推流；接收 `0x02` PCM 用 Web Audio 按各帧 `timestamp_ms` 以音频主时钟调度播放，接收 `0x03` JPEG 用 `createImageBitmap` 解码按同一音频时钟绘制 canvas 并丢弃过期/被覆盖帧；处理 `session.ready`/`reply.start`/`reply.text_delta`/`reply.interrupted`/`reply.done`/`error`/`session.pong`；`reply.start` 先于首帧或静音≥700ms 时显示「生成中…」等待态，首帧到达后切「回复中」；打断立即本地静音、清空音频源/视频队列/画布并发送 `session.interrupt{reason:'user_barge_in'}`，等待 `reply.interrupted`；离开页面/路由切换关闭 WS、停止麦克风轨道、关闭 AudioContext；保留 turn_mp4 降级，WS/实时连接失败（404/close/503/MODEL_UNAVAILABLE）显示回退提示与切换按钮，不显示误导性模型离线错误。
 - M5：按冻结契约 v0.3.0 完成 4 位邮箱验证码注册（60 秒倒计时）、找回密码、教育资格通行票申请与我的申请、个人中心被发放通行票（账户模式明文 + 去激活、邮箱模式发送状态）、管理端 `/admin/pass-applications` 审核（选择 unused 票 + email/account 发放方式 + 拒绝原因）、全站页脚联系方式（邮箱 `link@cug.edu.cn`、电话 `17857509001`、GitHub `https://github.com/Linkliketo/Muse-v0.1`）
-- M2-03：工作台 `turn_mp4` 保底链路支持麦克风录音/上传 -> `POST /sessions` + `POST /sessions/{id}/turn-mp4` -> 播放带音轨 MP4（原生控件、AI 生成标识、非商业声明、`is_download_allowed` 下载控制）；GPU bridge 不可用时保持「模型服务待接入」提示，不伪造结果
+- M2-03：工作台 `turn_mp4` 保底链路支持麦克风录音/上传 -> `POST /sessions` + `POST /sessions/{id}/turn-mp4` -> 播放带音轨 MP4（原生控件、AI 生成标识、非商业声明、`is_download_allowed` 下载控制）；默认不显示离线横幅；真实调用返回 MODEL_UNAVAILABLE/503/网络失败后显示「模型服务暂不可用，请稍后重试」横幅与本地化错误，成功后自动清除，不伪造结果
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind CSS 4（CSS-first token）+ React Router 7 + Lucide 线性图标
 - 主要依赖：`clsx`、`tailwind-merge`、`lucide-react`
 - 单元测试：Vitest（API 客户端 refresh 重试、WS 协议帧/消息、PCM 工具、i18n 字典与文案规范、通行票流程/幂等键、管理端鉴权、M4/M5 Mock 契约、验证码倒计时、页脚联系方式）
@@ -59,8 +59,8 @@ npm run dev
 - 401 自动刷新：`lib/api/client.ts` 对非 `/auth/*` 请求遇到 401 时调用 `/auth/refresh`（单飞，避免并发重复刷新），更新本地 token 对后仅重试原请求一次；refresh 返回 401/403 时清空会话。
 - 授权核验录音：`MediaRecorder` 以 `echoCancellation/noiseSuppression/autoGainControl` 采集，提交前在浏览器内解码并转成 16-bit PCM WAV（`lib/media/audioConvert.ts`），兼容真实 ASR 桥。
 - 角色底档参考录音：上传仅接受 WAV / MP3 / OGG；现场录音同样在浏览器内转 WAV 后上传（服务端按魔术字节校验）。
-- 模型服务未接入时：Studio 顶部告警显示「模型服务待接入 / 高算力服务暂未上线」，不会产生 Mock 回复或伪造 MP4；`/sessions` + WS 未就绪时同样不伪造结果。
-- M4 的 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/admin/passes*` 已按冻结契约 v0.2.0 接通真实后端；M5 新增的 `/auth/email-code`、`/auth/password-reset/request|confirm`（注册必填 `email_code`）、`/pass-applications*`、`/admin/pass-applications*`、`/account/pass-grants` + `AccountSummary.granted_passes` 已按冻结契约 v0.3.0 完成前端类型/API/Mock 与页面，字段与 Muse-back M5 schema 一致；真实 SMTP/stub 验证码 e2e 由 Muse-PR 验证。M2 的 `/sessions/{id}/turn-mp4` 前端录音/上传/播放链路已就绪；GPU bridge 不可用时工作台保持「模型服务待接入 / 高算力服务暂未上线」提示，不伪造结果；实时音画 `/ws/v1/sessions/{id}` 已按冻结 `contracts/ws-protocol.md` v0.1.0 完成前端实现，并通过 `m3_realtime_smoke.py` 假 WS + 伪麦克风全流程验证；真实 WS 联调脚本 `m3_live_ws_smoke.py` 已提供（需真实 bridge 在线时执行）。
+- 模型服务状态：真实模式初始视为未知/在线，不默认显示离线横幅；仅当真实会话/按轮请求返回 MODEL_UNAVAILABLE/QUEUE_BUSY/QUEUE_FULL、5xx 或网络失败后显示「模型服务暂不可用，请稍后重试」，成功后清除，不会产生 Mock 回复或伪造 MP4。
+- M4 的 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/admin/passes*` 已按冻结契约 v0.2.0 接通真实后端；M5 新增的 `/auth/email-code`、`/auth/password-reset/request|confirm`（注册必填 `email_code`）、`/pass-applications*`、`/admin/pass-applications*`、`/account/pass-grants` + `AccountSummary.granted_passes` 已按冻结契约 v0.3.0 完成前端类型/API/Mock 与页面，字段与 Muse-back M5 schema 一致；真实 SMTP/stub 验证码 e2e 由 Muse-PR 验证。M2 的 `/sessions/{id}/turn-mp4` 前端录音/上传/播放链路已就绪；真实模型调用失败时工作台显示「模型服务暂不可用，请稍后重试」提示，不伪造结果；实时音画 `/ws/v1/sessions/{id}` 已按冻结 `contracts/ws-protocol.md` v0.1.0 完成前端实现，并通过 `m3_realtime_smoke.py` 假 WS + 伪麦克风全流程验证；真实 WS 联调脚本 `m3_live_ws_smoke.py` 已提供（需真实 bridge 在线时执行）。
 
 ### 测试账号
 
