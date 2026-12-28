@@ -22,7 +22,7 @@ def test_openapi_is_valid_3_1() -> None:
     spec = _load_openapi()
     validate_openapi(spec)
     assert spec["openapi"].startswith("3.1")
-    assert spec["info"]["version"] == "0.2.0"
+    assert spec["info"]["version"] in ("0.3.0-draft", "0.3.0")
 
 
 def test_openapi_covers_required_contract_paths() -> None:

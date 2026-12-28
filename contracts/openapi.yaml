@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sentiluna Muse-v0.1 Backend API
-  version: 0.2.0
+  version: 0.3.0-draft
   description: |
     REST contract for the Muse-v0.1 voice-direct digital human experience
     (non-commercial research preview; no payment or recharge logic).
@@ -21,6 +21,17 @@ info:
       and `contracts/ws-messages.schema.json`.
     - Both `contracts/openapi.yaml` and the WebSocket contract require
       Muse-captain approval before any breaking change.
+
+    v0.3.0 draft additions (M5, pending captain approval):
+    - 4-digit email verification codes for registration and password reset
+      (`/auth/email-code`, `/auth/password-reset/*`); `/auth/register` now
+      requires `email_code` (breaking change for registration clients).
+    - Education pass applications (`/pass-applications/*`) and admin review
+      with encrypted grant storage and email/account delivery
+      (`/admin/pass-applications/*`, `/account/pass-grants`).
+    - Unified envelope responses and anti-enumeration semantics; SMTP
+      credentials are read only from server environment variables and are never
+      part of this contract.
 
     v0.2.0 draft additions (M4, pending captain approval):
     - Passes (preview/redeem, admin batch generation) with PRD Ch8 atomic
@@ -44,6 +55,7 @@ tags:
   - name: sessions
   - name: media
   - name: passes
+  - name: pass-applications
   - name: account
   - name: series
   - name: admin
@@ -74,8 +86,13 @@ paths:
   /api/v1/auth/register:
     post:
       tags: [auth]
-      summary: Register a normal user account (email + password)
-      description: Rate limited per IP/account. New accounts always get role `user`; `admin` can only be granted by an existing admin.
+      summary: Register a normal user account (email + password + 4-digit email_code)
+      description: |
+        Rate limited per IP/account. Requires a valid 4-digit `email_code`
+        previously sent by `POST /api/v1/auth/email-code` with
+        `purpose=register` for the same email (single-use, 10-minute TTL, at
+        most 5 verification attempts). New accounts always get role `user`;
+        `admin` can only be granted by an existing admin.
       security: []
       requestBody:
         required: true
@@ -97,7 +114,11 @@ paths:
                       data:
                         $ref: '#/components/schemas/AuthResponse'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Invalid or expired email code (`AUTH_CODE_INVALID` / `AUTH_CODE_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: Email already registered (`AUTH_EMAIL_TAKEN`)
           content:
@@ -169,6 +190,128 @@ paths:
                         $ref: '#/components/schemas/TokenPair'
         '401':
           description: Refresh token invalid, expired or revoked (`AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/auth/email-code:
+    post:
+      tags: [auth]
+      summary: Send a 4-digit email verification code (register or password_reset)
+      description: |
+        Sends a 4-digit numeric code (1000-9999) to the email address; the code
+        is stored only as a hash in Redis-C with a 10-minute TTL and is
+        single-use with at most 5 verification attempts. Rate limits: at most 1
+        send per email per 60 seconds, at most 5 per email per hour, plus a
+        per-IP limit (429 AUTH_RATE_LIMITED). Response is always HTTP 200 with
+        the same minimal body regardless of whether the email exists (anti
+        enumeration); email sending failure returns 503 `EMAIL_SEND_FAILED`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailCodeRequest'
+      responses:
+        '200':
+          description: Code send accepted (unified response)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/EmailCodeSentResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          description: Email delivery failed (`EMAIL_SEND_FAILED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/password-reset/request:
+    post:
+      tags: [auth]
+      summary: Request a password-reset verification code
+      description: |
+        Sends a 4-digit code to the email if it belongs to an account; always
+        returns HTTP 200 with the same minimal body regardless of existence
+        (anti enumeration). Same rate limits, TTL, hash storage and single-use
+        rules as `POST /api/v1/auth/email-code` (purpose=password_reset).
+        Email sending failure returns 503 `EMAIL_SEND_FAILED`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '200':
+          description: Reset code request accepted (unified response)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/EmailCodeSentResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          description: Email delivery failed (`EMAIL_SEND_FAILED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/password-reset/confirm:
+    post:
+      tags: [auth]
+      summary: Confirm password reset with email code and new password
+      description: |
+        Verifies the 4-digit code for the email (single-use, max 5 attempts,
+        10-minute TTL), updates the password (Argon2) and revokes all refresh
+        sessions of the account. Invalid/expired codes return 400
+        `AUTH_CODE_INVALID` / `AUTH_CODE_EXPIRED`. Unified failure for unknown
+        emails (AUTH_CODE_INVALID).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequest'
+      responses:
+        '200':
+          description: Password reset completed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PasswordResetResult'
+        '400':
+          description: Invalid or expired code (`AUTH_CODE_INVALID` / `AUTH_CODE_EXPIRED`)
           content:
             application/json:
               schema:
@@ -445,6 +588,70 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /api/v1/pass-applications:
+    post:
+      tags: [pass-applications]
+      summary: Submit an education pass application (logged-in users)
+      description: |
+        Requires login. At most one `pending` application per user at a time
+        (duplicate pending -> 409 `PASS_APPLICATION_PENDING`). Fields are
+        validated in the application layer (MySQL 5.7 does not enforce CHECK).
+        `requested_series` optional list of series slugs. Returns the created
+        application with `status=pending`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PassApplicationCreateRequest'
+      responses:
+        '201':
+          description: Application submitted
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassApplication'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Another pending application already exists (`PASS_APPLICATION_PENDING`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/pass-applications/me:
+    get:
+      tags: [pass-applications]
+      summary: List my pass applications (own only, newest first)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: My applications with status and review notes
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassApplicationList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/sessions:
     post:
       tags: [sessions]
@@ -947,6 +1154,33 @@ paths:
                         $ref: '#/components/schemas/AccountSummary'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/account/pass-grants:
+    get:
+      tags: [account]
+      summary: List passes granted to the current account (owner only)
+      description: |
+        Returns grants for the current user. `pass_plain` is non-null only for
+        `delivery_mode='account'` grants whose status is `unclaimed` (not yet
+        redeemed); email-mode grants, claimed, expired and revoked grants never
+        return plaintext. Non-owner access is impossible (always scoped to the
+        authenticated user).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: My granted passes
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassGrantList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/series/{slug}/subscribe:
     post:
       tags: [series]
@@ -1115,6 +1349,160 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/v1/admin/pass-applications:
+    get:
+      tags: [admin]
+      summary: List pass applications for review (admin only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PassApplicationStatus'
+      responses:
+        '200':
+          description: Applications with applicant and education qualification info
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminPassApplicationList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/pass-applications/{id}/approve:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [admin]
+      summary: Approve a pending application and grant an unused pass
+      description: |
+        Admin only. Fixed lock order in a single transaction: lock the
+        application row (`SELECT ... FOR UPDATE`), then lock the selected pass
+        row. The application must still be `pending` (409
+        `PASS_APPLICATION_NOT_PENDING`); `pass_id` must exist (404
+        `PASS_NOT_FOUND`) and be a currently unused, unexpired pass that has
+        never been granted (409 `PASS_GRANT_UNAVAILABLE`, backed by unique
+        `pass_grants.pass_id`). Creates a `pass_grants` row with the pass
+        plaintext encrypted via Fernet (`PASS_ENCRYPTION_KEY` from env, never
+        stored in plaintext). `delivery_mode=email` sends the plaintext pass to
+        the application's `contact_email` via SMTP before commit; if sending
+        fails the whole transaction rolls back (application stays pending,
+        pass remains unused) and returns 503 `EMAIL_SEND_FAILED` so the admin
+        can retry. `delivery_mode=account` sends no email and the plaintext is
+        revealed only to the applicant in `/account/pass-grants` until
+        redeemed. Writes an `audit_logs` row. Never returns plaintext.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PassApplicationApproveRequest'
+      responses:
+        '200':
+          description: Application approved and pass granted (grant summary, no plaintext)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassGrant'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Application or pass not found (`RESOURCE_NOT_FOUND` / `PASS_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Application not pending (`PASS_APPLICATION_NOT_PENDING`) or pass unavailable/already granted (`PASS_GRANT_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          description: Email delivery failed, transaction rolled back (`EMAIL_SEND_FAILED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/admin/pass-applications/{id}/reject:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [admin]
+      summary: Reject a pending application with a required reason
+      description: |
+        Admin only. Requires non-empty `reason` (1-1000 chars). The application
+        must be `pending` (otherwise 409 `PASS_APPLICATION_NOT_PENDING`).
+        Sets status `rejected`, stores the reason as `review_note`, writes an
+        `audit_logs` row, and returns the updated application.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PassApplicationRejectRequest'
+      responses:
+        '200':
+          description: Application rejected
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EnvelopeBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PassApplication'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Application not pending (`PASS_APPLICATION_NOT_PENDING`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
 components:
   securitySchemes:
     bearerAuth:
@@ -1220,6 +1608,9 @@ components:
             - AUTH_TOKEN_EXPIRED
             - AUTH_FORBIDDEN
             - AUTH_RATE_LIMITED
+            - AUTH_CODE_INVALID
+            - AUTH_CODE_EXPIRED
+            - EMAIL_SEND_FAILED
             - CONSENT_NOT_VERIFIED
             - CONSENT_CHALLENGE_INVALID
             - CONSENT_VERIFICATION_FAILED
@@ -1234,6 +1625,9 @@ components:
             - PASS_ALREADY_REDEEMED
             - PASS_EXHAUSTED
             - PASS_REVOKED
+            - PASS_APPLICATION_PENDING
+            - PASS_APPLICATION_NOT_PENDING
+            - PASS_GRANT_UNAVAILABLE
             - ENTITLEMENT_REQUIRED
             - ENTITLEMENT_EXPIRED
             - QUOTA_EXCEEDED
@@ -1315,7 +1709,7 @@ components:
           format: date-time
     RegisterRequest:
       type: object
-      required: [email, password]
+      required: [email, password, email_code]
       properties:
         email:
           type: string
@@ -1325,6 +1719,10 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+        email_code:
+          type: string
+          pattern: '^[0-9]{4}$'
+          description: 4-digit code sent by POST /api/v1/auth/email-code (purpose=register).
         nickname:
           type: [string, 'null']
           maxLength: 64
@@ -1913,7 +2311,7 @@ components:
           minimum: 0
     AccountSummary:
       type: object
-      required: [user, role, entitlements, usage_today, models]
+      required: [user, role, entitlements, usage_today, models, granted_passes]
       properties:
         user:
           $ref: '#/components/schemas/User'
@@ -1931,6 +2329,11 @@ components:
           description: Portal-visible models with can_use_now/required_action evaluated for this user.
           items:
             $ref: '#/components/schemas/ModelSummary'
+        granted_passes:
+          type: array
+          description: Passes granted to this account (same data as GET /account/pass-grants).
+          items:
+            $ref: '#/components/schemas/AccountPassGrant'
     SeriesSubscribeRequest:
       type: object
       required: [email]
@@ -2180,3 +2583,293 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PassBatch'
+    EmailCodePurpose:
+      type: string
+      enum: [register, password_reset]
+    EmailCodeRequest:
+      type: object
+      required: [email, purpose]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        purpose:
+          $ref: '#/components/schemas/EmailCodePurpose'
+    EmailCodeSentResponse:
+      type: object
+      required: [is_sent, expires_in_seconds]
+      properties:
+        is_sent:
+          type: boolean
+          const: true
+          description: Unified response regardless of whether the email exists.
+        expires_in_seconds:
+          type: integer
+          const: 600
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+    PasswordResetConfirmRequest:
+      type: object
+      required: [email, code, new_password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        code:
+          type: string
+          pattern: '^[0-9]{4}$'
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 128
+    PasswordResetResult:
+      type: object
+      required: [is_reset]
+      properties:
+        is_reset:
+          type: boolean
+          const: true
+    PassApplicationIdentityType:
+      type: string
+      enum: [student, teacher, researcher, other]
+    PassApplicationStatus:
+      type: string
+      enum: [pending, approved, rejected]
+    DeliveryMode:
+      type: string
+      enum: [email, account]
+    PassApplicationCreateRequest:
+      type: object
+      required:
+        - contact_email
+        - real_name
+        - organization
+        - department
+        - identity_type
+        - education_info
+        - reason
+      additionalProperties: false
+      properties:
+        contact_email:
+          type: string
+          format: email
+          maxLength: 254
+        real_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        organization:
+          type: string
+          minLength: 1
+          maxLength: 128
+        department:
+          type: string
+          minLength: 1
+          maxLength: 128
+        identity_type:
+          $ref: '#/components/schemas/PassApplicationIdentityType'
+        education_info:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        requested_series:
+          type: array
+          maxItems: 5
+          default: []
+          items:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9-]{0,63}$'
+    PassApplication:
+      type: object
+      required:
+        - id
+        - user_id
+        - contact_email
+        - real_name
+        - organization
+        - department
+        - identity_type
+        - education_info
+        - reason
+        - requested_series
+        - status
+        - review_note
+        - delivery_mode
+        - reviewed_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        contact_email:
+          type: string
+          format: email
+        real_name:
+          type: string
+        organization:
+          type: string
+        department:
+          type: string
+        identity_type:
+          $ref: '#/components/schemas/PassApplicationIdentityType'
+        education_info:
+          type: string
+        reason:
+          type: string
+        requested_series:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/PassApplicationStatus'
+        review_note:
+          type: [string, 'null']
+          description: Approval note or rejection reason.
+        delivery_mode:
+          anyOf:
+            - $ref: '#/components/schemas/DeliveryMode'
+            - type: 'null'
+        reviewed_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PassApplicationAdmin:
+      allOf:
+        - $ref: '#/components/schemas/PassApplication'
+        - type: object
+          required: [user_email]
+          properties:
+            user_email:
+              type: string
+              format: email
+              description: Applicant's account email.
+            user_nickname:
+              type: [string, 'null']
+    PassApplicationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PassApplication'
+    AdminPassApplicationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PassApplicationAdmin'
+    PassApplicationApproveRequest:
+      type: object
+      required: [pass_id, delivery_mode]
+      additionalProperties: false
+      properties:
+        pass_id:
+          type: string
+          format: uuid
+        delivery_mode:
+          $ref: '#/components/schemas/DeliveryMode'
+        note:
+          type: [string, 'null']
+          maxLength: 500
+    PassApplicationRejectRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    PassGrantStatus:
+      type: string
+      enum: [unclaimed, claimed, expired, revoked]
+    PassGrant:
+      type: object
+      description: Pass granted to an applicant. Plaintext is never returned here; use /account/pass-grants for account-mode plaintext reveal.
+      required:
+        - id
+        - application_id
+        - pass_id
+        - user_id
+        - contact_email
+        - delivery_mode
+        - masked_pass
+        - status
+        - emailed_at
+        - claimed_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        application_id:
+          type: string
+          format: uuid
+        pass_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        contact_email:
+          type: string
+          format: email
+        delivery_mode:
+          $ref: '#/components/schemas/DeliveryMode'
+        masked_pass:
+          type: string
+        status:
+          $ref: '#/components/schemas/PassGrantStatus'
+        emailed_at:
+          type: [string, 'null']
+          format: date-time
+        claimed_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    AccountPassGrant:
+      allOf:
+        - $ref: '#/components/schemas/PassGrant'
+        - type: object
+          required: [pass_plain]
+          properties:
+            pass_plain:
+              type: [string, 'null']
+              description: Plaintext pass only when delivery_mode=account and status=unclaimed; null otherwise.
+    PassGrantList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountPassGrant'

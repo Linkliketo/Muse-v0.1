@@ -14,6 +14,28 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.3.0-draft — 2026-12-27 (MUSE-M5-01, pending captain approval)
+
+Draft contract extension for M5 (email verification codes, password reset, education pass applications + admin review/grant):
+
+- `openapi.yaml` version `0.3.0-draft`; added tag `pass-applications`.
+- Email verification codes / password reset:
+  - `POST /api/v1/auth/email-code` (`{email, purpose: register|password_reset}`) sends a 4-digit code (1000-9999), stored only as a hash in Redis-C with 600s TTL, single-use, max 5 verification attempts; unified HTTP 200 response `{is_sent: true, expires_in_seconds: 600}` regardless of email existence; limits 1/email/60s, 5/email/hour, plus per-IP; 503 `EMAIL_SEND_FAILED` on delivery failure; 429 `AUTH_RATE_LIMITED`.
+  - `POST /api/v1/auth/password-reset/request` (`{email}`) -> unified 200, same limits/TTL; `POST /api/v1/auth/password-reset/confirm` (`{email, code, new_password}`) -> 200 `{is_reset: true}`, revokes all refresh sessions; errors 400 `AUTH_CODE_INVALID` / `AUTH_CODE_EXPIRED`.
+  - **Breaking change:** `POST /api/v1/auth/register` now requires 4-digit `email_code` (pattern `^[0-9]{4}$`) in addition to `email`/`password`; invalid/expired code -> 400 `AUTH_CODE_INVALID` / `AUTH_CODE_EXPIRED`. Existing clients/tests must request a code first.
+  - New schemas: `EmailCodePurpose`, `EmailCodeRequest`, `EmailCodeSentResponse`, `PasswordResetRequest`, `PasswordResetConfirmRequest`, `PasswordResetResult`.
+- Pass applications (education qualification):
+  - `POST /api/v1/pass-applications` (logged-in) with `contact_email`, `real_name`, `organization`, `department`, `identity_type` (`student|teacher|researcher|other`), `education_info` (<=1000), `reason` (<=1000), optional `requested_series` (<=5 slugs) -> 201 `PassApplication` (`status=pending`); one pending application per user (duplicate -> 409 `PASS_APPLICATION_PENDING`).
+  - `GET /api/v1/pass-applications/me` -> own applications with status/review notes (newest first).
+  - Admin only: `GET /api/v1/admin/pass-applications?status=pending|approved|rejected` returns `PassApplicationAdmin` (includes `user_email`); `POST /api/v1/admin/pass-applications/{id}/approve` body `{pass_id, delivery_mode: email|account, note?}`; `POST /api/v1/admin/pass-applications/{id}/reject` body `{reason}` (required, 1-1000).
+  - Approve semantics: single transaction with fixed lock order (application row then pass row); application must be pending (409 `PASS_APPLICATION_NOT_PENDING`); pass must be currently unused, unexpired and never granted (409 `PASS_GRANT_UNAVAILABLE`; DB unique on `pass_grants.pass_id`); pass plaintext encrypted at rest (Fernet key from env `PASS_ENCRYPTION_KEY`, never plaintext in DB); `delivery_mode=email` sends plaintext to `contact_email` before commit and rolls back on delivery failure returning 503 `EMAIL_SEND_FAILED`; `delivery_mode=account` sends no email and reveals plaintext only to the applicant in `/account/pass-grants` while `unclaimed`; approve never returns plaintext; writes `audit_logs`.
+  - `GET /api/v1/account/pass-grants` -> own `AccountPassGrant` list (`pass_plain` non-null only for account-mode unclaimed grants); `AccountSummary` now also requires `granted_passes` array of `AccountPassGrant`.
+  - New schemas: `PassApplicationIdentityType`, `PassApplicationStatus`, `DeliveryMode`, `PassApplicationCreateRequest`, `PassApplication`, `PassApplicationAdmin`, `PassApplicationList`, `AdminPassApplicationList`, `PassApplicationApproveRequest`, `PassApplicationRejectRequest`, `PassGrantStatus`, `PassGrant`, `AccountPassGrant`, `PassGrantList`.
+- Error codes added to `ErrorResponse.code`: `AUTH_CODE_INVALID`, `AUTH_CODE_EXPIRED`, `EMAIL_SEND_FAILED`, `PASS_APPLICATION_PENDING`, `PASS_APPLICATION_NOT_PENDING`, `PASS_GRANT_UNAVAILABLE`.
+- Email configuration: backend reads `EMAIL_SENDER` (`smtp|stub`), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USE_SSL`, `SMTP_USERNAME`, `SMTP_AUTH_CODE`, `SMTP_FROM`, `SMTP_FROM_NAME` from environment/.env only; secret values are never committed, documented or returned in responses; tests use `EMAIL_SENDER=stub` and logs never include verification code plaintext or SMTP credentials.
+- WebSocket protocol unchanged (`ws-protocol.md`, `ws-messages.schema.json`).
+- Status: **draft pending Muse-captain approval + Muse-PR consistency pre-review**; implementation starts only after freeze to version `0.3.0`.
+
 ## v0.2.0 — 2026-12-27 (FROZEN)
 
 Muse-captain approved freezing the M4 contract extension at **v0.2.0** (decision `docs/decisions/M4-02-contract-freeze-v020.md`) after Muse-PR consistency pre-review APPROVE (`reviews/M4-01-contract-preview.md`, commit a8601d0):
