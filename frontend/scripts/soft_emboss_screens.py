@@ -18,6 +18,7 @@ Run in Mock mode:
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -93,6 +94,8 @@ STYLE_PROBE = """() => {
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const selectedTab = tabs.find((t) => t.getAttribute('aria-selected') === 'true');
   const unselectedTab = tabs.find((t) => t.getAttribute('aria-selected') !== 'true');
+  const selectedChoice = document.querySelector('.soft-choice[aria-pressed="true"], .soft-choice[aria-checked="true"], .soft-choice[aria-selected="true"]');
+  const unselectedChoice = document.querySelector('.soft-choice[aria-pressed="false"]');
   return {
     isDesktop: window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)').matches,
     hoverNone: window.matchMedia('(hover: none)').matches,
@@ -107,6 +110,8 @@ STYLE_PROBE = """() => {
     tablist: tablist ? { cls: String(tablist.className), shadow: getComputedStyle(tablist).boxShadow } : null,
     selectedTab: describe(selectedTab),
     unselectedTab: describe(unselectedTab),
+    selectedChoice: describe(selectedChoice),
+    unselectedChoice: describe(unselectedChoice),
     btn: describe(document.querySelector('.btn')),
     chip: describe(document.querySelector('.chip')),
     field: describe(document.querySelector('.field')),
@@ -219,6 +224,69 @@ def max_seconds(duration: str) -> float:
     return max(values) if values else 0.0
 
 
+def split_shadow_layers(shadow: str) -> list[str]:
+    if not shadow or shadow == "none":
+        return []
+    layers: list[str] = []
+    depth = 0
+    cur = ""
+    for ch in shadow:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            layers.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        layers.append(cur.strip())
+    return layers
+
+
+def shadow_metrics(shadow: str) -> list[dict]:
+    out = []
+    for layer in split_shadow_layers(shadow):
+        inset = bool(re.search(r"\binset\b", layer))
+        nums = [float(v) for v in re.findall(r"(-?\d+(?:\.\d+)?)px", layer)]
+        while len(nums) < 4:
+            nums.append(0.0)
+        out.append({"inset": inset, "x": nums[0], "y": nums[1], "blur": nums[2], "spread": nums[3], "raw": layer})
+    return out
+
+
+def assert_outer_shadow_symmetric(shadow: str, label: str) -> None:
+    """§12: raised outer shadow must be centered/symmetric, covering all four sides (no one-sided offset)."""
+    layers = [m for m in shadow_metrics(shadow) if not m["inset"]]
+    check(len(layers) >= 2, f"[{label}] needs >=2 outer ambient shadow layers covering all sides (§12): {shadow[:140]}")
+    ambient = 0
+    for m in layers:
+        check(abs(m["x"]) < 0.01, f"[{label}] outer shadow must not be horizontally offset (§12): {m}")
+        check(abs(m["y"]) <= 2.01, f"[{label}] outer shadow vertical offset must be <=2px (§12): {m}")
+        check(m["blur"] > 0, f"[{label}] outer shadow needs soft blur covering four sides (§12): {m}")
+        if abs(m["x"]) < 0.01 and abs(m["y"]) < 0.01:
+            ambient += 1
+    check(ambient >= 2, f"[{label}] needs at least two centered all-side ambient shadows (§12): {shadow[:160]}")
+    # Verify both horizontal sides and both vertical sides are represented by a centered blurred layer.
+    widest = max(layers, key=lambda m: m["blur"])
+    check(widest["blur"] >= 4, f"[{label}] outer ambient blur too small for full coverage (§12): {widest}")
+
+
+def assert_inset_shadow_complete(shadow: str, label: str) -> None:
+    """§12: inset controls must have complete four-side inner shading (centered inset + opposing directional insets)."""
+    metrics = shadow_metrics(shadow)
+    outer = [m for m in metrics if not m["inset"]]
+    for m in outer:
+        check(abs(m["x"]) < 0.01 and abs(m["y"]) <= 2.01, f"[{label}] inset control outer shadow must be symmetric/none (§12): {m}")
+    inner = [m for m in metrics if m["inset"]]
+    check(len(inner) >= 2, f"[{label}] inset control needs multi-layer inner shading (§12): {shadow[:140]}")
+    has_center = any(abs(m["x"]) < 0.01 and abs(m["y"]) < 0.01 and m["blur"] > 0 for m in inner)
+    has_pos = any(m["x"] > 0 and m["y"] > 0 for m in inner)
+    has_neg = any(m["x"] < 0 and m["y"] < 0 for m in inner)
+    check(has_center and has_pos and has_neg, f"[{label}] inset shading must wrap all four sides (centered + opposing inner layers, §12): {shadow[:180]}")
+
+
 def assert_pastel(page: Page, label: str, dark: bool = False) -> None:
     info = page.evaluate(PASTEL_PROBE, {"dark": dark})
     check(not info["whiteText"], f"[{label}] non-reject chips must not be black capsules with white text: {info['whiteText']}")
@@ -241,6 +309,10 @@ def assert_pastel(page: Page, label: str, dark: bool = False) -> None:
             check(any(rgb in val["bgImage"] for rgb in expected_bg), f"[{label}] {key} pastel bg expected {expected_bg}, got {val['bgImage']}")
         check(val["minContrast"] is not None and val["minContrast"] >= 4.5, f"[{label}] {key} contrast < 4.5: {val['minContrast']} color={val['color']} bg={val['bgImage']}")
         check("inset" in val["shadow"] and val["shadow"].count(",") >= 2, f"[{label}] {key} chip needs emboss layers: {val['shadow'][:120]}")
+        assert_outer_shadow_symmetric(val["shadow"], f"{label} {key} chip")
+    assert_outer_shadow_symmetric(info["neutral"]["shadow"], f"{label} neutral chip")
+    assert_outer_shadow_symmetric(info["cyan"]["shadow"], f"{label} cyan chip")
+    assert_outer_shadow_symmetric(info["reject"]["shadow"], f"{label} reject chip")
     print(f"  pastel ok [{label}] open={info['open']['minContrast'] if info['open'] else '-'} free={info['free']['minContrast'] if info['free'] else '-'} series={info['series']['minContrast'] if info['series'] else '-'} reject={info['rejectContrast']}", flush=True)
 
 
@@ -256,16 +328,27 @@ def assert_emboss(page: Page, label: str) -> None:
         check(info["tablist"]["shadow"] == "none", f"[{label}] tablist outer wrapper must be flat (§8): {info['tablist']['shadow']}")
     if info["selectedTab"]:
         check(info["selectedTab"]["outer"] == 0 and info["selectedTab"]["inset"], f"[{label}] selected tab must be inset (§9): {info['selectedTab']['shadow'][:100]}")
+        assert_inset_shadow_complete(info["selectedTab"]["shadow"], f"{label} selected tab")
     if info["unselectedTab"]:
         check(info["unselectedTab"]["outer"] >= 2, f"[{label}] unselected tab must be raised (§9): {info['unselectedTab']['shadow'][:100]}")
+        assert_outer_shadow_symmetric(info["unselectedTab"]["shadow"], f"{label} unselected tab")
+    if info["selectedChoice"]:
+        check(info["selectedChoice"]["outer"] == 0 and info["selectedChoice"]["inset"], f"[{label}] selected choice must be inset (§9): {info['selectedChoice']['shadow'][:120]}")
+        assert_inset_shadow_complete(info["selectedChoice"]["shadow"], f"{label} selected choice")
+    if info["unselectedChoice"]:
+        check(info["unselectedChoice"]["outer"] >= 2, f"[{label}] unselected choice must be raised (§9): {info['unselectedChoice']['shadow'][:120]}")
+        assert_outer_shadow_symmetric(info["unselectedChoice"]["shadow"], f"{label} unselected choice")
     if info["btn"]:
         check(info["btn"]["border"] == "0px", f"[{label}] .btn border must be 0: {info['btn']}")
         check(info["btn"]["outer"] >= 2, f"[{label}] .btn default must be raised on both desktop and touch (§9): {info['btn']['shadow'][:120]}")
         check(info["btn"]["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] .btn must not translate (§9): {info['btn']['transform']}")
+        assert_outer_shadow_symmetric(info["btn"]["shadow"], f"{label} .btn")
     if info["chip"]:
         check(info["chip"]["outer"] >= 2 and "inset" in info["chip"]["shadow"], f"[{label}] .chip info hint needs multi-layer emboss shadow: {info['chip']['shadow'][:120]}")
+        assert_outer_shadow_symmetric(info["chip"]["shadow"], f"{label} .chip")
     if info["field"]:
         check(info["field"]["outer"] == 0 and info["field"]["inset"], f"[{label}] .field must stay recessed (§8): {info['field']['shadow'][:120]}")
+        assert_inset_shadow_complete(info["field"]["shadow"], f"{label} .field")
     print(
         f"  emboss ok [{label}]: desktop={info['isDesktop']} hoverNone={info['hoverNone']} coarse={info['coarse']} "
         f"controls={info['controlCount']} flatContainers={info['containerCount']}",
@@ -327,10 +410,11 @@ PSEUDO_JS = """(el) => {
   const after = getComputedStyle(el, '::after');
   return {
     beforeContent: before.content,
+    afterContent: after.content,
     beforeOpacity: before.opacity,
+    afterOpacity: after.opacity,
     beforeAnimation: before.animationName,
     beforeTransform: before.transform,
-    afterOpacity: after.opacity,
   };
 }"""
 
@@ -349,7 +433,7 @@ def press_mobile_and_check(page: Page, locator: Locator, label: str, active_shot
     before = read_style(locator)
     check(before["outer"] >= 2, f"[{label}] touch default should be raised (§9): {before['shadow'][:120]}")
     pseudo = read_pseudo(locator)
-    check(pseudo["beforeOpacity"] in ("0", "0.0") and pseudo["beforeAnimation"] == "none", f"[{label}] touch must not trigger hover water light: {pseudo}")
+    check(pseudo["beforeContent"] == "none" and pseudo["afterContent"] == "none" and pseudo["beforeAnimation"] == "none", f"[{label}] touch controls must have no hover pseudo layers (§11): {pseudo}")
     locator.evaluate("el => el.setAttribute('data-qa-active-target', '1')")
     cdp = page.context.new_cdp_session(page)
     cdp.send("DOM.enable")
@@ -362,11 +446,12 @@ def press_mobile_and_check(page: Page, locator: Locator, label: str, active_shot
     during = read_style(locator)
     check(during["active"], f"[{label}] :active should match while pressed")
     check(during["outer"] == 0 and during["inset"], f"[{label}] touch press must switch raised -> inset (§9): {during['shadow'][:140]}")
+    assert_inset_shadow_complete(during["shadow"], f"{label} active")
     check(during["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] touch press must not translate (§9): {during['transform']}")
     prop = during.get("transitionProperty", "")
     check("box-shadow" not in prop and "transform" not in prop, f"[{label}] shape switch must not animate shadow/transform on touch (§9): {prop}")
     pseudo_during = read_pseudo(locator)
-    check(pseudo_during["beforeOpacity"] in ("0", "0.0") and pseudo_during["beforeAnimation"] == "none", f"[{label}] touch press must not use hover water light: {pseudo_during}")
+    check(pseudo_during["beforeContent"] == "none" and pseudo_during["afterContent"] == "none" and pseudo_during["beforeAnimation"] == "none", f"[{label}] touch press must have no hover pseudo layers (§11): {pseudo_during}")
     if active_shot:
         shot(page, active_shot, full_page=full_page)
     cdp.send("CSS.forcePseudoState", {"nodeId": node["nodeId"], "forcedPseudoClasses": []})
@@ -389,22 +474,23 @@ def press_desktop_and_check(page: Page, locator: Locator, label: str, expect_fla
     page.wait_for_timeout(260)
     hover = read_style(locator)
     hover_pseudo = read_pseudo(locator)
-    check(hover_pseudo["beforeOpacity"] == "1", f"[{label}] hover water light overlay should show (§10): {hover_pseudo}")
-    check("emboss-water-drift" in hover_pseudo["beforeAnimation"], f"[{label}] hover water light should drift (§10): {hover_pseudo}")
-    check(hover_pseudo["afterOpacity"] == "1", f"[{label}] hover sheen should show (§10): {hover_pseudo}")
-    check("brightness(" in hover.get("filter", ""), f"[{label}] hover should brighten surface (§10): {hover.get('filter')}")
-    check(hover["outer"] >= 2 and hover["shadow"] == before["shadow"], f"[{label}] hover must not change raised shape/shadow (§9/§10): {hover['shadow'][:120]}")
-    check(hover["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] hover must not translate (§9/§10): {hover['transform']}")
+    check(hover_pseudo["beforeContent"] == "none" and hover_pseudo["afterContent"] == "none", f"[{label}] hover must have no pseudo light/sheen layers (§11): {hover_pseudo}")
+    check(hover_pseudo["beforeAnimation"] == "none", f"[{label}] hover must have no drift animation (§11): {hover_pseudo}")
+    check("brightness(" in hover.get("filter", ""), f"[{label}] hover should brighten surface (§11): {hover.get('filter')}")
+    check("brightness(1.03)" in hover.get("filter", "") or "brightness(1.04)" in hover.get("filter", ""), f"[{label}] hover brightness should be 1.03/1.04 (§11): {hover.get('filter')}")
+    check(hover["outer"] >= 2 and hover["shadow"] == before["shadow"], f"[{label}] hover must not change raised shape/shadow (§9/§11): {hover['shadow'][:120]}")
+    check(hover["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"[{label}] hover must not translate (§9/§11): {hover['transform']}")
     page.mouse.down()
     page.wait_for_timeout(90)
     during = read_style(locator)
     check(during["active"], f"[{label}] :active should match while pressed")
     check(during["outer"] == 0 and during["inset"], f"[{label}] desktop press must switch raised -> inset (§9): {during['shadow'][:140]}")
+    assert_inset_shadow_complete(during["shadow"], f"{label} active")
     page.mouse.up()
     page.wait_for_timeout(220)
     after = read_style(locator)
     check(after["outer"] >= 2, f"[{label}] release should return raised (§9): {after['shadow'][:120]}")
-    print(f"  desktop press ok [{label}]: raised -> hover(brightness+water) -> press inset(outer=0) -> release raised", flush=True)
+    print(f"  desktop press ok [{label}]: raised -> hover(brightness only) -> press inset(outer=0) -> release raised", flush=True)
 
 
 def block_clicks(page: Page) -> None:
@@ -427,12 +513,19 @@ def login_demo(page: Page, which: int = 0) -> None:
 def main() -> None:
     # Static CSS/JSX guards for §8 scope and media-query gating.
     css = (ROOT / "src" / "index.css").read_text(encoding="utf-8")
-    check("@media (hover: hover) and (pointer: fine)" in css, "hover media query missing (§10: hover:hover + pointer:fine)")
-    check("@media (hover: hover) {" not in css, "bare @media (hover: hover) must be gated by pointer:fine (§10)")
-    check("@keyframes emboss-water-drift" in css, "hover water-light drift keyframes missing (§10)")
-    check("--emboss-hover-brightness" in css, "hover brightness token missing (§10)")
+    check("@media (hover: hover) and (pointer: fine)" in css, "hover media query missing (§11: hover:hover + pointer:fine)")
+    check("@media (hover: hover) {" not in css, "bare @media (hover: hover) must be gated by pointer:fine (§11)")
+    check("--emboss-hover-brightness: 1.03" in css and "--emboss-hover-brightness: 1.04" in css, "hover brightness tokens 1.03/1.04 missing (§11)")
+    check("emboss-water-drift" not in css, "water drift keyframes must be removed (§11)")
+    check("--emboss-water-" not in css, "water-light variables must be removed (§11)")
+    check("emboss-hover-sheen" not in css, "hover sheen variable must be removed (§11)")
+    check("radial-gradient(circle at 20% 26%" not in css, "hover radial light spots must be removed (§11)")
     check("translateY(-1px)" not in css, "hover translate lift must be removed (§9)")
     check("emboss-raised-hover-shadow)" not in css, "hover enhanced shape shadow must be removed (§9)")
+    check("--emboss-ambient-1" in css and "--emboss-ambient-2" in css and "--emboss-ambient-3" in css, "symmetric ambient shadow tokens missing (§12)")
+    check("0 0 6px var(--emboss-ambient-1)" in css and "0 0 16px var(--emboss-ambient-2)" in css, "raised centered outer shadows missing (§12)")
+    for old in ["6px 6px 14px", "3px 3px 8px", "2px 2px 7px", "2px 2px 6px", "3px 4px 10px", "8px 10px 26px", "5px 7px 18px"]:
+        check(old not in css, f"one-sided offset outer shadow must be removed (§12): {old}")
     homepage_tsx = (ROOT / "src" / "pages" / "HomePage.tsx").read_text(encoding="utf-8")
     check("soft-tab-slot" not in homepage_tsx, "HomePage tablist must not use soft-tab-slot (§8.1)")
     for tsx in (ROOT / "src").rglob("*.tsx"):
@@ -461,8 +554,9 @@ def main() -> None:
         dp.wait_for_timeout(280)
         hover_state = read_style(hover_btn)
         hover_pseudo = read_pseudo(hover_btn)
-        check("brightness(" in hover_state.get("filter", ""), f"desktop hover should brighten surface: {hover_state.get('filter')}")
-        check("emboss-water-drift" in hover_pseudo["beforeAnimation"], f"desktop hover should drift water light: {hover_pseudo}")
+        check("brightness(1.03)" in hover_state.get("filter", "") or "brightness(1.04)" in hover_state.get("filter", ""), f"desktop hover should brighten surface ~3-5%: {hover_state.get('filter')}")
+        check(hover_pseudo["beforeContent"] == "none" and hover_pseudo["afterContent"] == "none", f"desktop hover must have no pseudo light/sheen layers (§11): {hover_pseudo}")
+        check(hover_pseudo["beforeAnimation"] == "none", f"desktop hover must have no drift animation (§11): {hover_pseudo}")
         check(hover_state["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), f"desktop hover must not translate: {hover_state['transform']}")
         shot(dp, "m6-emboss-desktop-hover.jpg", full_page=False)
         dp.mouse.move(0, 0)
@@ -487,8 +581,8 @@ def main() -> None:
         rp.wait_for_timeout(240)
         rstyle = read_style(rbtn)
         rpseudo = read_pseudo(rbtn)
-        check("brightness(" in rstyle.get("filter", ""), f"reduced-motion hover should keep brightness (§10): {rstyle.get('filter')}")
-        check(rpseudo["beforeAnimation"] == "none", f"reduced-motion hover must disable drift animation (§10): {rpseudo}")
+        check("brightness(" in rstyle.get("filter", ""), f"reduced-motion hover should keep brightness (§11): {rstyle.get('filter')}")
+        check(rpseudo["beforeContent"] == "none" and rpseudo["afterContent"] == "none" and rpseudo["beforeAnimation"] == "none", f"reduced-motion hover must have no drift/pseudo layers (§11): {rpseudo}")
         check(rstyle["transform"] in ("none", "matrix(1, 0, 0, 1, 0, 0)"), "reduced-motion hover must not translate")
         reduce_ctx.close()
 

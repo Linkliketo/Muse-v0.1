@@ -46,22 +46,21 @@
   --emboss-ink-hover-bg: linear-gradient(145deg, #30364c 0%, #181d2d 100%);
   --emboss-ink-fg: #ffffff;
 
-  --emboss-raised-shadow: 6px 6px 14px var(--emboss-shadow-dark), -4px -4px 10px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -2px -2px 4px var(--emboss-shadow-dark);
-  --emboss-raised-hover-shadow: 7px 8px 16px var(--emboss-shadow-dark), -4px -4px 10px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -2px -2px 4px var(--emboss-shadow-dark);
-  --emboss-chip-shadow: 3px 3px 8px var(--emboss-shadow-dark), -2px -2px 6px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px var(--emboss-shadow-dark);
-  --emboss-inset-shadow: inset 4px 4px 10px var(--emboss-shadow-dark), inset -3px -3px 8px var(--emboss-shadow-light);
-  --emboss-inset-deep-shadow: inset 5px 5px 12px var(--emboss-shadow-darker), inset -4px -4px 10px var(--emboss-shadow-light);
-  --emboss-card-shadow: 3px 4px 10px color-mix(in srgb, var(--emboss-shadow-dark) 70%, transparent), -2px -2px 7px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light);
-  --emboss-float-shadow: 8px 10px 26px color-mix(in srgb, var(--emboss-shadow-dark) 80%, transparent), -4px -4px 14px var(--emboss-shadow-light);
-  --emboss-disabled-shadow: inset 2px 2px 5px var(--emboss-shadow-dark), inset -1px -1px 4px var(--emboss-shadow-light);
-  --emboss-ink-inset-shadow: inset 4px 4px 10px rgba(0, 0, 0, 0.38), inset -3px -3px 8px rgba(255, 255, 255, 0.12);
+  /* §12: outer shadows are centered, symmetric and cover all four sides (no one-sided offset). */
+  --emboss-ambient-1: rgba(20, 24, 38, 0.10);
+  --emboss-ambient-2: rgba(20, 24, 38, 0.08);
+  --emboss-ambient-3: rgba(20, 24, 38, 0.06);
+  --emboss-raised-shadow: 0 0 6px var(--emboss-ambient-1), 0 0 16px var(--emboss-ambient-2), 0 2px 4px var(--emboss-ambient-3), inset 1px 1px 1px var(--emboss-shadow-light), inset -2px -2px 4px var(--emboss-shadow-dark);
+  --emboss-chip-shadow: 0 0 5px var(--emboss-ambient-1), 0 0 12px var(--emboss-ambient-2), 0 1px 3px var(--emboss-ambient-3), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px var(--emboss-shadow-dark);
+  --emboss-inset-shadow: inset 0 0 5px var(--emboss-ambient-1), inset 4px 4px 10px var(--emboss-shadow-dark), inset -3px -3px 8px var(--emboss-shadow-light);
+  --emboss-inset-deep-shadow: inset 0 0 6px var(--emboss-ambient-2), inset 5px 5px 12px var(--emboss-shadow-darker), inset -4px -4px 10px var(--emboss-shadow-light);
+  --emboss-card-shadow: 0 0 6px var(--emboss-ambient-1), 0 0 16px var(--emboss-ambient-2), inset 1px 1px 1px var(--emboss-shadow-light);
+  --emboss-float-shadow: 0 0 10px var(--emboss-ambient-1), 0 0 26px var(--emboss-ambient-2);
+  --emboss-disabled-shadow: inset 0 0 4px var(--emboss-ambient-1), inset 2px 2px 5px var(--emboss-shadow-dark), inset -1px -1px 4px var(--emboss-shadow-light);
+  --emboss-ink-inset-shadow: inset 0 0 5px rgba(0, 0, 0, 0.30), inset 4px 4px 10px rgba(0, 0, 0, 0.38), inset -3px -3px 8px rgba(255, 255, 255, 0.12);
   --emboss-screen-shadow: inset 4px 4px 12px rgba(0, 0, 0, 0.35), inset -2px -2px 8px rgba(255, 255, 255, 0.05), 0 8px 20px rgba(0, 0, 0, 0.16);
   --emboss-focus-ring: 0 0 0 3px var(--emboss-ring), 0 0 0 8px var(--emboss-ring-soft);
   --emboss-hover-brightness: 1.03;
-  --emboss-hover-sheen: rgba(255, 255, 255, 0.05);
-  --emboss-water-1: rgba(255, 255, 255, 0.34);
-  --emboss-water-2: rgba(255, 255, 255, 0.22);
-  --emboss-water-3: rgba(255, 255, 255, 0.14);
 
   --app-height: 100dvh;
 }
@@ -96,10 +95,9 @@
   --emboss-ring: rgba(238, 241, 248, 0.24);
   --emboss-ring-soft: rgba(238, 241, 248, 0.10);
   --emboss-hover-brightness: 1.04;
-  --emboss-hover-sheen: rgba(255, 255, 255, 0.035);
-  --emboss-water-1: rgba(255, 255, 255, 0.20);
-  --emboss-water-2: rgba(255, 255, 255, 0.13);
-  --emboss-water-3: rgba(255, 255, 255, 0.08);
+  --emboss-ambient-1: rgba(0, 0, 0, 0.40);
+  --emboss-ambient-2: rgba(0, 0, 0, 0.28);
+  --emboss-ambient-3: rgba(0, 0, 0, 0.22);
 
   --emboss-raised-bg: linear-gradient(145deg, #1e2540 0%, #1a2037 100%);
   --emboss-raised-hover-bg: linear-gradient(145deg, #222a47 0%, #1e2540 100%);
@@ -109,7 +107,7 @@
   --emboss-ink-bg: linear-gradient(145deg, #ffffff 0%, #e9ecf5 100%);
   --emboss-ink-hover-bg: linear-gradient(145deg, #ffffff 0%, #f1f3fa 100%);
   --emboss-ink-fg: #141826;
-  --emboss-ink-inset-shadow: inset 4px 4px 10px rgba(20, 24, 38, 0.20), inset -3px -3px 8px rgba(255, 255, 255, 0.8);
+  --emboss-ink-inset-shadow: inset 0 0 5px rgba(20, 24, 38, 0.12), inset 4px 4px 10px rgba(20, 24, 38, 0.20), inset -3px -3px 8px rgba(255, 255, 255, 0.8);
 }
 
 @theme inline {
@@ -257,8 +255,8 @@
   border: 0 !important;
   color: #ffffff;
   box-shadow:
-    2px 2px 6px rgba(0, 0, 0, 0.35),
-    -1px -1px 4px rgba(255, 255, 255, 0.08),
+    0 0 4px rgba(0, 0, 0, 0.28),
+    0 0 10px rgba(0, 0, 0, 0.20),
     inset 1px 1px 1px rgba(255, 255, 255, 0.08);
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
@@ -288,6 +286,7 @@
    --------------------------------------------------------------------------- */
 .soft-raised {
   background: var(--emboss-raised-bg);
+  transition: filter 160ms ease;
   box-shadow: var(--emboss-raised-shadow);
   color: var(--text-primary);
 }
@@ -323,6 +322,7 @@
 .soft-tab {
   border: 0 !important;
   background: var(--emboss-raised-bg);
+  transition: filter 160ms ease;
   box-shadow: var(--emboss-chip-shadow);
   color: var(--text-primary);
   touch-action: manipulation;
@@ -357,6 +357,7 @@
 /* Options / choice buttons: raised default; pressed or selected stays inset. */
 .soft-choice {
   background: var(--emboss-raised-bg);
+  transition: filter 160ms ease;
   box-shadow: var(--emboss-chip-shadow);
   color: var(--text-primary);
 }
@@ -664,12 +665,12 @@ select.field:focus-visible {
   /* §7: ink/dark is reserved for refusal/unavailable (archived, maintenance, revoked, expired, forbidden). */
   background: linear-gradient(145deg, #272c40 0%, #141826 100%);
   color: #ffffff;
-  box-shadow: 3px 3px 8px rgba(20, 24, 38, 0.28), -2px -2px 6px rgba(255, 255, 255, 0.42), inset 1px 1px 1px rgba(255, 255, 255, 0.14), inset -1px -1px 2px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 5px rgba(20, 24, 38, 0.20), 0 0 12px rgba(20, 24, 38, 0.16), 0 1px 3px rgba(20, 24, 38, 0.12), inset 1px 1px 1px rgba(255, 255, 255, 0.14), inset -1px -1px 2px rgba(0, 0, 0, 0.35);
 }
 .dark .chip-reject {
   background: linear-gradient(145deg, #141a2e 0%, #080b15 100%);
   color: #eef1f8;
-  box-shadow: 2px 2px 7px rgba(0, 0, 0, 0.5), -1px -1px 4px rgba(255, 255, 255, 0.04), inset 1px 1px 1px rgba(255, 255, 255, 0.08), inset -1px -1px 2px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 5px rgba(0, 0, 0, 0.45), 0 0 12px rgba(0, 0, 0, 0.30), 0 1px 3px rgba(0, 0, 0, 0.25), inset 1px 1px 1px rgba(255, 255, 255, 0.08), inset -1px -1px 2px rgba(0, 0, 0, 0.45);
 }
 
 /* §7 pastel status/access/series tints — low-saturation macaron palette, same-family shadows, contrast >= 4.5:1. */
@@ -720,7 +721,7 @@ select.field:focus-visible {
 .chip-tint-yellow {
   background: linear-gradient(145deg, var(--chip-tint-1) 0%, var(--chip-tint-2) 100%);
   color: var(--chip-tint-ink);
-  box-shadow: 3px 3px 8px color-mix(in srgb, var(--chip-tint-strong) 24%, transparent), -2px -2px 6px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px color-mix(in srgb, var(--chip-tint-strong) 18%, transparent);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--chip-tint-strong) 24%, transparent), 0 0 12px color-mix(in srgb, var(--chip-tint-strong) 15%, transparent), 0 1px 3px color-mix(in srgb, var(--chip-tint-strong) 12%, transparent), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px color-mix(in srgb, var(--chip-tint-strong) 18%, transparent);
 }
 .dark .chip-tint-blue,
 .dark .chip-tint-pink,
@@ -729,7 +730,7 @@ select.field:focus-visible {
 .dark .chip-tint-yellow {
   background: linear-gradient(145deg, color-mix(in srgb, var(--chip-tint-dark) 16%, #1e2540) 0%, color-mix(in srgb, var(--chip-tint-dark) 11%, #1a2037) 100%);
   color: var(--chip-tint-ink-dark);
-  box-shadow: 2px 2px 7px rgba(0, 0, 0, 0.42), -1px -1px 4px rgba(255, 255, 255, 0.05), inset 1px 1px 1px rgba(255, 255, 255, 0.05), inset -1px -1px 2px color-mix(in srgb, var(--chip-tint-strong) 18%, transparent);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--chip-tint-strong) 26%, transparent), 0 0 12px rgba(0, 0, 0, 0.28), 0 1px 3px color-mix(in srgb, var(--chip-tint-strong) 14%, transparent), inset 1px 1px 1px rgba(255, 255, 255, 0.05), inset -1px -1px 2px color-mix(in srgb, var(--chip-tint-strong) 18%, transparent);
 }
 .chip-muse {
   background: linear-gradient(145deg, #fdf4f8 0%, #fce5ef 100%);
@@ -765,51 +766,11 @@ a.chip:active:focus-visible {
 }
 
 /* ---------------------------------------------------------------------------
-   §10 Hover light enhancement: only on mouse devices (hover:hover + pointer:fine).
-   Shape stays identical (no translate/scale, no stronger shape shadow).
-   - surface brightens ~3-4% and gets a faint white sheen;
-   - 3 low-contrast radial light spots drift slowly (4.2s, 6-12px) behind content;
-   - never on touch devices; reduced-motion keeps brightness/sheen without drift.
+   §11 Hover simplified: on mouse devices only (hover:hover + pointer:fine),
+   the whole control smoothly brightens ~3-5% (light brighter white, dark slightly lifted).
+   No sheen/light spots/keyframes/pseudo-element layers; shape/position unchanged (§9).
+   Touch devices never trigger hover; reduced-motion keeps brightness only.
    --------------------------------------------------------------------------- */
-:is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip) {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-}
-:is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip)::before {
-  content: '';
-  position: absolute;
-  inset: -14px;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background:
-    radial-gradient(circle at 20% 26%, var(--emboss-water-1) 0%, transparent 22%),
-    radial-gradient(circle at 78% 64%, var(--emboss-water-2) 0%, transparent 20%),
-    radial-gradient(circle at 46% 82%, var(--emboss-water-3) 0%, transparent 18%);
-  background-repeat: no-repeat;
-  background-size: 55% 55%, 45% 45%, 50% 50%;
-  background-position: 0% 0%, 100% 100%, 50% 50%;
-  transform: translate3d(0, 0, 0);
-  transition: opacity 160ms ease;
-}
-:is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip)::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: var(--emboss-hover-sheen);
-  transition: opacity 160ms ease;
-}
-@keyframes emboss-water-drift {
-  0% { transform: translate3d(-4px, 3px, 0) scale(1); }
-  50% { transform: translate3d(5px, -4px, 0) scale(1.02); }
-  100% { transform: translate3d(-3px, 3px, 0) scale(1); }
-}
 @media (hover: hover) and (pointer: fine) {
   :is(.btn:not(:disabled):not([aria-disabled="true"]):not(:active),
        .soft-raised:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]),
@@ -818,23 +779,6 @@ a.chip:active:focus-visible {
        button.chip:not(:disabled):not(:active),
        a.chip:not(:active)):hover {
     filter: brightness(var(--emboss-hover-brightness));
-  }
-  :is(.btn:not(:disabled):not([aria-disabled="true"]):not(:active),
-       .soft-raised:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]),
-       .soft-tab:not(:disabled):not(:active):not([aria-selected="true"]):not([aria-pressed="true"]):not([aria-current="page"]):not([aria-current="true"]),
-       .soft-choice:not(:disabled):not(:active):not([aria-pressed="true"]):not([aria-checked="true"]):not([aria-selected="true"]),
-       button.chip:not(:disabled):not(:active),
-       a.chip:not(:active)):hover::after {
-    opacity: 1;
-  }
-  :is(.btn:not(:disabled):not([aria-disabled="true"]):not(:active),
-       .soft-raised:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]),
-       .soft-tab:not(:disabled):not(:active):not([aria-selected="true"]):not([aria-pressed="true"]):not([aria-current="page"]):not([aria-current="true"]),
-       .soft-choice:not(:disabled):not(:active):not([aria-pressed="true"]):not([aria-checked="true"]):not([aria-selected="true"]),
-       button.chip:not(:disabled):not(:active),
-       a.chip:not(:active)):hover::before {
-    opacity: 1;
-    animation: emboss-water-drift 4.2s ease-in-out infinite;
   }
 }
 
@@ -846,24 +790,23 @@ a.chip:active:focus-visible {
 /* Mobile: reduce shadow spread ~30-40%, keep top-left light source. */
 @media (max-width: 767px) {
   :root {
-    --emboss-raised-shadow: 4px 4px 10px var(--emboss-shadow-dark), -3px -3px 7px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 3px var(--emboss-shadow-dark);
-    --emboss-raised-hover-shadow: 4px 5px 11px var(--emboss-shadow-dark), -3px -3px 7px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 3px var(--emboss-shadow-dark);
-    --emboss-chip-shadow: 2px 2px 6px var(--emboss-shadow-dark), -1px -1px 4px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px var(--emboss-shadow-dark);
-    --emboss-card-shadow: 2px 3px 7px color-mix(in srgb, var(--emboss-shadow-dark) 70%, transparent), -1px -1px 5px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light);
-    --emboss-float-shadow: 5px 7px 18px color-mix(in srgb, var(--emboss-shadow-dark) 80%, transparent), -2px -2px 9px var(--emboss-shadow-light);
+    --emboss-raised-shadow: 0 0 5px var(--emboss-ambient-1), 0 0 12px var(--emboss-ambient-2), 0 1px 3px var(--emboss-ambient-3), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 3px var(--emboss-shadow-dark);
+    --emboss-chip-shadow: 0 0 4px var(--emboss-ambient-1), 0 0 10px var(--emboss-ambient-2), 0 1px 2px var(--emboss-ambient-3), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px var(--emboss-shadow-dark);
+    --emboss-card-shadow: 0 0 5px var(--emboss-ambient-1), 0 0 12px var(--emboss-ambient-2), inset 1px 1px 1px var(--emboss-shadow-light);
+    --emboss-float-shadow: 0 0 8px var(--emboss-ambient-1), 0 0 18px var(--emboss-ambient-2);
   }
   .chip-tint-blue,
   .chip-tint-pink,
   .chip-tint-purple,
   .chip-tint-cyan,
   .chip-tint-yellow {
-    box-shadow: 2px 2px 5px color-mix(in srgb, var(--chip-tint-strong) 24%, transparent), -1px -1px 4px var(--emboss-shadow-light), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px color-mix(in srgb, var(--chip-tint-strong) 18%, transparent);
+    box-shadow: 0 0 4px color-mix(in srgb, var(--chip-tint-strong) 24%, transparent), 0 0 9px color-mix(in srgb, var(--chip-tint-strong) 15%, transparent), 0 1px 2px color-mix(in srgb, var(--chip-tint-strong) 12%, transparent), inset 1px 1px 1px var(--emboss-shadow-light), inset -1px -1px 2px color-mix(in srgb, var(--chip-tint-strong) 18%, transparent);
   }
   .chip-reject {
-    box-shadow: 2px 2px 5px rgba(20, 24, 38, 0.28), -1px -1px 4px rgba(255, 255, 255, 0.42), inset 1px 1px 1px rgba(255, 255, 255, 0.14), inset -1px -1px 2px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 0 4px rgba(20, 24, 38, 0.20), 0 0 9px rgba(20, 24, 38, 0.14), 0 1px 2px rgba(20, 24, 38, 0.10), inset 1px 1px 1px rgba(255, 255, 255, 0.14), inset -1px -1px 2px rgba(0, 0, 0, 0.35);
   }
   .dark .chip-reject {
-    box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.5), -1px -1px 4px rgba(255, 255, 255, 0.04), inset 1px 1px 1px rgba(255, 255, 255, 0.08), inset -1px -1px 2px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 0 4px rgba(0, 0, 0, 0.45), 0 0 9px rgba(0, 0, 0, 0.30), 0 1px 2px rgba(0, 0, 0, 0.25), inset 1px 1px 1px rgba(255, 255, 255, 0.08), inset -1px -1px 2px rgba(0, 0, 0, 0.45);
   }
   .btn {
     min-height: 44px;
@@ -1210,11 +1153,6 @@ input[type="range"] {
   }
   .orb-body {
     animation: none;
-  }
-  :is(.btn, .soft-tab, .soft-choice, .soft-raised, button.chip, a.chip)::before {
-    animation: none !important;
-    opacity: 0 !important;
-    transform: none !important;
   }
   .btn,
   .soft-tab,
