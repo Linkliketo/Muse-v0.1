@@ -1,6 +1,6 @@
 # 内部模型服务接口契约（ASR 18091 / Bridge 18092，后端 → 模型服务）
 
-> 状态：v0.1-M1 已冻结（§2/§3）；**M2 扩展 v0.2-M2 已由 Muse-captain 批准冻结（2026-12-28，Muse-model 已确认字段，§4）**；M3 流式（§5）仍为占位
+> 状态：v0.1-M1 与 v0.2-M2 已冻结（§2/§3/§4）；**M3 流式扩展 v0.3-M3-draft（§5，待 Muse-model 确认 + Muse-captain 批准）**
 > 范围：仅后端调用；ASR 使用 `MODEL_ASR_BASE_URL`（未设置时默认等于 `MODEL_BRIDGE_BASE_URL`；部署时 ASR=`127.0.0.1:18091`，Bridge 经隧道=`127.0.0.1:18092`）；前端绝不直连。
 > 说明：本文件是内部网络契约，不改变已冻结的 `contracts/openapi.yaml` / `ws-protocol.md` / `ws-messages.schema.json`（面向浏览器的公开契约）。
 
@@ -164,19 +164,31 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 
 - 成功 `200`/`204`；不存在 `404`。后端可在会话关闭时尽力调用（失败仅记日志），用于释放肖像潜变量缓存等 worker 侧资源；M3 流式关闭时也复用它。
 
-## 5. M3：流式接口占位（后续审批，不实现）
+## 5. M3：实时流式内部接口（v0.3-M3-draft，待 Muse-model 确认 + Muse-captain 批准）
 
 ### 5.1 WS /v1/sessions/{worker_session_id}/stream
 
-- 用途：后端 ↔ 模型桥接内部实时流；帧格式与 JSON 事件对齐冻结的 `contracts/ws-protocol.md`（12 字节大端头 `struct '>B3xQ'`，`0x01/0x02/0x03`，`session.start/ready/interrupt/ping/pong/reply.* /error`），由后端负责对浏览器侧的鉴权、只读字幕转发、打断透传与关闭释放。
-- 打断：内部流接收 `session.interrupt` 或等价内部消息，停止当前回复并回 `reply.interrupted`。
+- **连接**：后端作为 WebSocket 客户端连接 `ws://{MODEL_BRIDGE_BASE_URL主机}/v1/sessions/{worker_session_id}/stream`（`https` 时为 `wss`；`trust_env=False`；连接超时 5s）。worker 会话必须已通过 `POST /v1/sessions` 创建（同一 `worker_session_id`）。
+- **握手**：连接后后端立即发送首条文本帧 `{"type":"session.start","sample_rate":16000}`；bridge 准备就绪后回 `{"type":"session.ready","session_id":"<backend session_id 或 worker_session_id 均可>"}`（后端只要求 `type=="session.ready"` 且为合法 JSON）。ready 超时默认 15s（`REALTIME_READY_TIMEOUT_SECONDS`，可在 `.env` 调整）。
+- **帧格式**：与公开 `contracts/ws-protocol.md` 完全一致：
+  - 二进制帧固定 12 字节大端头（Python `struct '>B3xQ'`）：偏移 0 `frame_type`，1..3 保留 0x00，4..11 `timestamp_ms`（uint64 大端，相对会话/流开始的毫秒、单调递增），12.. 负载。
+  - `0x01` 上行用户语音 PCM（16kHz 单声道 s16le，20ms = 320 采样 = 640 字节）；`0x02` 下行回复语音 PCM（同格式 640 字节/20ms）；`0x03` 下行 JPEG 视频帧（512×512，25fps 下每帧对应 640 个 16kHz 采样 = 40ms）。
+  - 后端对 `0x02`/`0x03` **原样转发**到浏览器（保留 12 字节头与 `timestamp_ms`），不重新编码；`0x01` 原样转发到 bridge。
+- **回合边界（内部约定，不改变浏览器公开契约）**：公开协议没有显式 turn-end 文本消息；bridge 对上行 `0x01` PCM 做能量/静音检测（VAD）：检测到用户语音后，连续静音 ≥700ms 视为本轮说话结束并开始生成回复（`reply.start`）；具体阈值实现可微调但须 ≥600ms，且不得要求浏览器额外发送 turn-end。
+- **JSON 事件（与公开 `ws-protocol.md` 同名同字段）**：
+  - bridge → 后端：`reply.start{reply_id}`、`reply.text_delta{reply_id,delta,is_final}`（只读字幕旁路）、`reply.interrupted{reply_id}`、`reply.done{reply_id,audio_duration_ms}`、`error{type:"error",code,message}`。
+  - 后端 → bridge：`session.interrupt{reason?:"user_barge_in"}`。`session.ping` 由后端本地回 `session.pong`，不要求透传；bridge 可忽略未知类型。
+- **打断**：bridge 收到 `session.interrupt` 后立即停止当前回复生成、清空未下发音频/JPEG 队列，并发送 `reply.interrupted{reply_id}`；此后不再发送该 `reply_id` 的 `0x02/0x03` 帧与 `reply.done`。若当前无进行中回复，可忽略（无需回 `reply.interrupted`）。同一连接支持多轮：`reply.done` 后继续等待下一轮 `0x01` 语音。
+- **关闭与释放**：浏览器断开时后端关闭该内部 WS，随后调用 HTTP `DELETE /v1/sessions/{worker_session_id}`（best-effort）；bridge 在 WS 断开时立即释放该会话的音频队列、生成任务/锁与临时文件（不依赖 DELETE 到达）。
+- **错误**：内部 `error` 事件沿用 `{type:"error",code,message}`。bridge 不可用/握手失败/ready 超时/中途异常断开时，后端向浏览器发送 `{"type":"error","code":"MODEL_UNAVAILABLE","message":"..."}` 后关闭（close code `1011`）；客户端可重新创建会话重试。
 
-### 5.2 POST /v1/sessions/{worker_session_id}/interrupt（占位）
+### 5.2 POST /v1/sessions/{worker_session_id}/interrupt（保留占位，不要求实现）
 
-- 备选非 WS 打断通道（若内部流不承载打断）；字段：`reason`（可选 `user_barge_in`）。最终以 M3 对齐结果为准。
+- M3 打断统一走 §5.1 WS `session.interrupt` 消息；HTTP interrupt 端点保留为可选，最终以 WS 为主。
 
 ## 6. 变更流程
 
-- **v0.1-M1 已冻结（2026-12-27，Muse-captain 批准）**：§2 `/health/ready`（ASR）、§3 `/v1/verify-consent` 字段与错误码以本文档为准。
-- **v0.2-M2 已冻结（2026-12-28，Muse-captain 批准）**：§4 `GET /health/ready`（bridge）、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`、`DELETE /v1/sessions/{worker_session_id}`；Muse-model 已确认字段（turn 生成超时默认 180s，可在 `.env` 调整至 180–300s）。冻结后的 M2 字段变更须先经 herdr 获 Muse-captain 批准。
-- 任何字段变更须同步后端 `backend/app/services/consent_asr.py` / `model_bridge.py` 与 `backend/tests/`，并通知 Muse-model。
+- **v0.1-M1 已冻结（2026-12-27）**：§2 `/health/ready`（ASR）、§3 `/v1/verify-consent`。
+- **v0.2-M2 已冻结（2026-12-28）**：§4 `GET /health/ready`（bridge）、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`、`DELETE /v1/sessions/{worker_session_id}`。
+- **v0.3-M3-draft（2026-12-28，Muse-back 起草）**：§5 `WS /v1/sessions/{worker_session_id}/stream`（握手、帧格式、回合边界静音检测 700ms、reply.*/error 事件、打断、关闭释放），待 Muse-model 确认 + Muse-captain 批准后冻结为 v0.3-M3。
+- 任何字段变更须同步后端 `backend/app/services/model_bridge.py` / `realtime_ws.py` 与 `backend/tests/`，并通知 Muse-model。
