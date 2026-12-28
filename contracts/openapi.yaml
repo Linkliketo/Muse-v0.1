@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sentiluna Muse-v0.1 Backend API
-  version: 0.4.0-draft
+  version: 0.4.0
   description: |
     REST contract for the Muse-v0.1 voice-direct digital human experience
     (non-commercial research preview; no payment or recharge logic).

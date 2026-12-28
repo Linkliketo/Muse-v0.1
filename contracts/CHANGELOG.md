@@ -14,6 +14,18 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.4.0 — 2026-12-28 (FROZEN)
+
+Muse-captain approved freezing the M6 multi-series routing extension at **v0.4.0** (decision `docs/decisions/M6-01-contract-freeze-v040.md`) after Muse-PR pre-review APPROVE (`reviews/M6-01-contract-preview.md`):
+
+- `contracts/openapi.yaml` `info.version` = `0.4.0`; content as drafted in `337cbdf`.
+- Confirmed implementation rules:
+  - `POST /sessions` optional `model_version_id` (omitted/null defaults to non-mock Muse `voice_direct` model `muse-rivus`, backward compatible); `SessionCreated.model_version_id` echoes the selected model.
+  - Check order: persona ownership -> interaction mode/validation -> persona voice-consent -> model lookup (404 `MODEL_NOT_FOUND`) -> online status (403 `MODEL_NOT_AVAILABLE`) -> mock/no-engine (503 `MODEL_UNAVAILABLE` with clear message, no session row, no bridge call, no quota deduction) -> entitlement/quota -> delivery compatibility -> bridge session creation.
+  - **Canary policy (unified with `/models`)**: canary gray-routing rules are not implemented in this release; for non-admin users a canary model is not directly usable — `POST /sessions` returns 403 `MODEL_NOT_AVAILABLE`, and `GET /models` reports `can_use_now=false`, `required_action=coming_soon` (status remains visible as canary). Admin preview remains allowed (except archived).
+  - `/models` returns accurate `series_slug`/`model_key` for all 5 series; `PUBLIC_WEB_BASE_URL` (server `.env` and default config) is `https://sentiluna.linkling.cn`, used for `invite_url`.
+- WebSocket protocol unchanged; any change after this freeze requires Muse-captain approval via herdr.
+
 ## v0.4.0-draft — 2026-12-28 (MUSE-M6-02, pending captain approval)
 
 Draft multi-series platform routing extension (additive; backward compatible):
