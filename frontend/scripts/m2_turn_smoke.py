@@ -218,8 +218,24 @@ def main() -> None:
         page1 = ctx1.new_page()
         page1.on("pageerror", lambda err: errors.append(f"case1 pageerror: {err}"))
         open_turn_mode(page1)
-        # Initial real-mode state shows the model pending notice until a turn succeeds.
-        check("模型服务待接入" in page1.locator("main").inner_text(), "initial offline notice visible before first turn")
+        # Priority M3-02 interim UX: live realtime tab clearly says under development + guides to turn MP4.
+        check("#turn-record-button" in page1.content() or page1.locator("#turn-record-button").count() == 1, "live mode defaults to turn_mp4")
+        rt_tab = page1.locator("button.soft-tab").filter(has_text="实时语音直通").first
+        rt_tab.click()
+        page1.wait_for_timeout(350)
+        rt_text = page1.locator("main").inner_text()
+        check("实时语音直通正在开发中，暂不可用，请使用按轮生成视频（MP4）" in rt_text, "realtime hint must explain development/unavailable + MP4 fallback")
+        check("模型服务暂不可用" not in rt_text and "模型服务待接入" not in rt_text, "realtime hint must not show misleading model-offline errors")
+        shot(page1, 'm3-realtime-ux-hint.jpg')
+        connect_btn = page1.get_by_role("button", name=re.compile("实时语音直通开发中"))
+        check(connect_btn.count() >= 1 and connect_btn.first.is_disabled(), "connect button disabled with clear dev label")
+        switch_btn = page1.get_by_role("button", name="切换到按轮生成视频（MP4）").first
+        check(switch_btn.is_visible(), "realtime alert offers switch-to-MP4 action")
+        switch_btn.click()
+        page1.wait_for_timeout(350)
+        check(page1.locator("#turn-record-button").count() == 1, "switch action returns to available turn_mp4 mode")
+        # In turn_mp4 mode, the model-pending notice explains the high-compute bridge state until a turn succeeds.
+        check("模型服务待接入" in page1.locator("main").inner_text(), "turn_mp4 shows model pending notice before first success")
         record_turn(page1)
         # Wait for the mocked turn-mp4 response and playback element.
         page1.wait_for_selector("main video", timeout=12000)

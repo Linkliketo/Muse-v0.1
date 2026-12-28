@@ -97,7 +97,7 @@ export function StudioPage() {
   const [models, setModels] = useState<ModelVersion[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
 
-  const [mode, setMode] = useState<DeliveryType>('realtime_stream');
+  const [mode, setMode] = useState<DeliveryType>(USE_MOCK ? 'realtime_stream' : 'turn_mp4');
   const [connection, setConnection] = useState<ConnectionState>('idle');
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<StudioStatus>('idle');
@@ -141,6 +141,8 @@ export function StudioPage() {
   }, [models, seriesSlug]);
   const seriesPending = modelsLoaded && isStudioSeriesPending(selectedModel);
   const seriesTitle = seriesDef ? t('studio.seriesTitle', { series: seriesDef.name }) : t('studio.title');
+  // Realtime WS streaming is not available until M3 backend is deployed; live mode guides users to turn_mp4.
+  const realtimeUnavailable = !USE_MOCK && mode === 'realtime_stream';
   const replyLocaleResolved: 'zh-CN' | 'en-US' = replyLocale === 'auto' ? locale : replyLocale;
   const personaBlocked = !!selectedPersona && !selectedPersona.is_voice_consent_verified;
 
@@ -433,6 +435,7 @@ export function StudioPage() {
           } else if (state === 'closed') {
             setConnection((current) => (current === 'reconnecting' ? 'error' : current));
             setConnected(false);
+            setDockNotice(t('studio.realtimeFallbackHint'));
           }
         },
         onError: (code) => {
@@ -441,10 +444,12 @@ export function StudioPage() {
             setConnection('error');
           } else if (code === 'WS_RECONNECT_EXHAUSTED' || code === 'WS_PROTOCOL_ERROR') {
             setModelServiceOnline(false);
-            setWorkspaceError(t('studio.reconnectFailed'));
+            setWorkspaceError(null);
+            setDockNotice(t('studio.realtimeFallbackHint'));
             setConnection('error');
           } else if (code === 'WS_ERROR') {
             setModelServiceOnline(false);
+            setDockNotice(t('studio.realtimeFallbackHint'));
           }
         },
       });
@@ -462,10 +467,13 @@ export function StudioPage() {
         if (['QUEUE_BUSY', 'QUEUE_FULL', 'MODEL_UNAVAILABLE'].includes(err.code) || err.status >= 500) {
           setModelServiceOnline(false);
         }
-        setWorkspaceError(errorText(err, t));
-      } else if (isApiError(err) && err.status >= 500) {
+        // Realtime streaming failures (including 404/503/model unavailable) guide to the available MP4 fallback.
+        setWorkspaceError(null);
+        setDockNotice(t('studio.realtimeFallbackHint'));
+      } else if (isApiError(err) && (err.status >= 500 || err.status === 404)) {
         setModelServiceOnline(false);
-        setWorkspaceError(t('studio.modelOfflineDesc'));
+        setWorkspaceError(null);
+        setDockNotice(t('studio.realtimeFallbackHint'));
       } else {
         setWorkspaceError(
           t('studio.sessionError', {
@@ -521,6 +529,10 @@ export function StudioPage() {
       setWorkspaceError(t('studio.modelOfflineTitle'));
       return;
     }
+    if (realtimeUnavailable) {
+      setDockNotice(t('studio.realtimeFallbackHint'));
+      return;
+    }
     if (mode === 'turn_mp4') {
       if (generating) return;
       if (recorder.isRecording) {
@@ -563,7 +575,7 @@ export function StudioPage() {
       return;
     }
     if (!USE_MOCK) {
-      setDockNotice(modelServiceOnline ? t('studio.m3Pending') : t('studio.modelOfflineTitle'));
+      setDockNotice(t('studio.realtimeFallbackHint'));
       return;
     }
     if (recorder.isRecording) {
@@ -1113,6 +1125,7 @@ export function StudioPage() {
                     onClick={() => handleModeChange('realtime_stream')}
                     aria-pressed={mode === 'realtime_stream'}
                     disabled={recorder.isRecording || generating}
+                    title={!USE_MOCK ? t('studio.realtimeDevelopingSentence') : t('studio.modeRealtime')}
                     className="soft-tab inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
                   >
                     <AudioLines aria-hidden="true" size={14} strokeWidth={1.5} />
@@ -1132,6 +1145,13 @@ export function StudioPage() {
                   </button>
                 </div>
 
+                {realtimeUnavailable ? (
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-fg-secondary" role="status">
+                    {t('studio.realtimeDevelopingSentence')}
+                  </p>
+                ) : null}
+              </div>
+              <div className="mt-2.5 flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => setSubtitlesOn((value) => !value)}
@@ -1157,9 +1177,26 @@ export function StudioPage() {
               </p>
 
               {/* Notice strip */}
-              {(consentBlocked || personaBlocked || workspaceError || dockNotice || (!USE_MOCK && !modelServiceOnline)) && (
+              {(consentBlocked || personaBlocked || workspaceError || dockNotice || realtimeUnavailable || (!USE_MOCK && !modelServiceOnline && mode === 'turn_mp4')) && (
                 <div className="mt-2.5 space-y-2">
-                  {!USE_MOCK && !modelServiceOnline ? (
+                  {realtimeUnavailable ? (
+                    <Alert
+                      variant="info"
+                      title={t('studio.realtimeDevelopingSentence')}
+                      action={
+                        <button
+                          type="button"
+                          onClick={() => handleModeChange('turn_mp4')}
+                          className="btn btn-primary btn-sm"
+                        >
+                          {t('studio.realtimeSwitchToTurn')}
+                        </button>
+                      }
+                    >
+                      {t('studio.realtimeDevelopingSupport')}
+                    </Alert>
+                  ) : null}
+                  {!USE_MOCK && !modelServiceOnline && mode === 'turn_mp4' ? (
                     <Alert variant="warning" title={t('studio.modelOfflineTitle')}>
                       {t('studio.modelOfflineDesc')}
                     </Alert>
@@ -1415,10 +1452,11 @@ export function StudioPage() {
                         type="button"
                         onClick={() => void connectRealtime()}
                         className="btn btn-secondary min-h-11 px-4 text-xs md:text-sm"
-                        disabled={connection === 'connecting' || personasLoading || !selectedPersona || personaBlocked}
+                        disabled={realtimeUnavailable || connection === 'connecting' || personasLoading || !selectedPersona || personaBlocked}
+                        title={realtimeUnavailable ? t('studio.realtimeDevelopingSentence') : undefined}
                       >
                         {connection === 'connecting' ? <Spinner /> : <Wifi aria-hidden="true" size={15} strokeWidth={1.5} />}
-                        {connection === 'connecting' ? t('studio.connecting') : t('studio.connect')}
+                        {realtimeUnavailable ? t('studio.realtimeUnavailableShort') : connection === 'connecting' ? t('studio.connecting') : t('studio.connect')}
                       </button>
                     ) : (
                       <span className="hidden items-center gap-1.5 text-xs text-fg-secondary sm:inline-flex">
@@ -1430,7 +1468,7 @@ export function StudioPage() {
                     <button
                       type="button"
                       onClick={() => void handleMicClick()}
-                      disabled={!selectedPersona || personasLoading || personaBlocked}
+                      disabled={realtimeUnavailable || !selectedPersona || personasLoading || personaBlocked}
                       aria-label={recorder.isRecording ? t('studio.micStop') : t('studio.micStart')}
                       className={cn(
                         'btn btn-primary h-14 w-14 shrink-0 rounded-full p-0',
