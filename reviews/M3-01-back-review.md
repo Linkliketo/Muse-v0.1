@@ -48,3 +48,17 @@
 ## 4. 后续
 
 - 修复 P1-1、P1-2 并提交小 commit 后在 herdr 回报；我会复跑 `backend` 测试（含更新后的 realtime/mock 测试）并等待隧道恢复后补真实 WS e2e（`tests/e2e/test_m3_ws_protocol.py`）。Muse-model M3 审查见 `reviews/M3-03-model-review.md`；M3 最终结论待 front M3 交付后汇总 `reviews/M3-review.md`。
+
+## 5. rev.2 复审（commit `56912f3`，2026-12-28）
+
+- 结论：**APPROVE（2 项 P1 已修复并复测通过；M3-01 后端审查通过）**
+- 独立验证：`backend/.venv/Scripts/python.exe -m pytest -o addopts="" -q` → **154 passed**；`tests/test_realtime_ws.py` → **7 passed**。
+- P1-1 修复核对：`realtime_ws.py` 新增 `PUBLIC_ERROR_MESSAGES` 与 `_public_error_message()`，握手（原 320-328）与运行期（原 520-531）bridge `error` 均映射为公开通用文案（`MODEL_UNAVAILABLE`/`QUEUE_BUSY`/`VALIDATION_ERROR` 等），原始 detail 仅 `logger.warning`（截断 300 字符，不含 token/字幕内容）；测试断言浏览器收到的 message 不含内部地址/`Traceback`/`secret` 等片段，覆盖握手与流中 error。日志中仍保留截断 detail 属服务端诊断用途，可接受（建议避免记录用户音频/字幕）。
+- P1-2 修复核对：`MAX_UPLINK_PCM_BYTES = 64 * 1024`；`0x01` 载荷非空偶数 ≤64KiB 原样转发（bridge 内部按 640B 分帧），>64KiB 才 close 1009；保留字节 0/仅 0x01/timestamp≤24h 校验保留；测试更新（642B 原样转发不关闭；64KiB+2 → 1009 且未转发）。
+- P2 顺手项已落实：`session.status == "closed"` 重连拒绝（VALIDATION_ERROR+4400）；同 session 活动连接注册表（`app.state.active_realtime_sessions`，第二并发 WS 拒绝 VALIDATION_ERROR+4400，finally 清理）；配额结算 `asyncio.create_task` + `asyncio.shield` 防断线取消；`contracts/CHANGELOG.md` 与 `internal-model-api.md` §5 说明同步（无字段/事件变更，记录本次 review fix；冻结后说明性澄清已随 captain 复核请求合入）。
+- 遗留（不阻塞 M3-01 APPROVE）：
+  1. 公开契约 `ws-protocol.md` 未改；后端 64KiB 已与冻结公开契约一致。
+  2. 真实 WS 端到端 e2e（真实浏览器/后端 8000 + 18092 隧道）待本地 MySQL/Redis 隧道恢复及 front M3 交付后执行 `tests/e2e/test_m3_ws_protocol.py`（当前本地 13306/16381 未监听）；stub/处理器级 7 tests 覆盖鉴权/close 码/帧/打断/清理/配额/重复连接/closed/错误 message 脱敏。
+  3. `token` query 日志脱敏（部署层）与 bridge 侧通用错误文案为 P2 防御纵深项，已在 M3-03 报告提示。
+
+**M3-01 结论：APPROVE（rev.2）**；待 front M3 交付与真实端到端联调后出 `reviews/M3-review.md` 最终 M3 结论。
