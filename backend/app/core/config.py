@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     model_connect_timeout_seconds: float = 5.0
     model_session_timeout_seconds: float = 90.0
     model_turn_timeout_seconds: float = 180.0
+    realtime_start_timeout_seconds: float = 10.0
+    realtime_ready_timeout_seconds: float = 15.0
 
     # --- Voice consent ASR (M1) ---
     consent_asr_backend: str = "faster-whisper"

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 import time
 
@@ -11,7 +13,7 @@ from sqlalchemy import select
 from app.core.errors import AppError, ErrorCode
 from app.models.entities import User
 from app.services.email_service import EmailSendError
-from app.services.model_bridge import BridgeTurnResult
+from app.services.model_bridge import BridgeStreamClosed, BridgeTurnResult
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 JPG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 32
@@ -199,15 +201,89 @@ class FakeRedis:
         return None
 
 
+_STREAM_CLOSE = object()
+
+
+class FakeBridgeStream:
+    """In-memory bridge WS stream (M3 tests): scriptable bridge -> backend messages."""
+
+    def __init__(self, worker_session_id: str, *, auto_ready: bool = True) -> None:
+        self.worker_session_id = worker_session_id
+        self.inbox: asyncio.Queue = asyncio.Queue()
+        self.sent_texts: list[dict] = []
+        self.sent_bytes: list[bytes] = []
+        self.closed = False
+        self.auto_ready = auto_ready
+        self.auto_interrupt = True
+        self.current_reply_id: str | None = None
+
+    async def send_text(self, text: str) -> None:
+        if self.closed:
+            raise BridgeStreamClosed()
+        obj = json.loads(text)
+        self.sent_texts.append(obj)
+        if obj.get("type") == "session.start" and self.auto_ready:
+            await self.inbox.put(
+                json.dumps(
+                    {
+                        "type": "session.ready",
+                        "session_id": self.worker_session_id,
+                        "worker_session_id": self.worker_session_id,
+                    }
+                )
+            )
+        elif obj.get("type") == "session.interrupt" and self.auto_interrupt and self.current_reply_id:
+            rid = self.current_reply_id
+            self.current_reply_id = None
+            await self.inbox.put(json.dumps({"type": "reply.interrupted", "reply_id": rid}))
+
+    async def send_bytes(self, data: bytes) -> None:
+        if self.closed:
+            raise BridgeStreamClosed()
+        self.sent_bytes.append(bytes(data))
+
+    async def recv(self) -> str | bytes:
+        item = await self.inbox.get()
+        if item is _STREAM_CLOSE:
+            raise BridgeStreamClosed()
+        return item
+
+    async def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            await self.inbox.put(_STREAM_CLOSE)
+
+    async def push_json(self, obj: dict) -> None:
+        t = obj.get("type")
+        if t == "reply.start":
+            self.current_reply_id = obj.get("reply_id")
+        elif t in ("reply.done", "reply.interrupted"):
+            if self.current_reply_id == obj.get("reply_id"):
+                self.current_reply_id = None
+        await self.inbox.put(json.dumps(obj))
+
+    async def push_text(self, text: str) -> None:
+        await self.inbox.put(text)
+
+    async def push_bytes(self, data: bytes) -> None:
+        await self.inbox.put(bytes(data))
+
+    async def push_closed(self) -> None:
+        await self.inbox.put(_STREAM_CLOSE)
+
+
 class FakeModelBridgeClient:
-    """In-memory stand-in for the Muse-model session bridge (M2 tests)."""
+    """In-memory stand-in for the Muse-model session bridge (M2/M3 tests)."""
 
     def __init__(self) -> None:
         self.created_sessions: list[dict] = []
         self.turn_calls: list[dict] = []
         self.closed: list[str] = []
+        self.streams: list[FakeBridgeStream] = []
         self.fail_create = False
         self.fail_turn = False
+        self.fail_stream = False
+        self.stream_auto_ready = True
         self.reply_text = "你好，我是 Sentiluna Muse 数字人。"
         self.audio_bytes = WAV_BYTES
         self.audio_mime_type = "audio/wav"
@@ -245,6 +321,15 @@ class FakeModelBridgeClient:
             duration_ms=self.duration_ms,
             latency_ms=self.latency_ms,
         )
+
+    async def open_stream(self, worker_session_id: str) -> FakeBridgeStream:
+        if self.fail_stream:
+            raise AppError(503, ErrorCode.MODEL_UNAVAILABLE, "model service unavailable")
+        stream = FakeBridgeStream(
+            worker_session_id, auto_ready=self.stream_auto_ready
+        )
+        self.streams.append(stream)
+        return stream
 
     async def close_session(self, worker_session_id: str) -> None:
         self.closed.append(worker_session_id)

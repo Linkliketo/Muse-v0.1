@@ -12,8 +12,11 @@ import base64
 import binascii
 import logging
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 import httpx
+from websockets.asyncio.client import connect as ws_connect
+from websockets.exceptions import ConnectionClosed
 
 from app.core.config import Settings
 from app.core.errors import AppError, ErrorCode
@@ -44,6 +47,49 @@ def _unavailable(message: str = "model service unavailable") -> AppError:
     return AppError(503, ErrorCode.MODEL_UNAVAILABLE, message)
 
 
+class BridgeStreamClosed(Exception):
+    """Raised when the internal bridge WebSocket closes unexpectedly."""
+
+
+class BridgeStream(Protocol):
+    async def send_text(self, text: str) -> None: ...
+
+    async def send_bytes(self, data: bytes) -> None: ...
+
+    async def recv(self) -> str | bytes: ...
+
+    async def close(self) -> None: ...
+
+
+class WebsocketBridgeStream:
+    def __init__(self, ws: Any) -> None:
+        self._ws = ws
+
+    async def send_text(self, text: str) -> None:
+        try:
+            await self._ws.send(text)
+        except ConnectionClosed as exc:
+            raise BridgeStreamClosed() from exc
+
+    async def send_bytes(self, data: bytes) -> None:
+        try:
+            await self._ws.send(data)
+        except ConnectionClosed as exc:
+            raise BridgeStreamClosed() from exc
+
+    async def recv(self) -> str | bytes:
+        try:
+            return await self._ws.recv()
+        except ConnectionClosed as exc:
+            raise BridgeStreamClosed() from exc
+
+    async def close(self) -> None:
+        try:
+            await self._ws.close()
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+
+
 class ModelBridgeClient:
     def __init__(
         self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None
@@ -57,15 +103,38 @@ class ModelBridgeClient:
             write=30.0,
             pool=self._connect_timeout,
         )
+        bridge_base = settings.model_bridge_base_url.rstrip("/")
         self._client = httpx.AsyncClient(
-            base_url=settings.model_bridge_base_url.rstrip("/"),
+            base_url=bridge_base,
             timeout=timeout,
             trust_env=False,
             transport=transport,
         )
+        if bridge_base.startswith("https://"):
+            self._ws_base = "wss://" + bridge_base[len("https://") :]
+        else:
+            self._ws_base = "ws://" + bridge_base[len("http://") :] if bridge_base.startswith("http://") else bridge_base
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    async def open_stream(self, worker_session_id: str) -> BridgeStream:
+        url = f"{self._ws_base}/v1/sessions/{worker_session_id}/stream"
+        try:
+            async with asyncio.timeout(self._connect_timeout):
+                ws = await ws_connect(
+                    url,
+                    open_timeout=self._connect_timeout,
+                    close_timeout=2,
+                    max_size=4 * 1024 * 1024,
+                    ping_interval=None,
+                )
+        except Exception as exc:  # noqa: BLE001 - map all connect failures to 503
+            logger.warning(
+                "model bridge ws connect failed: %s", type(exc).__name__
+            )
+            raise _unavailable() from exc
+        return WebsocketBridgeStream(ws)
 
     async def _post(self, path: str, *, timeout: float, **kwargs) -> httpx.Response:
         try:
@@ -79,6 +148,15 @@ class ModelBridgeClient:
     def _check_status(response: httpx.Response) -> None:
         if response.status_code in (200, 201):
             return
+        code = None
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                code = payload.get("code")
+        except Exception:  # noqa: BLE001
+            code = None
+        if response.status_code == 503 and code == "QUEUE_BUSY":
+            raise AppError(503, ErrorCode.QUEUE_BUSY, "model service is busy, please retry later")
         logger.warning(
             "model bridge returned status=%s path=%s", response.status_code, response.request.url.path
         )

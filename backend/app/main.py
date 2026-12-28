@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.v1.realtime_ws import router as realtime_ws_router
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import (
@@ -126,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return error_response(500, ErrorCode.INTERNAL_ERROR, "internal server error")
 
     app.include_router(api_router, prefix=API_V1_PREFIX)
+    app.include_router(realtime_ws_router)
     return app
 
 

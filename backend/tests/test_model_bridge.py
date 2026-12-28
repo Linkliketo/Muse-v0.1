@@ -170,3 +170,44 @@ async def test_bridge_connection_error_maps_to_503() -> None:
         await client.close_session("ws-1")
     finally:
         await client.aclose()
+
+
+async def test_bridge_queue_busy_preserved_and_ws_base_derivation() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"code": "QUEUE_BUSY", "message": "busy"})
+
+    client = ModelBridgeClient(_settings(), transport=httpx.MockTransport(handler))
+    try:
+        assert client._ws_base == "ws://bridge.test"
+        with pytest.raises(AppError) as exc_info:
+            await client.create_session(
+                session_id="s1",
+                persona_profile_id="p1",
+                locale="zh-CN",
+                portrait_bytes=b"\x89PNG\r\n\x1a\n",
+                portrait_filename="p.png",
+                portrait_mime="image/png",
+                ref_audio_bytes=b"RIFFwav",
+                ref_audio_filename="a.wav",
+                ref_audio_mime="audio/wav",
+            )
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.code == "QUEUE_BUSY"
+    finally:
+        await client.aclose()
+
+    https_settings = Settings(
+        muse_env="test",
+        model_bridge_base_url="https://bridge.example",
+        model_asr_base_url="",
+        jwt_secret_key="test-only-key",
+        pass_encryption_key="test-only-pass-key",
+        bootstrap_admin_email="",
+        bootstrap_admin_password="",
+        email_sender="stub",
+    )
+    client2 = ModelBridgeClient(https_settings)
+    try:
+        assert client2._ws_base == "wss://bridge.example"
+    finally:
+        await client2.aclose()

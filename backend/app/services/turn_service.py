@@ -34,11 +34,14 @@ from app.services.storage import StorageService
 logger = logging.getLogger(__name__)
 
 
-async def _increment_usage(
+async def increment_usage(
     db: AsyncSession, *, user_id: str, usage_date: date, duration_ms: int
 ) -> None:
     video_seconds = max(0, (duration_ms + 999) // 1000)
     now = utcnow()
+    # Serialize per-user quota updates (avoids concurrent insert races on the
+    # unique (user_id, usage_date) row and prevents quota over/under counting).
+    await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
     row = await db.scalar(
         select(QuotaUsageDaily)
         .where(
@@ -163,7 +166,7 @@ async def process_turn_mp4(
     )
     try:
         db.add_all([audio_asset, video_asset])
-        await _increment_usage(
+        await increment_usage(
             db, user_id=user_id, usage_date=now.date(), duration_ms=result.duration_ms
         )
         await db.commit()

@@ -109,7 +109,18 @@ export PYTHONIOENCODING=utf-8
 - 合规/AI 标识：`ModelSummary`、`SessionCreated`、`AdminModel` 均返回 `is_ai_generated=true` 与 `non_commercial_notice`；媒体播放响应头附 `X-AI-Generated: true`、`X-Non-Commercial: true`；默认 `is_download_allowed=false`；无任何支付/充值逻辑。
 - 五个 Sentiluna 系列（Mirror/Muse/Mind/Sense/World）均为 `status=released`、`access_type=free`、`is_guest_allowed=true`、`is_download_allowed=false`，各绑定一个 `*-rivus v0.1.0` 模型（`featured_version_id` 指向）；Muse 为 `is_mock=false`（真实引擎接入位），其余四个为 `is_mock=true`/`adapter_type=mock` 占位；`GET /models` 公开可访问，访客对五个模型均 `can_use_now=true`。
 
-### M6 多系列路由（contract v0.4.0）
+### M3 实时流式 voice_direct（WS 公开端点 + bridge 内部流转发）
+
+- 公开 WebSocket：`GET /ws/v1/sessions/{session_id}?token=<access_token>`（`ws://` 本地 / `wss://sentiluna.linkling.cn/ws/...` 线上）。`?token` 为 JWT access token；缺失/无效/过期 close `4401`，会话不存在/非所有者 close `4403`，非 `realtime_stream` 会话返回 `error{MODEL_UNSUPPORTED_MODE}` 后 close `4400`。
+- 首条消息须在 10s 内发送 `{"type":"session.start","sample_rate":16000}`（`persona_profile_id` 若传须与会话一致）；非法/超时 close `4400`；随后后端打开 bridge 内部 WS（`MODEL_BRIDGE_BASE_URL` 主机 `/v1/sessions/{worker_session_id}/stream`，`ws(s)://`，`trust_env=False`），握手 `session.start -> session.ready`（ready 超时 `REALTIME_READY_TIMEOUT_SECONDS` 默认 15s），成功后向浏览器回 `{"type":"session.ready","session_id":"<会话id>"}`。
+- 转发：浏览器二进制 `0x01` 上行 PCM（12 字节大端头 `>B3xQ`，保留字节必须为 0，负载必须为偶数且 ≤640 字节，timestamp_ms ≤24h）原样转发 bridge；bridge 下行 `0x02` PCM / `0x03` JPEG 原样转发浏览器（不重打包头与 timestamp）；bridge JSON `reply.start`/`reply.text_delta`（只读字幕，仅转发不落内容日志）/`reply.interrupted`/`reply.done` 过滤为公开字段后转发；bridge `error` 映射到公开错误码（未知/`NOT_FOUND` 映射 `MODEL_UNAVAILABLE`、`QUEUE_BUSY` 保留）。
+- `session.ping` 本地回 `session.pong{client_time_ms}`（不透传）；`session.interrupt` 透传 bridge 并在本地标记当前 `reply_id` 为中断，bridge 回 `reply.interrupted`；同一 `reply_id` 的 `reply.interrupted` 与 `reply.done` 以先到为终态，被中断的 reply 即使迟到 `reply.done` 也不结算配额。
+- 配额结算：仅对未被中断的 `reply.done{reply_id,audio_duration_ms}` 结算：`quota_usage_daily.turns_used +1`、`video_seconds_used += ceil(audio_duration_ms/1000)`；同一连接内按 `reply_id` 去重；配额行更新先锁用户行串行化，避免并发插入/超扣。
+- 关闭与清理：客户端断开/异常/bridge 断开时取消转发任务、关闭 bridge WS（2s 超时）、best-effort `DELETE /v1/sessions/{worker_session_id}`（2s 超时）并将 `sessions.status=closed`、`closed_at` 写入；bridge 握手失败/ready 超时/异常断开向浏览器发 `error{MODEL_UNAVAILABLE}` 后 close `1011`。
+- 帧/消息尺寸：文本帧 >16KiB close `1009`；二进制非法头/保留字节/type/timestamp/奇数长度 close `4400`；payload >640 字节 close `1009`。
+- 配置：`REALTIME_START_TIMEOUT_SECONDS=10`、`REALTIME_READY_TIMEOUT_SECONDS=15`；依赖新增 `websockets==17.4`（`uvicorn[standard]` 已带）。内部契约见 `contracts/internal-model-api.md` §5（v0.3-M3 已冻结）。
+
+## M6 多系列路由（contract v0.4.0）
 
 - `POST /api/v1/sessions` 新增可选 `model_version_id`（UUID，可省略/null；缺省沿用默认非 mock Muse `voice_direct` 模型 `muse-rivus`，兼容旧客户端）；`SessionCreated` 必填回显 `model_version_id`。
 - 校验顺序：底档归属 -> interaction_mode/参数校验 -> 底档授权核验（未核验 403 `CONSENT_NOT_VERIFIED`）-> 模型查找（不存在 404 `MODEL_NOT_FOUND`）-> 上下线状态（非 admin 仅 `trial`/`released` 可用；`draft/internal/canary/maintenance/archived` 返回 403 `MODEL_NOT_AVAILABLE`；admin 可预览 draft/internal/canary/maintenance，归档不可）-> mock/无引擎检查（`is_mock=true` 或 `adapter_type=mock`，当前非 Muse 四系列占位 -> 503 `MODEL_UNAVAILABLE`，清晰 message，**不落库会话、不调用 bridge、不扣配额**）-> 通行票资格/日配额 -> delivery_type 兼容 -> bridge 创建 worker 会话。
