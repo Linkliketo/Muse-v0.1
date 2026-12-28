@@ -43,6 +43,7 @@ export class VoiceSocket {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private sessionReady = false;
 
   constructor(options: VoiceSocketOptions) {
     this.options = options;
@@ -56,6 +57,7 @@ export class VoiceSocket {
     if (this.ws && (this.state === 'open' || this.state === 'connecting')) return;
     this.manuallyClosed = false;
     this.reconnectAttempt = 0;
+    this.sessionReady = false;
     this.openSocket();
   }
 
@@ -128,6 +130,12 @@ export class VoiceSocket {
         this.options.onError?.('WS_PROTOCOL_ERROR', 'Realtime protocol error');
         return;
       }
+      // Once session.ready has been received the backend closes/releases the worker session
+      // on disconnect; reconnecting the same session can only fail (closed + 4400).
+      if (this.sessionReady) {
+        this.setState('closed');
+        return;
+      }
       this.scheduleReconnect();
     };
   }
@@ -135,7 +143,10 @@ export class VoiceSocket {
   private async handleIncoming(data: string | Blob | ArrayBuffer): Promise<void> {
     if (typeof data === 'string') {
       const message = parseServerMessage(data);
-      if (message) this.options.onMessage?.(message);
+      if (message) {
+        if (message.type === 'session.ready') this.sessionReady = true;
+        this.options.onMessage?.(message);
+      }
       return;
     }
     try {

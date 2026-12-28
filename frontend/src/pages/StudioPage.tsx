@@ -147,6 +147,7 @@ export function StudioPage() {
   const realtimeReadyRef = useRef(false);
   const readyWaiterRef = useRef<{ resolve: () => void; reject: (error: Error) => void; timer: number } | null>(null);
   const manualCloseRef = useRef(false);
+  const connectingRef = useRef(false);
   const realtimeThinkingRef = useRef(false);
   const replyMediaStartedRef = useRef(false);
   const replyWaitTimerRef = useRef<number | null>(null);
@@ -538,6 +539,9 @@ export function StudioPage() {
       return false;
     }
     if (connected && wsRef.current) return true;
+    // Mutex prevents a rapid double-click / concurrent call from creating two sessions.
+    if (connectingRef.current) return false;
+    connectingRef.current = true;
     setWorkspaceError(null);
     setConsentBlocked(null);
     setDockNotice('');
@@ -613,20 +617,16 @@ export function StudioPage() {
             failReadyWaiter(new ApiError(503, 'MODEL_UNAVAILABLE', 'realtime reconnecting'));
           } else if (state === 'closed') {
             if (manualCloseRef.current) return;
-            setConnection((current) => (current === 'reconnecting' ? 'error' : current));
+            wsRef.current = null;
+            setConnection('error');
             setConnected(false);
             realtimeReadyRef.current = false;
             stopRealtimeMic();
             playbackRef.current?.interrupt();
-            const wasConnecting = !!readyWaiterRef.current;
             failReadyWaiter(new ApiError(503, 'MODEL_UNAVAILABLE', 'realtime closed'));
-            if (wasConnecting) {
-              setRealtimeUnavailable(true);
-              setModelServiceFailed(true);
-              setDockNotice(t('studio.realtimeFallbackHint'));
-              setConnection('error');
-              setStatus('error');
-            }
+            setRealtimeUnavailable(true);
+            setDockNotice(t('studio.realtimeFallbackHint'));
+            setStatus('error');
           }
         },
         onError: (code) => {
@@ -684,6 +684,8 @@ export function StudioPage() {
       stopRealtimeMic();
       playbackRef.current?.interrupt();
       return false;
+    } finally {
+      connectingRef.current = false;
     }
   }, [handleServerMessage, replyLocaleResolved, selectedModel, selectedPersona, seriesPending, t, token]);
 
