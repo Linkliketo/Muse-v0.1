@@ -74,6 +74,7 @@ def api_settings(tmp_path: Path) -> Settings:
         smtp_auth_code="test-auth-code-placeholder",
         smtp_from="sender@test",
         pass_encryption_key="test-only-pass-encryption-secret",
+        public_web_base_url="https://sentiluna.linkling.cn",
     )
 
 

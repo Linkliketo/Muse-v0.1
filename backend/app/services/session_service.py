@@ -111,6 +111,37 @@ async def create_worker_session(
     )
 
 
+def ensure_model_engine_available(model: ModelVersion) -> None:
+    if bool(model.is_mock) or model.adapter_type == "mock":
+        raise AppError(
+            503,
+            ErrorCode.MODEL_UNAVAILABLE,
+            f"model '{model.model_key}' has no inference engine yet (mock placeholder); "
+            "please use the Muse voice_direct model",
+        )
+
+
+async def resolve_session_model(
+    db: AsyncSession, user: User, model_version_id: str | None
+) -> ModelVersion:
+    if model_version_id:
+        model = await db.get(ModelVersion, str(model_version_id))
+        if model is None:
+            raise AppError(404, ErrorCode.MODEL_NOT_FOUND, "model version not found")
+    else:
+        model = await get_default_voice_direct_model(db)
+        if model is None:
+            raise AppError(503, ErrorCode.MODEL_UNAVAILABLE, "no voice_direct model is available")
+
+    if user.role == "admin":
+        if model.status == "archived":
+            raise AppError(403, ErrorCode.MODEL_NOT_AVAILABLE, "model is archived")
+    elif model.status not in ("trial", "released"):
+        raise AppError(403, ErrorCode.MODEL_NOT_AVAILABLE, "model is not online")
+    ensure_model_engine_available(model)
+    return model
+
+
 async def get_owned_session(db: AsyncSession, user: User, session_id: str) -> Session:
     session = await db.scalar(
         select(Session).where(
@@ -144,9 +175,19 @@ async def create_session(
     delivery_type = validate_delivery_type(payload.delivery_type)
     locale = validate_locale(payload.locale)
 
-    model = await get_default_voice_direct_model(db)
-    if model is None:
-        raise AppError(503, ErrorCode.MODEL_UNAVAILABLE, "no voice_direct model is available")
+    # Authorization before model routing: profile ownership already checked;
+    # now voice-consent gate (PR review order: profile/consent -> model 404 ->
+    # status 403 -> mock 503 -> entitlement/quota -> bridge).
+    if not profile.is_voice_consent_verified:
+        raise AppError(
+            403,
+            ErrorCode.CONSENT_NOT_VERIFIED,
+            "voice consent must be verified before using this persona profile for cloning",
+        )
+
+    model = await resolve_session_model(
+        db, user, str(payload.model_version_id) if payload.model_version_id else None
+    )
     await check_model_access(db, user, model)
 
     if delivery_type not in (model.delivery_types or []):
@@ -154,13 +195,6 @@ async def create_session(
             400,
             ErrorCode.MODEL_UNSUPPORTED_MODE,
             f"delivery_type '{delivery_type}' is not supported by this model",
-        )
-
-    if not profile.is_voice_consent_verified:
-        raise AppError(
-            403,
-            ErrorCode.CONSENT_NOT_VERIFIED,
-            "voice consent must be verified before using this persona profile for cloning",
         )
 
     session_id = new_uuid()
@@ -200,6 +234,7 @@ async def create_session(
     return SessionCreated(
         id=session_id,
         persona_profile_id=profile.id,
+        model_version_id=model.id,
         interaction_mode=session.interaction_mode,
         delivery_type=session.delivery_type,
         status=session.status,

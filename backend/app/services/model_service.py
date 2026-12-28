@@ -35,6 +35,13 @@ def evaluate_model_access(
         if is_admin:
             return True, "none"
         return False, "maintenance"
+    if model.status == "canary":
+        # Canary gray-routing rules are not implemented in this release: keep
+        # the status visible in the portal but do not allow direct use (unified
+        # with POST /sessions returning 403 MODEL_NOT_AVAILABLE for non-admins).
+        if is_admin:
+            return True, "none"
+        return False, "coming_soon"
     if model.status == "archived":
         return False, "coming_soon"
 

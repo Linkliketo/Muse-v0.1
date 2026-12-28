@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import UUID4, BaseModel
 
@@ -12,6 +13,7 @@ from app.core.constants import AI_GENERATED, NON_COMMERCIAL_NOTICE
 
 class SessionCreateRequest(BaseModel):
     persona_profile_id: UUID4
+    model_version_id: UUID | None = None
     interaction_mode: Literal["voice_direct", "cascade"]
     delivery_type: Literal["realtime_stream", "turn_mp4"]
     locale: Literal["zh-CN", "en-US"] = "zh-CN"
@@ -20,6 +22,7 @@ class SessionCreateRequest(BaseModel):
 class SessionCreated(BaseModel):
     id: str
     persona_profile_id: str
+    model_version_id: str
     interaction_mode: str
     delivery_type: str
     status: str

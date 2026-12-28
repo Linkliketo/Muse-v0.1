@@ -26,6 +26,7 @@ from app.services.persona_service import get_owned_profile
 from app.services.session_service import (
     check_model_access,
     create_worker_session,
+    ensure_model_engine_available,
     get_owned_session,
 )
 from app.services.storage import StorageService
@@ -99,6 +100,7 @@ async def process_turn_mp4(
     )
     if model is None:
         raise AppError(503, ErrorCode.MODEL_UNAVAILABLE, "no voice_direct model is available")
+    ensure_model_engine_available(model)
     await check_model_access(db, user, model)
 
     worker_session_id = session.worker_session_id

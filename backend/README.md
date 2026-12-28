@@ -109,7 +109,15 @@ export PYTHONIOENCODING=utf-8
 - 合规/AI 标识：`ModelSummary`、`SessionCreated`、`AdminModel` 均返回 `is_ai_generated=true` 与 `non_commercial_notice`；媒体播放响应头附 `X-AI-Generated: true`、`X-Non-Commercial: true`；默认 `is_download_allowed=false`；无任何支付/充值逻辑。
 - 五个 Sentiluna 系列（Mirror/Muse/Mind/Sense/World）均为 `status=released`、`access_type=free`、`is_guest_allowed=true`、`is_download_allowed=false`，各绑定一个 `*-rivus v0.1.0` 模型（`featured_version_id` 指向）；Muse 为 `is_mock=false`（真实引擎接入位），其余四个为 `is_mock=true`/`adapter_type=mock` 占位；`GET /models` 公开可访问，访客对五个模型均 `can_use_now=true`。
 
-### M5 已实现接口（contract v0.3.0）
+### M6 多系列路由（contract v0.4.0）
+
+- `POST /api/v1/sessions` 新增可选 `model_version_id`（UUID，可省略/null；缺省沿用默认非 mock Muse `voice_direct` 模型 `muse-rivus`，兼容旧客户端）；`SessionCreated` 必填回显 `model_version_id`。
+- 校验顺序：底档归属 -> interaction_mode/参数校验 -> 底档授权核验（未核验 403 `CONSENT_NOT_VERIFIED`）-> 模型查找（不存在 404 `MODEL_NOT_FOUND`）-> 上下线状态（非 admin 仅 `trial`/`released` 可用；`draft/internal/canary/maintenance/archived` 返回 403 `MODEL_NOT_AVAILABLE`；admin 可预览 draft/internal/canary/maintenance，归档不可）-> mock/无引擎检查（`is_mock=true` 或 `adapter_type=mock`，当前非 Muse 四系列占位 -> 503 `MODEL_UNAVAILABLE`，清晰 message，**不落库会话、不调用 bridge、不扣配额**）-> 通行票资格/日配额 -> delivery_type 兼容 -> bridge 创建 worker 会话。
+- Canary 策略统一：未实现灰度规则前，非管理员 canary 模型不可直接使用——`POST /sessions` 返回 403 `MODEL_NOT_AVAILABLE`，`GET /models` 返回 `can_use_now=false`、`required_action=coming_soon`（状态仍可见）；admin 可预览。
+- `GET /api/v1/models` 返回 5 个系列准确的 `series_slug` / `model_key`（mirror/muse/mind/sense/world -> `*-rivus`，0.1.0，released/free/guest 可用）。
+- `PUBLIC_WEB_BASE_URL` 默认与服务器 `.env` 均为 `https://sentiluna.linkling.cn`；管理员生成通行票的 `invite_url` 使用该域名（`https://sentiluna.linkling.cn/redeem?pass=...`）。
+
+## M5 已实现接口（contract v0.3.0）
 
 - 邮箱验证码与找回密码：
   - `POST /api/v1/auth/email-code`（`email` + `purpose=register|password_reset`）发送 4 位数字（1000-9999）验证码；Redis-C 仅存 **HMAC-SHA256 哈希**（服务端密钥），TTL 600s、一次性、最多 5 次尝试（删除式原子消费，并发只成功一次），Redis 故障时 fail-closed；发送限流 1 次/邮箱/60s、5 次/邮箱/小时、每 IP 20 次/小时（`Retry-After`）；统一 200 响应防枚举；SMTP 失败返回 503 `EMAIL_SEND_FAILED` 且不残留验证码。

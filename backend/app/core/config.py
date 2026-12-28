@@ -83,7 +83,7 @@ class Settings(BaseSettings):
     pass_encryption_key: str = ""
 
     # --- M4: passes / series subscribe / public links ---
-    public_web_base_url: str = "http://127.0.0.1:5173"
+    public_web_base_url: str = "https://sentiluna.linkling.cn"
     pass_rate_limit_per_minute: int = 5
     pass_failure_lock_threshold: int = 10
     pass_failure_lock_seconds: int = 1800

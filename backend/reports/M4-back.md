@@ -100,7 +100,7 @@ $ cd backend && .venv/Scripts/python.exe -m pytest -o addopts="" -q
 ## 6. 部署说明（服务器 18100）
 
 1. 服务器侧拉取/同步最新 `backend/`（不含 `.venv`）；创建/复用独立 Python 3.12 venv 并安装 `requirements.txt`（新增依赖无；已有 aiomysql/cryptography/email-validator）。
-2. 服务器 `.env` 必填（示例，真实密码不入 git）：`BACKEND_DATABASE_URL=mysql+aiomysql://muse:***@127.0.0.1:3306/muse?charset=utf8mb4`、`REDIS_Q_URL/REDIS_C_URL`（本机 6380/6381）、`JWT_SECRET_KEY`、`UPLOAD_DIR/OUTPUT_DIR`、`PUBLIC_WEB_BASE_URL=https://muse.linkling.cn`、`BOOTSTRAP_ADMIN_EMAIL=admin@linkling.cn`、`BOOTSTRAP_ADMIN_PASSWORD=<已在服务器 .env 的强密码>`、`TRUSTED_PROXY_IPS=127.0.0.1`、`MODEL_BRIDGE_BASE_URL=http://127.0.0.1:18091`。
+2. 服务器 `.env` 必填（示例，真实密码不入 git）：`BACKEND_DATABASE_URL=mysql+aiomysql://muse:***@127.0.0.1:3306/muse?charset=utf8mb4`、`REDIS_Q_URL/REDIS_C_URL`（本机 6380/6381）、`JWT_SECRET_KEY`、`UPLOAD_DIR/OUTPUT_DIR`、`PUBLIC_WEB_BASE_URL=https://sentiluna.linkling.cn`、`BOOTSTRAP_ADMIN_EMAIL=admin@linkling.cn`、`BOOTSTRAP_ADMIN_PASSWORD=<已在服务器 .env 的强密码>`、`TRUSTED_PROXY_IPS=127.0.0.1`、`MODEL_BRIDGE_BASE_URL=http://127.0.0.1:18091`。
 3. 在服务器执行迁移（与本地共用同一 MySQL，执行一次即可）：`.venv/bin/python -m alembic upgrade head`（当前已应用到 `20261227_0003`）。
 4. 单 worker 启动：`.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18100`（8000 是既有 camera-service，禁止占用）。启动日志若出现 bootstrap admin 创建/跳过 warning 属正常；不会阻塞。
 5. 服务器 18090/18091 模型服务未接入时，涉及推理的调用仍按契约返回 `MODEL_UNAVAILABLE` 优雅降级；`/models`、通行票、账户、订阅、管理员接口均不依赖模型服务。
