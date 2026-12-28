@@ -169,18 +169,19 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 ### 5.1 WS /v1/sessions/{worker_session_id}/stream
 
 - **连接**：后端作为 WebSocket 客户端连接 `ws://{MODEL_BRIDGE_BASE_URL主机}/v1/sessions/{worker_session_id}/stream`（`https` 时为 `wss`；`trust_env=False`；连接超时 5s）。worker 会话必须已通过 `POST /v1/sessions` 创建（同一 `worker_session_id`）。
-- **握手**：连接后后端立即发送首条文本帧 `{"type":"session.start","sample_rate":16000}`；bridge 准备就绪后回 `{"type":"session.ready","session_id":"<backend session_id 或 worker_session_id 均可>"}`（后端只要求 `type=="session.ready"` 且为合法 JSON）。ready 超时默认 15s（`REALTIME_READY_TIMEOUT_SECONDS`，可在 `.env` 调整）。
+- **握手**：连接后后端立即发送首条文本帧 `{"type":"session.start","sample_rate":16000}`（必填）；bridge 准备就绪后回 `{"type":"session.ready","session_id":"<backend sessions.id>","worker_session_id":"<可选>"}`（`session_id` 为后端创建会话时的 UUID；后端只要求 `type=="session.ready"` 且为合法 JSON）。ready 超时默认 15s（`REALTIME_READY_TIMEOUT_SECONDS`，可在 `.env` 调整）。首条非 `session.start` 时 bridge 返回 `error{VALIDATION_ERROR}`。
 - **帧格式**：与公开 `contracts/ws-protocol.md` 完全一致：
-  - 二进制帧固定 12 字节大端头（Python `struct '>B3xQ'`）：偏移 0 `frame_type`，1..3 保留 0x00，4..11 `timestamp_ms`（uint64 大端，相对会话/流开始的毫秒、单调递增），12.. 负载。
-  - `0x01` 上行用户语音 PCM（16kHz 单声道 s16le，20ms = 320 采样 = 640 字节）；`0x02` 下行回复语音 PCM（同格式 640 字节/20ms）；`0x03` 下行 JPEG 视频帧（512×512，25fps 下每帧对应 640 个 16kHz 采样 = 40ms）。
+  - 二进制帧固定 12 字节大端头（Python `struct '>B3xQ'`）：偏移 0 `frame_type`，1..3 保留 0x00，4..11 `timestamp_ms`（uint64 大端，相对 `session.ready` 时刻的毫秒、单调递增），12.. 负载。
+  - `0x01` 上行用户语音 PCM（16kHz 单声道 s16le，20ms = 320 采样 = 640 字节）；`0x02` 下行回复语音 PCM（同格式 640 字节/20ms）；`0x03` 下行 JPEG 视频帧（512×512，25fps 下每帧对应 640 个 16kHz 采样 = 40ms；画面含 `AI GENERATED` 可见水印）。
   - 后端对 `0x02`/`0x03` **原样转发**到浏览器（保留 12 字节头与 `timestamp_ms`），不重新编码；`0x01` 原样转发到 bridge。
-- **回合边界（内部约定，不改变浏览器公开契约）**：公开协议没有显式 turn-end 文本消息；bridge 对上行 `0x01` PCM 做能量/静音检测（VAD）：检测到用户语音后，连续静音 ≥700ms 视为本轮说话结束并开始生成回复（`reply.start`）；具体阈值实现可微调但须 ≥600ms，且不得要求浏览器额外发送 turn-end。
+- **回合边界（内部约定，不改变浏览器公开契约）**：公开协议没有显式 turn-end 文本消息；bridge 对上行 `0x01` PCM 做能量/静音检测（VAD，语音 RMS 阈值约 350 int16）：检测到用户语音后，连续静音 ≥700ms 视为本轮说话结束并开始生成回复（`reply.start`）。前端没有额外 turn-end 消息。可选的内部事件 `turn.end`（后端 → bridge，仅内部使用、不暴露给浏览器）可由后端在需要时强制触发本轮；生成期间到达的 `0x01` 忽略（单路 `max_concurrency=1`，忙时 bridge 返回 `error{QUEUE_BUSY}`）。
 - **JSON 事件（与公开 `ws-protocol.md` 同名同字段）**：
-  - bridge → 后端：`reply.start{reply_id}`、`reply.text_delta{reply_id,delta,is_final}`（只读字幕旁路）、`reply.interrupted{reply_id}`、`reply.done{reply_id,audio_duration_ms}`、`error{type:"error",code,message}`。
-  - 后端 → bridge：`session.interrupt{reason?:"user_barge_in"}`。`session.ping` 由后端本地回 `session.pong`，不要求透传；bridge 可忽略未知类型。
-- **打断**：bridge 收到 `session.interrupt` 后立即停止当前回复生成、清空未下发音频/JPEG 队列，并发送 `reply.interrupted{reply_id}`；此后不再发送该 `reply_id` 的 `0x02/0x03` 帧与 `reply.done`。若当前无进行中回复，可忽略（无需回 `reply.interrupted`）。同一连接支持多轮：`reply.done` 后继续等待下一轮 `0x01` 语音。
-- **关闭与释放**：浏览器断开时后端关闭该内部 WS，随后调用 HTTP `DELETE /v1/sessions/{worker_session_id}`（best-effort）；bridge 在 WS 断开时立即释放该会话的音频队列、生成任务/锁与临时文件（不依赖 DELETE 到达）。
-- **错误**：内部 `error` 事件沿用 `{type:"error",code,message}`。bridge 不可用/握手失败/ready 超时/中途异常断开时，后端向浏览器发送 `{"type":"error","code":"MODEL_UNAVAILABLE","message":"..."}` 后关闭（close code `1011`）；客户端可重新创建会话重试。
+  - bridge → 后端：`session.ready{session_id, worker_session_id?}`、`session.pong{client_time_ms}`（回显 ping 值）、`reply.start{reply_id}`、`reply.text_delta{reply_id,delta,is_final}`（只读字幕旁路）、`reply.interrupted{reply_id}`、`reply.done{reply_id,audio_duration_ms}`、`error{code,message}`。
+  - 后端 → bridge：`session.start{sample_rate:16000}`、`session.interrupt{reason?:"user_barge_in"}`、`session.ping{client_time_ms}`（可选；后端对浏览器侧的 `session.ping` 已在本地回 `session.pong{client_time_ms}`，不依赖 bridge）、可选内部 `turn.end`。
+  - 下发时序：触发即 `reply.start`；回复生成/流式输出后 `reply.text_delta` 分片（`is_final=true` 为最后一片）；`0x02`/`0x03` 共用回复音频主时钟 `timestamp_ms = base_ms + 已下行采样数/16`，按 40ms tick 交替下发（2×20ms PCM + 1 JPEG）；结束后 `reply.done{audio_duration_ms}`。
+- **打断**：bridge 收到 `session.interrupt` 后立即发送 `reply.interrupted{reply_id}`，停止当前回复生成、清空未下发音频/JPEG 队列，并在 1 秒内停止后续 `0x02/0x03` 下发；此后不再发送该 `reply_id` 的帧与 `reply.done`。若当前无进行中回复，可忽略（无需回 `reply.interrupted`）。同一连接支持多轮：`reply.done` 后继续等待下一轮 `0x01` 语音。
+- **关闭与释放**：浏览器断开时后端关闭该内部 WS，随后调用 HTTP `DELETE /v1/sessions/{worker_session_id}`（best-effort）；bridge 在 WS 断开时立即取消在途生成并释放该会话的音频队列、`op_lock`/生成锁与临时文件（不依赖 DELETE 到达；worker 会话元数据保留到 DELETE）。
+- **错误**：内部 `error` 事件沿用 `{type:"error",code,message}`。未知 `worker_session_id` -> bridge 返回 `error{NOT_FOUND}` 后 close `4404`；首条非 `session.start` -> `error{VALIDATION_ERROR}`；未就绪 -> `error{MODEL_UNAVAILABLE}`。bridge 不可用/握手失败/ready 超时/中途异常断开时，后端向浏览器发送 `{"type":"error","code":"MODEL_UNAVAILABLE","message":"..."}` 后关闭（close code `1011`）；客户端可重新创建会话重试。
 
 ### 5.2 POST /v1/sessions/{worker_session_id}/interrupt（保留占位，不要求实现）
 

@@ -19,12 +19,14 @@ All changes to `contracts/` after freeze require prior approval from Muse-captai
 Draft M3 streaming extension in `contracts/internal-model-api.md` §5:
 
 - `WS /v1/sessions/{worker_session_id}/stream` (bridge internal realtime stream):
-  - Handshake: backend sends `{"type":"session.start","sample_rate":16000}`; bridge replies `{"type":"session.ready","session_id":"..."}` (ready timeout 15s, `REALTIME_READY_TIMEOUT_SECONDS`).
+  - Handshake: backend sends `{"type":"session.start","sample_rate":16000}` (required first message); bridge replies `{"type":"session.ready","session_id":"<backend sessions.id>","worker_session_id":"<optional>"}` (ready timeout 15s, `REALTIME_READY_TIMEOUT_SECONDS`); non-`session.start` first message -> `error VALIDATION_ERROR`.
   - Frames identical to public `ws-protocol.md`: 12-byte big-endian header `struct '>B3xQ'`; `0x01` uplink user PCM / `0x02` downlink reply PCM / `0x03` downlink JPEG (512x512@25fps); backend forwards `0x02`/`0x03` byte-for-byte preserving headers/timestamps.
   - Turn boundary (internal only): bridge energy/VAD on `0x01` PCM, silence >= 700ms after speech ends the user turn; no browser turn-end message required.
-  - Events: `reply.start`, `reply.text_delta`, `reply.interrupted`, `reply.done`, `error` (same names/fields as public protocol); backend forwards `session.interrupt`, answers `session.ping` locally with `session.pong`.
+  - Events: bridge -> backend `session.ready`, `session.pong`, `reply.start`, `reply.text_delta`, `reply.interrupted`, `reply.done`, `error`; backend -> bridge `session.start`, `session.interrupt`, optional `session.ping` (backend answers browser ping locally), optional internal-only `turn.end` (never exposed to browser).
+  - VAD: RMS threshold ~350 int16, silence >=700ms after speech triggers a turn; `0x01` during generation is ignored (single concurrency, busy -> `error QUEUE_BUSY`); timing: `0x02`/`0x03` share reply audio clock `base_ms + samples/16`, 40ms tick interleaving 2x20ms PCM + 1 JPEG; `reply.done{audio_duration_ms}` at end.
+  - Internal errors/close: unknown `worker_session_id` -> `error NOT_FOUND` then close 4404; not ready -> `error MODEL_UNAVAILABLE`.
   - Interrupt: bridge stops generation, flushes queues, replies `reply.interrupted{reply_id}`, and sends no further frames/`reply.done` for that reply.
-  - Close: bridge releases session resources on WS close; backend closes bridge WS then best-effort `DELETE /v1/sessions/{worker_session_id}`; backend settles quota on non-interrupted `reply.done` (1 turn + ceil(audio_duration_ms/1000) video seconds).
+  - Close: bridge cancels in-flight generation and releases audio queue/op_lock/temp files on WS close (metadata retained until DELETE); backend closes bridge WS then best-effort `DELETE /v1/sessions/{worker_session_id}`; backend settles quota on non-interrupted `reply.done` (1 turn + ceil(audio_duration_ms/1000) video seconds).
   - Bridge unavailable/handshake failure/timeout -> browser receives `error{MODEL_UNAVAILABLE}` then close `1011`.
 - Browser-facing `contracts/ws-protocol.md` / `ws-messages.schema.json` unchanged; status **draft pending Muse-model confirmation + captain approval**.
 
