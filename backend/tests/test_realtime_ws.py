@@ -270,14 +270,23 @@ async def test_realtime_ws_full_stream_events_ping_interrupt_and_cleanup(
     await asyncio.sleep(0.05)
     assert await _usage(api_app, data["user"]["id"]) == (1, 2)
 
-    # Bridge error event is forwarded (unknown internal code mapped safely).
-    await stream.push_json({"type": "error", "code": "NOT_FOUND", "message": "gone"})
+    # Bridge error event: code mapped, internal message replaced by generic text.
+    await stream.push_json(
+        {
+            "type": "error",
+            "code": "NOT_FOUND",
+            "message": "Traceback /opt/muse/internal path upstream body",
+        }
+    )
     await _wait_until(
         lambda: any(e.get("type") == "error" for e in ws.events())
     )
     err = next(e for e in ws.events() if e["type"] == "error")
     assert err["code"] == "MODEL_UNAVAILABLE"
-    assert "http" not in json.dumps(err).lower()
+    assert err["message"] == "model service unavailable"
+    serialized = json.dumps(err).lower()
+    assert "http" not in serialized and "traceback" not in serialized
+    assert "opt/muse" not in serialized and "upstream" not in serialized
 
     # Client disconnect -> bridge stream closed, DELETE cleanup called, session closed.
     await ws.disconnect()
@@ -472,13 +481,28 @@ async def test_realtime_ws_bridge_failures_ready_timeout_and_cleanup(
     assert "http" not in json.dumps(ws.events()[-1]).lower()
     assert worker_id in fake_bridge.closed
 
+    async def _new_realtime_session() -> dict:
+        resp = await api_client.post(
+            "/api/v1/sessions",
+            headers=headers,
+            json={
+                "persona_profile_id": profile["id"],
+                "interaction_mode": "voice_direct",
+                "delivery_type": "realtime_stream",
+                "locale": "zh-CN",
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()["data"]
+
     # --- ready timeout -> error MODEL_UNAVAILABLE + close 1011
     fake_bridge.fail_stream = False
     fake_bridge.stream_auto_ready = False
+    sdata_timeout = await _new_realtime_session()
     previous_ready = settings.realtime_ready_timeout_seconds
     settings.realtime_ready_timeout_seconds = 0.1
     try:
-        ws, task = await _open_ws(api_app, token, sid)
+        ws, task = await _open_ws(api_app, token, sdata_timeout["id"])
         await ws.push_text({"type": "session.start", "sample_rate": 16000})
         await _wait_closed(ws)
         await asyncio.wait_for(task, timeout=2)
@@ -489,17 +513,24 @@ async def test_realtime_ws_bridge_failures_ready_timeout_and_cleanup(
         settings.realtime_ready_timeout_seconds = previous_ready
         fake_bridge.stream_auto_ready = True
 
-    # --- handshake QUEUE_BUSY error -> forwarded error QUEUE_BUSY + close 1011
+    # --- handshake QUEUE_BUSY error -> generic public message + close 1011
     fake_bridge.stream_auto_ready = False
-    ws, task = await _open_ws(api_app, token, sid)
+    sdata_busy = await _new_realtime_session()
+    streams_before_busy = len(fake_bridge.streams)
+    ws, task = await _open_ws(api_app, token, sdata_busy["id"])
     await ws.push_text({"type": "session.start", "sample_rate": 16000})
-    await _wait_until(lambda: len(fake_bridge.streams) == 2)
+    await _wait_until(lambda: len(fake_bridge.streams) == streams_before_busy + 1)
     stream_busy = fake_bridge.streams[-1]
     await _wait_until(lambda: len(stream_busy.sent_texts) >= 1)
-    await stream_busy.push_json({"type": "error", "code": "QUEUE_BUSY", "message": "busy"})
+    await stream_busy.push_json(
+        {"type": "error", "code": "QUEUE_BUSY", "message": "/opt/internal/path busy detail"}
+    )
     await _wait_closed(ws)
     await asyncio.wait_for(task, timeout=2)
-    assert ws.events()[-1]["code"] == "QUEUE_BUSY"
+    busy_err = ws.events()[-1]
+    assert busy_err["code"] == "QUEUE_BUSY"
+    assert busy_err["message"] == "model service is busy, please try again later"
+    assert "/opt/internal" not in json.dumps(busy_err)
     assert ws.close_codes[-1] == 1011
     fake_bridge.stream_auto_ready = True
 
@@ -556,8 +587,21 @@ async def test_realtime_ws_invalid_binary_and_oversized_frames(
     ws, _ = await _case("m3-bin-ts@example.com", lambda w: w.push_bytes(bad_ts))
     assert ws.events()[-1]["code"] == "VALIDATION_ERROR" and ws.close_codes[-1] == 4400
 
-    # payload > 640 bytes -> close 1009 (too big)
-    big_frame = _frame(0x01, 20, b"\x00" * 642)
+    # Arbitrary even payload <=64KiB (e.g. 642B) is accepted and forwarded unchanged;
+    # bridge splits it into 640B VAD chunks internally.
+    ws, task, stream, sdata, _ = await _ready_stream(
+        api_client, api_app, stub_asr, fake_bridge, "m3-bin-642@example.com"
+    )
+    frame_642 = _frame(0x01, 20, b"\x00" * 642)
+    await ws.push_bytes(frame_642)
+    await _wait_until(lambda: len(stream.sent_bytes) == 1)
+    assert stream.sent_bytes[0] == frame_642
+    assert not ws.closed
+    await ws.disconnect()
+    await asyncio.wait_for(task, timeout=2)
+
+    # payload > 64KiB -> close 1009, not forwarded
+    big_frame = _frame(0x01, 20, b"\x00" * (64 * 1024 + 2))
     ws, stream = await _case("m3-bin-big@example.com", lambda w: w.push_bytes(big_frame))
     assert ws.close_codes[-1] == 1009
     assert stream.sent_bytes == []
@@ -599,3 +643,53 @@ async def test_realtime_ws_legacy_session_lazily_creates_worker_session(
     await ws.disconnect()
     await asyncio.wait_for(task, timeout=2)
     assert headers and data and new_worker_id
+
+
+async def test_realtime_ws_rejects_duplicate_active_stream_and_closed_session(
+    api_client: httpx.AsyncClient,
+    api_app,
+    db_session,
+    stub_asr: StubConsentAsr,
+    fake_bridge: FakeModelBridgeClient,
+) -> None:
+    headers, data, profile, sdata, token = await _start_session(
+        api_client, stub_asr, "m3-active@example.com"
+    )
+    sid = sdata["id"]
+    ws1, task1 = await _open_ws(api_app, token, sid)
+    await ws1.push_text({"type": "session.start", "sample_rate": 16000})
+    await _wait_until(
+        lambda: any(e.get("type") == "session.ready" for e in ws1.events())
+    )
+
+    # Second concurrent WS for the same session is rejected (close 4400).
+    ws2, task2 = await _open_ws(api_app, token, sid)
+    await ws2.push_text({"type": "session.start", "sample_rate": 16000})
+    await _wait_closed(ws2)
+    await asyncio.wait_for(task2, timeout=2)
+    assert ws2.events()[-1] == {
+        "type": "error",
+        "code": "VALIDATION_ERROR",
+        "message": "session already has an active stream",
+    }
+    assert ws2.close_codes[-1] == 4400
+    assert not ws1.closed
+
+    # Close first stream -> session marked closed; reconnect rejected.
+    await ws1.disconnect()
+    await asyncio.wait_for(task1, timeout=2)
+    row = await db_session.get(Session, sid)
+    await db_session.refresh(row)
+    assert row.status == "closed"
+
+    ws3, task3 = await _open_ws(api_app, token, sid)
+    await ws3.push_text({"type": "session.start", "sample_rate": 16000})
+    await _wait_closed(ws3)
+    await asyncio.wait_for(task3, timeout=2)
+    assert ws3.events()[-1] == {
+        "type": "error",
+        "code": "VALIDATION_ERROR",
+        "message": "session is closed",
+    }
+    assert ws3.close_codes[-1] == 4400
+    assert headers and data and profile and fake_bridge

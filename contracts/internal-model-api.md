@@ -191,5 +191,5 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 
 - **v0.1-M1 已冻结（2026-12-27）**：§2 `/health/ready`（ASR）、§3 `/v1/verify-consent`。
 - **v0.2-M2 已冻结（2026-12-28）**：§4 `GET /health/ready`（bridge）、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`、`DELETE /v1/sessions/{worker_session_id}`。
-- **v0.3-M3 已冻结（2026-12-28，Muse-captain 批准；Muse-model 已确认字段）**：§5 `WS /v1/sessions/{worker_session_id}/stream`（握手、帧格式、回合边界静音检测 700ms、reply.*/error 事件、打断、QUEUE_BUSY、关闭释放）；后端对浏览器侧强制校验：上行二进制仅 `0x01`、保留字节为 0、20ms 帧负载 ≤640 字节且为偶数、`timestamp_ms` ≤24h，非法帧关闭 `4400`、超限关闭 `1009`。冻结后的 M3 字段变更须先经 herdr 获 Muse-captain 批准。
+- **v0.3-M3 已冻结（2026-12-28，Muse-captain 批准；Muse-model 已确认字段）**：§5 `WS /v1/sessions/{worker_session_id}/stream`（握手、帧格式、回合边界静音检测 700ms、reply.*/error 事件、打断、QUEUE_BUSY、关闭释放）；后端对浏览器侧强制校验：上行二进制仅 `0x01`、保留字节为 0、payload 非空偶数且 ≤64KiB（公共 `ws-protocol.md` 单帧上限；bridge 内部按 640B 分片）、`timestamp_ms` ≤24h，非法帧关闭 `4400`、超限关闭 `1009`；同一 session 同时仅允许一个活动 WS，已关闭会话不可重连（均 `error VALIDATION_ERROR` + close `4400`）；bridge 的 `error.message` 不原样转发，后端按 code 映射公开通用文案，细节仅写服务端日志。冻结后的 M3 字段变更须先经 herdr 获 Muse-captain 批准。
 - 任何字段变更须同步后端 `backend/app/services/model_bridge.py` / `realtime_ws.py` 与 `backend/tests/`，并通知 Muse-model。

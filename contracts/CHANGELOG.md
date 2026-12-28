@@ -14,6 +14,14 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## internal-model-api v0.3-M3 — review fix (MUSE-M3-01, 2026-12-28)
+
+Muse-PR M3 review REQUEST_CHANGES fixes / clarifications (no field or event changes):
+
+- Uplink `0x01` single-frame payload limit aligned with public `ws-protocol.md`: accept non-empty even payload <= **64 KiB** (bridge splits into 640-byte VAD chunks internally); only >64 KiB closes `1009`. Reserved bytes must still be zero and timestamp_ms <= 24h (malformed closes `4400`).
+- Bridge `error.message` is never forwarded verbatim to browsers: backend maps error codes to a public generic message table (`MODEL_UNAVAILABLE`/`QUEUE_BUSY`/`VALIDATION_ERROR`/...) and logs internal detail server-side only.
+- Same session rejects a second concurrent active WS and rejects reconnects after `status=closed` (`error VALIDATION_ERROR` + close `4400`); quota settlement wrapped with `asyncio.shield` so a client disconnect cannot cancel a completed reply's settlement.
+
 ## internal-model-api v0.3-M3 — 2026-12-28 (FROZEN, MUSE-M3-01)
 
 Muse-captain approved freezing the M3 internal streaming scope in `contracts/internal-model-api.md` §5 after Muse-PR pre-review APPROVE and Muse-model field confirmation:

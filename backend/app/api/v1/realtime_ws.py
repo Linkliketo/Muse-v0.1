@@ -29,8 +29,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_TEXT_FRAME_BYTES = 16 * 1024
-MAX_UPLINK_PCM_BYTES = 640
+MAX_UPLINK_PCM_BYTES = 64 * 1024
 MAX_UPLINK_TIMESTAMP_MS = 24 * 60 * 60 * 1000
+
+PUBLIC_ERROR_MESSAGES = {
+    "VALIDATION_ERROR": "invalid request",
+    "INTERNAL_ERROR": "internal server error",
+    "MODEL_UNAVAILABLE": "model service unavailable",
+    "MODEL_NOT_AVAILABLE": "model is not available",
+    "MODEL_UNSUPPORTED_MODE": "unsupported model mode",
+    "QUEUE_BUSY": "model service is busy, please try again later",
+    "QUEUE_FULL": "model queue is full, please try again later",
+    "QUOTA_EXCEEDED": "quota exceeded",
+    "AUTH_RATE_LIMITED": "too many requests, please try again later",
+    "CONSENT_NOT_VERIFIED": "voice consent is not verified",
+    "PASS_REQUIRED": "an active pass entitlement is required",
+    "ENTITLEMENT_EXPIRED": "pass entitlement has expired",
+}
 READY_FRAME_LIMIT = 64
 
 PUBLIC_ERROR_CODES = {
@@ -99,6 +114,10 @@ def _map_error_code(code: Any) -> str:
     return "MODEL_UNAVAILABLE"
 
 
+def _public_error_message(code: str) -> str:
+    return PUBLIC_ERROR_MESSAGES.get(code, "request failed")
+
+
 async def _safe_close(websocket: WebSocket, code: int) -> None:
     try:
         await websocket.close(code=code)
@@ -159,6 +178,7 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
     stream: BridgeStream | None = None
     worker_session_id: str | None = None
     session_id_str: str | None = None
+    active_registered = False
 
     try:
         token = websocket.query_params.get("token")
@@ -197,11 +217,31 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                     4400,
                 )
                 return
+            if session_row.status == "closed":
+                await _send_error_and_close(
+                    websocket, "VALIDATION_ERROR", "session is closed", 4400
+                )
+                return
             user_id = user.id
             session_id_str = session_row.id
             persona_profile_id = session_row.persona_profile_id
             worker_session_id = session_row.worker_session_id
             locale = session_row.locale
+
+        active_sessions = getattr(app.state, "active_realtime_sessions", None)
+        if active_sessions is None:
+            active_sessions = set()
+            app.state.active_realtime_sessions = active_sessions
+        if session_id_str in active_sessions:
+            await _send_error_and_close(
+                websocket,
+                "VALIDATION_ERROR",
+                "session already has an active stream",
+                4400,
+            )
+            return
+        active_sessions.add(session_id_str)
+        active_registered = True
 
         # --- wait for first session.start message (10s timeout) ---
         try:
@@ -319,11 +359,15 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                         break
                     if inner_type == "error":
                         code = _map_error_code(inner.get("code"))
-                        text = inner.get("message")
+                        logger.warning(
+                            "bridge handshake error code=%s detail=%s",
+                            inner.get("code"),
+                            str(inner.get("message"))[:300],
+                        )
                         await _send_error_and_close(
                             websocket,
                             code,
-                            text if isinstance(text, str) else "model service error",
+                            _public_error_message(code),
                             1011,
                         )
                         return
@@ -516,16 +560,23 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                         state["current_reply_id"] = None
                     if rid not in state["interrupted"] and rid not in state["settled"]:
                         state["settled"].add(rid)
-                        await _settle_usage(app, user_id, duration)
+                        settle_task = asyncio.create_task(
+                            _settle_usage(app, user_id, duration)
+                        )
+                        await asyncio.shield(settle_task)
                 elif mtype == "error":
                     code = _map_error_code(obj.get("code"))
-                    text = obj.get("message")
+                    logger.warning(
+                        "bridge stream error code=%s detail=%s",
+                        obj.get("code"),
+                        str(obj.get("message"))[:300],
+                    )
                     await websocket.send_text(
                         _json(
                             {
                                 "type": "error",
                                 "code": code,
-                                "message": text if isinstance(text, str) else "model service error",
+                                "message": _public_error_message(code),
                             }
                         )
                     )
@@ -580,6 +631,10 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                 )
             except Exception:  # noqa: BLE001 - cleanup must never block/hang
                 pass
+        if active_registered and session_id_str:
+            active_sessions = getattr(app.state, "active_realtime_sessions", None)
+            if active_sessions is not None:
+                active_sessions.discard(session_id_str)
         if session_id_str:
             try:
                 await asyncio.wait_for(_mark_session_closed(app, session_id_str), timeout=3.0)
