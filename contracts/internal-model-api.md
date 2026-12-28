@@ -1,12 +1,12 @@
-# 内部模型服务接口契约（127.0.0.1:18091，后端 → 模型服务）
+# 内部模型服务接口契约（ASR 18091 / Bridge 18092，后端 → 模型服务）
 
-> 状态：v0.1-M1（§2 `GET /health/ready`、§3 `POST /v1/verify-consent` 已由 Muse-captain 批准冻结，2026-12-27，Muse-model 已确认并实现对齐；§4 M2/M3 占位仍需后续审批）
-> 范围：仅后端（`MODEL_BRIDGE_BASE_URL`，默认 `http://127.0.0.1:18091`）调用；前端绝不直连。
+> 状态：v0.1-M1 已冻结（§2/§3）；**M2 扩展 v0.2-M2-draft（§4，待 Muse-captain 批准 + Muse-model 确认）**；M3 流式（§5）仍为占位
+> 范围：仅后端调用；ASR 使用 `MODEL_ASR_BASE_URL`（未设置时默认等于 `MODEL_BRIDGE_BASE_URL`；部署时 ASR=`127.0.0.1:18091`，Bridge 经隧道=`127.0.0.1:18092`）；前端绝不直连。
 > 说明：本文件是内部网络契约，不改变已冻结的 `contracts/openapi.yaml` / `ws-protocol.md` / `ws-messages.schema.json`（面向浏览器的公开契约）。
 
 ## 1. 通用约定
 
-- 监听：`127.0.0.1:18091`（本机回环；M2 GPU 主机可改为内网/隧道地址，通过根 `.env` 的 `MODEL_BRIDGE_BASE_URL` 配置）。
+- 监听：本机回环/隧道地址，由根 `.env` 配置：`MODEL_ASR_BASE_URL`（授权核验 CPU ASR，默认 18091）与 `MODEL_BRIDGE_BASE_URL`（M2 会话桥接，经隧道 18092）。
 - 编码：UTF-8 JSON；错误统一返回 `{"code": "...", "message": "..."}`（错误码沿用 `MODEL_UNAVAILABLE` / `MODEL_UNSUPPORTED_MODE` / `VALIDATION_ERROR` 等）。
 - 后端调用必须使用 `httpx.AsyncClient`，配置超时（`CONSENT_ASR_TIMEOUT_SECONDS` 默认 30s），不得阻塞事件循环。
 - 服务未就绪（`/health/ready` 非 200 或连接失败/超时）：后端对前端返回 `503` + `MODEL_UNAVAILABLE`（`POST /sessions`、`verify-consent` 均不崩溃、不长时间挂起）。
@@ -101,25 +101,82 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 - 后端对 `503` 与连接失败/超时统一映射为前端 `503 MODEL_UNAVAILABLE`；`400`/`413` 也映射为 `MODEL_UNAVAILABLE`（不向用户暴露内部细节）。
 - 后端请求超时默认 30s（`CONSENT_ASR_TIMEOUT_SECONDS`，可在根 `.env` 调整）。
 
-## 4. M2/M3 占位接口（本轮不实现，高算力服务恢复后细化）
+## 4. M2：会话桥接与 turn-mp4 保底链路（v0.2-M2-draft，待批准）
 
-### 4.1 POST /v1/sessions（占位）
+> 部署：Muse-model 在 2×3090 主机启动 `session_bridge`（FastAPI），经 SSH 隧道映射到后端主机 `127.0.0.1:18092`（`MODEL_BRIDGE_BASE_URL=http://127.0.0.1:18092`）。所有请求必须走 `httpx.AsyncClient(trust_env=False)`，后端连接超时默认 5s，建会话超时 90s，turn 生成超时 120s（可在 `.env` 调整）。
 
-- 用途：创建 worker 会话，绑定 `persona_profile_id`／肖像与参考录音，预编码肖像潜变量与 ⑤ 音色系统提示。
-- 提议请求（待 M2 最终确认）：`multipart/form-data` 或 JSON + 文件引用，字段 `session_id`（后端会话 UUID，用于幂等）、`persona_profile_id`、`interaction_mode`（仅 `voice_direct`）、`locale`、肖像与参考录音文件（或受控下载 URL）。
-- 提议响应：`{"worker_session_id": "...", "status": "ready"}`；重复 `session_id` 幂等返回同一 worker 会话。
+### 4.1 GET /health/ready
 
-### 4.2 WS /v1/sessions/{worker_session_id}/stream（占位）
+- 就绪 `200`：`{"status":"ready","service":"session_bridge","ready":true,"model":"SoulX-FlashHead-Lite","model_version":"...","gpu_index":1,"warmup_done":true,"vram_used_mb":1234,"vram_total_mb":24576}`（附加字段允许，后端只要求 `status=="ready"` 且 HTTP 200）。
+- 加载/预热中 `503`：`{"status":"loading","service":"session_bridge","ready":false}`（或 `{"status":"not_ready"}`）。
+- 后端未就绪/连接失败/超时时，对浏览器返回 `503 MODEL_UNAVAILABLE`，不得 500。
+
+### 4.2 POST /v1/sessions（创建 worker 会话）
+
+请求 `multipart/form-data`（后端从 `UPLOAD_DIR` 读取角色底档文件后上传）：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `session_id` | string(form, UUID) | 是 | 后端 `sessions.id`，幂等键：重复提交同一 `session_id` 返回同一 `worker_session_id` 与 `status=ready` |
+| `persona_profile_id` | string(form, UUID) | 是 | 角色底档 id（用于日志/缓存键） |
+| `locale` | string(form) | 否 | `zh-CN`（默认）或 `en-US` |
+| `interaction_mode` | string(form) | 否 | 固定 `voice_direct`（cascade 拒绝） |
+| `portrait_file` | file | 是 | 角色参考肖像 JPG/PNG/WebP（512×512 由 worker 预处理/预编码 LTX-VAE 潜变量并缓存） |
+| `ref_audio_file` | file | 是 | 参考录音 WAV/MP3/OGG（worker 重采样为 16kHz 单声道，用于 ⑤ 音色系统提示） |
+
+成功响应 `200`（或 `201`）：
+
+```json
+{"session_id": "<backend session uuid>", "worker_session_id": "<opaque worker id>", "status": "ready"}
+```
+
+错误：`400/422` `{"code":"VALIDATION_ERROR","message":"..."}`；`503` `{"code":"MODEL_UNAVAILABLE"|"QUEUE_BUSY","message":"..."}`（预热未完成、单路并发已占用等）；`500` `INTERNAL_ERROR`。
+
+### 4.3 POST /v1/sessions/{worker_session_id}/turn-mp4（一轮非流式生成）
+
+请求 `multipart/form-data`：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `audio_file` | file | 是 | 用户本轮聊天音频（WAV/MP3/OGG/WebM；worker 重采样 16kHz 单声道送入 ⑤） |
+| `turn_id` | string(form, UUID) | 否 | 后端生成的轮次 id（用于日志追踪/幂等提示） |
+
+成功响应 `200` `application/json`（二进制大字段用 Base64，避免 multipart 响应解析歧义）：
+
+```json
+{
+  "reply_text": "回复文字（只读字幕/日志用途）",
+  "audio_base64": "<WAV bytes base64>",
+  "audio_mime_type": "audio/wav",
+  "video_base64": "<MP4 bytes base64>",
+  "video_mime_type": "video/mp4",
+  "duration_ms": 2345,
+  "latency_ms": 8123
+}
+```
+
+- `audio_base64`：回复语音 WAV（16kHz 单声道 PCM s16le，含 WAV 头）；`video_base64`：带音轨的 512×512@25fps MP4（H.264 + AAC，`-movflags +faststart`），画面含 AI 生成标识（由 worker 或后端合规标识保证；后端响应另带 `is_ai_generated=true` 与 `non_commercial_notice`）。
+- 后端落盘到 `OUTPUT_DIR`（`outputs/sessions/{session_id}/turns/{turn_id}/audio.{wav|mp3|ogg}` 与 `video.mp4`），创建 `media_assets`（`turn_audio` / `turn_video`）并通过 `/api/v1/media/{asset_id}/play` 提供受控播放。
+- 错误：`400/422` `VALIDATION_ERROR`；`413` `FILE_TOO_LARGE`；`503` `MODEL_UNAVAILABLE`（未就绪/并发占用/生成失败）/`QUEUE_BUSY`；`500` `INTERNAL_ERROR`。
+- 后端将任何 4xx/5xx/连接失败/超时/响应格式错误统一映射为浏览器侧 `503 MODEL_UNAVAILABLE`（记录 trace 日志，不泄露内部细节）；失败的 turn 不扣减配额、不产生 media_assets。
+
+### 4.4 DELETE /v1/sessions/{worker_session_id}（可选清理）
+
+- 成功 `200`/`204`；不存在 `404`。后端可在会话关闭时尽力调用（失败仅记日志），用于释放肖像潜变量缓存等 worker 侧资源；M3 流式关闭时也复用它。
+
+## 5. M3：流式接口占位（后续审批，不实现）
+
+### 5.1 WS /v1/sessions/{worker_session_id}/stream
 
 - 用途：后端 ↔ 模型桥接内部实时流；帧格式与 JSON 事件对齐冻结的 `contracts/ws-protocol.md`（12 字节大端头 `struct '>B3xQ'`，`0x01/0x02/0x03`，`session.start/ready/interrupt/ping/pong/reply.* /error`），由后端负责对浏览器侧的鉴权、只读字幕转发、打断透传与关闭释放。
 - 打断：内部流接收 `session.interrupt` 或等价内部消息，停止当前回复并回 `reply.interrupted`。
 
-### 4.3 POST /v1/sessions/{worker_session_id}/interrupt（占位）
+### 5.2 POST /v1/sessions/{worker_session_id}/interrupt（占位）
 
 - 备选非 WS 打断通道（若内部流不承载打断）；字段：`reason`（可选 `user_barge_in`）。最终以 M3 对齐结果为准。
 
-## 5. 变更流程
+## 6. 变更流程
 
-- **v0.1-M1 已冻结（2026-12-27，Muse-captain 批准）**：§2 `/health/ready` 与 §3 `/v1/verify-consent` 字段与错误码以本文档为准；§4 M2/M3 占位仍需后续与 Muse-model 对齐并经 Muse-captain 批准。
-- 冻结后的 M1 范围任何字段变更须先经 herdr 获 Muse-captain 批准。
-- 任何字段变更须同步后端 `backend/app/services/consent_asr.py` 与 `backend/tests/`，并通知 Muse-model。
+- **v0.1-M1 已冻结（2026-12-27，Muse-captain 批准）**：§2 `/health/ready`（ASR）、§3 `/v1/verify-consent` 字段与错误码以本文档为准。
+- **v0.2-M2-draft（2026-12-28，Muse-back 起草）**：§4 `GET /health/ready`（bridge）、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`、`DELETE /v1/sessions/{worker_session_id}`，待 Muse-model 确认 + Muse-captain 批准后冻结为 v0.2-M2。
+- 任何字段变更须同步后端 `backend/app/services/consent_asr.py` / `model_bridge.py` 与 `backend/tests/`，并通知 Muse-model。
