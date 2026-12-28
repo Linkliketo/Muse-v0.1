@@ -103,7 +103,7 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 
 ## 4. M2：会话桥接与 turn-mp4 保底链路（v0.2-M2-draft，待批准）
 
-> 部署：Muse-model 在 2×3090 主机启动 `session_bridge`（FastAPI），经 SSH 隧道映射到后端主机 `127.0.0.1:18092`（`MODEL_BRIDGE_BASE_URL=http://127.0.0.1:18092`）。所有请求必须走 `httpx.AsyncClient(trust_env=False)`，后端连接超时默认 5s，建会话超时 90s，turn 生成超时 120s（可在 `.env` 调整）。
+> 部署：Muse-model 在 2×3090 主机启动 `session_bridge`（FastAPI），经 SSH 隧道映射到后端主机 `127.0.0.1:18092`（`MODEL_BRIDGE_BASE_URL=http://127.0.0.1:18092`）。所有请求必须走 `httpx.AsyncClient(trust_env=False)`，后端连接超时默认 5s，建会话超时 90s，turn 生成超时 180s（可在 `.env` 调整；首轮/长回复可设 180–300s）。
 
 ### 4.1 GET /health/ready
 

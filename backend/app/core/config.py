@@ -65,6 +65,23 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = ""
     bootstrap_admin_password: str = ""
 
+    # --- M5: email / SMTP (secrets only from env; never logged or committed) ---
+    email_sender: str = "stub"  # stub | smtp
+    smtp_host: str = "smtp.qq.com"
+    smtp_port: int = 465
+    smtp_use_ssl: bool = True
+    smtp_username: str = ""
+    smtp_auth_code: str = ""
+    smtp_from: str = ""
+    smtp_from_name: str = "Sentiluna Muse"
+    smtp_timeout_seconds: float = 10.0
+    email_code_ttl_seconds: int = 600
+    email_code_max_attempts: int = 5
+    email_code_send_cooldown_seconds: int = 60
+    email_code_hourly_limit: int = 5
+    email_code_ip_limit_per_hour: int = 20
+    pass_encryption_key: str = ""
+
     # --- M4: passes / series subscribe / public links ---
     public_web_base_url: str = "http://127.0.0.1:5173"
     pass_rate_limit_per_minute: int = 5
@@ -87,8 +104,12 @@ class Settings(BaseSettings):
 
     # --- Model services (Muse-model owns; backend is the only caller) ---
     model_omni_base_url: str = "http://127.0.0.1:18090"
+    model_asr_base_url: str = ""  # defaults to model_bridge_base_url when empty
     model_bridge_base_url: str = "http://127.0.0.1:18091"
     model_http_timeout_seconds: float = 30.0
+    model_connect_timeout_seconds: float = 5.0
+    model_session_timeout_seconds: float = 90.0
+    model_turn_timeout_seconds: float = 180.0
 
     # --- Voice consent ASR (M1) ---
     consent_asr_backend: str = "faster-whisper"
@@ -102,6 +123,10 @@ class Settings(BaseSettings):
     @property
     def trusted_proxies(self) -> list[str]:
         return [item.strip() for item in self.trusted_proxy_ips.split(",") if item.strip()]
+
+    @property
+    def effective_model_asr_base_url(self) -> str:
+        return (self.model_asr_base_url or "").strip() or self.model_bridge_base_url
 
     @property
     def health_check_timeout_seconds(self) -> float:

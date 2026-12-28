@@ -5,13 +5,19 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from tests.helpers import register_user
+from tests.helpers import clear_email_cooldown, register_user, request_email_code
 
 
 async def test_register_login_refresh_and_me(api_client: httpx.AsyncClient) -> None:
+    _, code = await request_email_code(api_client, "Alice@Example.com", "register")
     response = await api_client.post(
         "/api/v1/auth/register",
-        json={"email": "Alice@Example.com", "password": "Passw0rd123", "nickname": "Alice"},
+        json={
+            "email": "Alice@Example.com",
+            "password": "Passw0rd123",
+            "email_code": code,
+            "nickname": "Alice",
+        },
     )
     assert response.status_code == 201
     body = response.json()
@@ -26,9 +32,15 @@ async def test_register_login_refresh_and_me(api_client: httpx.AsyncClient) -> N
     assert data["user"]["nickname"] == "Alice"
 
     # Duplicate email (case-insensitive) -> 409 AUTH_EMAIL_TAKEN
+    await clear_email_cooldown(api_client, "alice@example.com")
+    _, dup_code = await request_email_code(api_client, "alice@example.com", "register")
     duplicate = await api_client.post(
         "/api/v1/auth/register",
-        json={"email": "alice@example.com", "password": "Passw0rd123"},
+        json={
+            "email": "alice@example.com",
+            "password": "Passw0rd123",
+            "email_code": dup_code,
+        },
     )
     assert duplicate.status_code == 409
     assert duplicate.json()["code"] == "AUTH_EMAIL_TAKEN"
@@ -95,7 +107,7 @@ async def test_register_login_refresh_and_me(api_client: httpx.AsyncClient) -> N
 async def test_register_rejects_weak_passwords(api_client: httpx.AsyncClient, password: str) -> None:
     response = await api_client.post(
         "/api/v1/auth/register",
-        json={"email": "weak@example.com", "password": password},
+        json={"email": "weak@example.com", "password": password, "email_code": "1234"},
     )
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
@@ -118,7 +130,7 @@ async def test_invalid_token_is_rejected(api_client: httpx.AsyncClient) -> None:
 async def test_register_requires_valid_email(api_client: httpx.AsyncClient) -> None:
     response = await api_client.post(
         "/api/v1/auth/register",
-        json={"email": "not-an-email", "password": "Passw0rd123"},
+        json={"email": "not-an-email", "password": "Passw0rd123", "email_code": "1234"},
     )
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"

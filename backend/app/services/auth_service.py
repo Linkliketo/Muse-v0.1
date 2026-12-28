@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -188,3 +188,23 @@ __all__ = [
     "register_user",
     "user_to_out",
 ]
+
+
+async def reset_password(
+    db: AsyncSession, *, email: str, new_password: str
+) -> bool:
+    """Update password hash and revoke ALL refresh sessions. Returns False if user missing."""
+    normalized_email = email.strip().lower()
+    user = await db.scalar(select(User).where(User.email == normalized_email))
+    if user is None:
+        return False
+    now = utcnow()
+    user.password_hash = await hash_password(new_password)
+    user.updated_at = now
+    await db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    await db.commit()
+    return True

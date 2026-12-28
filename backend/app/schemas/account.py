@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.schemas.auth import UserOut
 from app.schemas.model import ModelSummaryOut
+from app.schemas.pass_applications import AccountPassGrantOut
 from app.schemas.passes import EntitlementSummaryOut
 
 
@@ -23,3 +24,4 @@ class AccountSummaryOut(BaseModel):
     entitlements: list[EntitlementSummaryOut]
     usage_today: UsageTodayOut
     models: list[ModelSummaryOut]
+    granted_passes: list[AccountPassGrantOut]

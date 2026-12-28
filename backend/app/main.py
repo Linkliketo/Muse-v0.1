@@ -27,6 +27,8 @@ from app.core.errors import (
 from app.resources import AppResources
 from app.services.bootstrap_service import ensure_bootstrap_admin
 from app.services.consent_asr import HttpConsentAsrClient
+from app.services.email_service import build_email_sender
+from app.services.model_bridge import ModelBridgeClient
 from app.services.storage import StorageService
 
 logger = logging.getLogger(__name__)
@@ -41,12 +43,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = resolved_settings
         app.state.resources = AppResources(resolved_settings)
-        app.state.storage = StorageService(resolved_settings.upload_dir)
+        app.state.storage = StorageService(
+            resolved_settings.upload_dir, resolved_settings.output_dir
+        )
         consent_verifier = HttpConsentAsrClient(
-            resolved_settings.model_bridge_base_url,
+            resolved_settings.effective_model_asr_base_url,
             resolved_settings.consent_asr_timeout_seconds,
         )
         app.state.consent_verifier = consent_verifier
+        model_bridge = ModelBridgeClient(resolved_settings)
+        app.state.model_bridge = model_bridge
+        app.state.email_sender = build_email_sender(resolved_settings)
         # Startup bootstrap admin (idempotent; invalid/missing config or DB down
         # only logs a warning and never blocks the API from starting).
         try:
@@ -60,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await app.state.resources.close()
             await consent_verifier.aclose()
+            await model_bridge.aclose()
 
     app = FastAPI(
         title="Muse-v0.1 Backend API",

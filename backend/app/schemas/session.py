@@ -29,3 +29,13 @@ class SessionCreated(BaseModel):
     created_at: datetime
     is_ai_generated: bool = AI_GENERATED
     non_commercial_notice: str = NON_COMMERCIAL_NOTICE
+
+
+class TurnMp4ResponseOut(BaseModel):
+    turn_id: str
+    reply_text: str
+    audio_url: str
+    video_mp4_url: str
+    duration_ms: int
+    is_ai_generated: bool = AI_GENERATED
+    non_commercial_notice: str = NON_COMMERCIAL_NOTICE

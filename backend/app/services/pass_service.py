@@ -47,6 +47,7 @@ from app.schemas.passes import (
     RedeemResultOut,
 )
 from app.services.audit_service import write_audit_log
+from app.services.crypto_service import encrypt_pass_plain
 from app.services.entitlement_service import build_entitlement_summary, compute_entitlement_status
 from app.services.pass_codes import (
     generate_pass_plain,
@@ -540,6 +541,7 @@ async def generate_pass_batch(
                 ticket_type=ticket_type,
                 pass_hash=pass_hash,
                 masked_pass=masked,
+                pass_plain_encrypted=encrypt_pass_plain(settings, plain),
                 scope_type=scope_type,
                 allowed_targets=copy.deepcopy(allowed_targets),
                 duration_hours=duration_hours,

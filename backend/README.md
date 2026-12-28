@@ -109,7 +109,27 @@ export PYTHONIOENCODING=utf-8
 - 合规/AI 标识：`ModelSummary`、`SessionCreated`、`AdminModel` 均返回 `is_ai_generated=true` 与 `non_commercial_notice`；媒体播放响应头附 `X-AI-Generated: true`、`X-Non-Commercial: true`；默认 `is_download_allowed=false`；无任何支付/充值逻辑。
 - 五个 Sentiluna 系列（Mirror/Muse/Mind/Sense/World）均为 `status=released`、`access_type=free`、`is_guest_allowed=true`、`is_download_allowed=false`，各绑定一个 `*-rivus v0.1.0` 模型（`featured_version_id` 指向）；Muse 为 `is_mock=false`（真实引擎接入位），其余四个为 `is_mock=true`/`adapter_type=mock` 占位；`GET /models` 公开可访问，访客对五个模型均 `can_use_now=true`。
 
-### 管理员账号
+### M5 已实现接口（contract v0.3.0）
+
+- 邮箱验证码与找回密码：
+  - `POST /api/v1/auth/email-code`（`email` + `purpose=register|password_reset`）发送 4 位数字（1000-9999）验证码；Redis-C 仅存 **HMAC-SHA256 哈希**（服务端密钥），TTL 600s、一次性、最多 5 次尝试（删除式原子消费，并发只成功一次），Redis 故障时 fail-closed；发送限流 1 次/邮箱/60s、5 次/邮箱/小时、每 IP 20 次/小时（`Retry-After`）；统一 200 响应防枚举；SMTP 失败返回 503 `EMAIL_SEND_FAILED` 且不残留验证码。
+  - `POST /api/v1/auth/register` **现在必须携带 `email_code`**（4 位数字；已消费/过期返回 400 `AUTH_CODE_INVALID`/`AUTH_CODE_EXPIRED`；旧客户端需先请求验证码）。
+  - `POST /api/v1/auth/password-reset/request`（统一 200，防枚举）、`POST /api/v1/auth/password-reset/confirm`（强密码 8-128 含字母数字，成功后撤销该用户全部 `auth_sessions` refresh token）。
+- 通行票申请与审核：
+  - `POST /api/v1/pass-applications`（登录用户；教育资格字段；`requested_series` 仅 `mirror/muse/mind/sense/world` 白名单并去重；单 pending 由用户行锁串行化，重复 409 `PASS_APPLICATION_PENDING`）、`GET /api/v1/pass-applications/me`。
+  - 管理员：`GET /api/v1/admin/pass-applications?status=...`；`POST .../{id}/approve`（固定锁序 application -> pass；pass 必须 unused/未过期/未发放且存在加密明文；`delivery_mode=email` 在事务内通过 SMTP 发送明文，硬超时 ≤10s，失败整体回滚（application 仍 pending、pass 仍 unused、无 grant/audit 残留）返回 503 `EMAIL_SEND_FAILED`；`account` 模式不发信；approve 响应不回显明文；写 `audit_logs`）；`POST .../{id}/reject`（必填 reason）。
+  - `GET /api/v1/account/pass-grants` 与 `GET /api/v1/account/summary` 的 `granted_passes`：仅本人；`pass_plain` 仅 `delivery_mode=account` 且 `status=unclaimed` 时返回，email 模式/已激活/过期/撤销均为 null。
+- 明文通行票加密存储：Fernet（`PASS_ENCRYPTION_KEY` 为种子经 SHA-256 派生；未设置时由 `JWT_SECRET_KEY` 派生并记录 warning），`passes.pass_plain_encrypted` 与 `pass_grants.pass_plain_encrypted` 均为密文，列表/审计/响应不回显明文（account 模式本人未激活场景除外）。
+- 邮件发送：`EMAIL_SENDER=stub|smtp`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USE_SSL`、`SMTP_USERNAME`、`SMTP_AUTH_CODE`、`SMTP_FROM`、`SMTP_FROM_NAME` 仅从环境变量/.env 读取；生产 `smtp` 使用 `aiosmtplib` 异步发送并带硬超时（≤10s）；`stub` 仅日志记录收件人/主题，不打印验证码/正文；测试使用可录制的 stub（不发送真实邮件，日志/响应不输出验证码、明文与 SMTP 凭据）。**真实 `SMTP_AUTH_CODE` 严禁写入代码、测试、报告、CHANGELOG 或提交文件。**
+
+## M2 已实现接口（turn-mp4 保底链路，contract v0.2.0 + internal-model-api v0.2-M2-draft）
+
+- `POST /api/v1/sessions`：权限/配额/底档核验通过后，从 `UPLOAD_DIR` 读取角色肖像与参考录音，通过 `ModelBridgeClient`（`httpx.AsyncClient(trust_env=False)`）调用 `MODEL_BRIDGE_BASE_URL` 的 `POST /v1/sessions` 创建 worker 会话并保存 `worker_session_id`；bridge 不可用/失败返回 503 `MODEL_UNAVAILABLE` 且不落库会话。
+- `POST /api/v1/sessions/{id}/turn-mp4`：校验会话归属（他人 404）、`delivery_type=turn_mp4`、底档归属与授权、模型准入/日配额、音频魔术字节/大小；调用 bridge `POST /v1/sessions/{worker_session_id}/turn-mp4`（`audio_file` + `turn_id`）；返回 `reply_text/audio_base64(WAV)/video_base64(MP4)/duration_ms` 后由后端写入 `OUTPUT_DIR/sessions/{session_id}/turns/{turn_id}/audio.{wav,mp3,ogg}` 与 `video.mp4`，创建 `media_assets`（`turn_audio`/`turn_video`），事务内递增 `quota_usage_daily`（turns_used+1、ceil(duration_ms/1000) 秒），返回 `TurnMp4Response{reply_text,audio_url,video_mp4_url,duration_ms,is_ai_generated,non_commercial_notice}`；失败的 turn 不扣配额、不产生文件/资产。
+- 配置：`MODEL_ASR_BASE_URL`（授权核验 ASR，默认回退为 `MODEL_BRIDGE_BASE_URL`；部署时 18091）、`MODEL_BRIDGE_BASE_URL`（M2 会话桥接，经隧道 18092）、`MODEL_CONNECT_TIMEOUT_SECONDS`(5)、`MODEL_SESSION_TIMEOUT_SECONDS`(90)、`MODEL_TURN_TIMEOUT_SECONDS`(180)；内部字段见 `contracts/internal-model-api.md`（v0.2-M2-draft 已与 Muse-model 对齐，待 captain 批准冻结）。
+- 生成的媒体文件通过既有 `GET /api/v1/media/{asset_id}/play` 鉴权播放（支持 Range 与 `?token=`，响应头含 `X-AI-Generated: true` / `X-Non-Commercial: true`）。
+
+## 管理员账号
 
 - 启动引导：设置根 `.env` 的 `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`（有效邮箱格式；密码 8+ 位含字母数字）。启动时若该邮箱不存在则创建 `role=admin` 用户；已存在不覆盖；配置非法或 DB 不可达只记 warning，不阻塞启动。
 - 运维 CLI：`.venv/Scripts/python.exe -m app.cli create-admin --email admin@sentiluna.dev --password '<strong-password>' --nickname Admin`（创建或提升为 admin，需有效邮箱格式与强密码；密码仅通过参数/环境提供，不入库明文/仓库）。

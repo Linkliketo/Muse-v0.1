@@ -10,3 +10,6 @@ PASS_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 PASS_CODE_PREFIX = "SL-MUSE-"
 PASS_CODE_GROUPS = 3
 PASS_CODE_GROUP_SIZE = 4
+
+SERIES_WHITELIST = ("mirror", "muse", "mind", "sense", "world")
+IDENTITY_TYPES = ("student", "teacher", "researcher", "other")

@@ -14,12 +14,23 @@ from app.core.errors import AppError, ErrorCode
 
 
 class StorageService:
-    def __init__(self, upload_dir: Path) -> None:
+    def __init__(self, upload_dir: Path, output_dir: Path | None = None) -> None:
         self.upload_dir = upload_dir.resolve()
+        self.output_dir = output_dir.resolve() if output_dir is not None else None
 
     def resolve_key(self, file_key: str) -> Path:
         if not file_key or Path(file_key).is_absolute():
             raise ValueError("invalid file key")
+        if file_key.startswith("outputs/"):
+            if self.output_dir is None:
+                raise ValueError("output root is not configured")
+            relative = file_key[len("outputs/") :]
+            if not relative:
+                raise ValueError("invalid file key")
+            candidate = (self.output_dir / relative).resolve()
+            if not candidate.is_relative_to(self.output_dir):
+                raise ValueError("file key escapes output root")
+            return candidate
         candidate = (self.upload_dir / file_key).resolve()
         if not candidate.is_relative_to(self.upload_dir):
             raise ValueError("file key escapes upload root")

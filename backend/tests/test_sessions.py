@@ -52,7 +52,7 @@ async def test_verified_profile_can_create_realtime_and_turn_mp4_sessions(
     assert data["delivery_type"] == "realtime_stream"
     assert data["persona_profile_id"] == profile["id"]
     assert data["locale"] == "zh-CN"
-    assert data["worker_session_id"] is None
+    assert isinstance(data["worker_session_id"], str) and data["worker_session_id"]
     assert data["ws_path"] == f"/ws/v1/sessions/{data['id']}"
     assert data["created_at"]
 

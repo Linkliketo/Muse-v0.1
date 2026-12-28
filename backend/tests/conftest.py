@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.core.seed import seed_models
 from app.db import Base
 from app.main import create_app
+from tests.helpers import FakeModelBridgeClient, FakeRedis, RecordingEmailSender
 
 
 @pytest.fixture
@@ -27,6 +28,13 @@ def test_settings() -> Settings:
         redis_c_url="redis://127.0.0.1:2/0",
         health_check_timeout_ms=200,
         jwt_secret_key="test-only-signing-key-not-for-production",
+        bootstrap_admin_email="",
+        bootstrap_admin_password="",
+        email_sender="stub",
+        smtp_host="smtp.test",
+        smtp_username="sender@test",
+        smtp_auth_code="test-auth-code-placeholder",
+        smtp_from="sender@test",
     )
 
 
@@ -58,6 +66,14 @@ def api_settings(tmp_path: Path) -> Settings:
         voice_consent_ttl_seconds=600,
         voice_consent_max_attempts=5,
         consent_match_threshold=0.8,
+        bootstrap_admin_email="",
+        bootstrap_admin_password="",
+        email_sender="stub",
+        smtp_host="smtp.test",
+        smtp_username="sender@test",
+        smtp_auth_code="test-auth-code-placeholder",
+        smtp_from="sender@test",
+        pass_encryption_key="test-only-pass-encryption-secret",
     )
 
 
@@ -76,6 +92,10 @@ async def api_app(api_settings: Settings) -> AsyncIterator[FastAPI]:
             await conn.run_sync(Base.metadata.create_all)
         async with app.state.resources.session_factory() as session:
             await seed_models(session)
+        # Deterministic in-memory Redis-C and recording email sender for tests.
+        app.state.resources.redis_cache = FakeRedis()
+        app.state.email_sender = RecordingEmailSender()
+        app.state.model_bridge = FakeModelBridgeClient()
         yield app
 
 
@@ -128,3 +148,10 @@ def stub_asr(api_app: FastAPI) -> StubConsentAsr:
 async def db_session(api_app: FastAPI) -> AsyncIterator[AsyncSession]:
     async with api_app.state.resources.session_factory() as session:
         yield session
+
+
+@pytest.fixture
+def fake_bridge(api_app: FastAPI) -> FakeModelBridgeClient:
+    bridge = api_app.state.model_bridge
+    assert isinstance(bridge, FakeModelBridgeClient)
+    return bridge

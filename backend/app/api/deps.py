@@ -14,6 +14,8 @@ from app.core.security import ACCESS_TOKEN_TYPE, decode_token
 from app.models.entities import User
 from app.resources import AppResources
 from app.services.consent_asr import ConsentAsrClient
+from app.services.email_service import EmailSender
+from app.services.model_bridge import ModelBridgeClient
 from app.services.storage import StorageService
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -33,6 +35,14 @@ def get_storage(request: Request) -> StorageService:
 
 def get_consent_verifier(request: Request) -> ConsentAsrClient:
     return request.app.state.consent_verifier
+
+
+def get_email_sender(request: Request) -> EmailSender:
+    return request.app.state.email_sender
+
+
+def get_model_bridge(request: Request) -> ModelBridgeClient:
+    return request.app.state.model_bridge
 
 
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:

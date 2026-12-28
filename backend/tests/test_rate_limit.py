@@ -9,33 +9,7 @@ from fastapi import FastAPI
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.rate_limit import enforce_rate_limit
-from tests.helpers import create_profile, register_user
-
-
-class FakeRedis:
-    def __init__(self) -> None:
-        self.counts: dict[str, int] = {}
-        self.expires: dict[str, int] = {}
-
-    async def incr(self, key: str) -> int:
-        self.counts[key] = self.counts.get(key, 0) + 1
-        return self.counts[key]
-
-    async def expire(self, key: str, ttl: int) -> bool:
-        self.expires[key] = ttl
-        return True
-
-    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
-        self.counts[key] = 1
-        if ex is not None:
-            self.expires[key] = ex
-        return True
-
-    async def delete(self, key: str) -> int:
-        return 1 if self.counts.pop(key, None) is not None else 0
-
-    async def aclose(self) -> None:
-        return None
+from tests.helpers import FakeRedis, create_profile, register_user, request_email_code
 
 
 async def test_fixed_window_limiter_blocks_after_limit() -> None:
@@ -98,11 +72,16 @@ async def test_login_rate_limit_returns_429(
 
 
 async def _register(client: httpx.AsyncClient) -> tuple[dict, dict]:
+    _, code = await request_email_code(client, "limited@example.com", "register")
     response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "limited@example.com", "password": "Passw0rd123"},
+        json={
+            "email": "limited@example.com",
+            "password": "Passw0rd123",
+            "email_code": code,
+        },
     )
-    assert response.status_code == 201
+    assert response.status_code == 201, response.text
     data = response.json()["data"]
     return {"Authorization": f"Bearer {data['access_token']}"}, data
 
