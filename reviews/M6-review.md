@@ -58,3 +58,29 @@ QA:       独立运行 soft_emboss_screens.py（with_server.py + dev:mock）-> S
 ## 5. 最终结论
 
 **M6（后端 156c41e + 前端 b52f3ae + 契约 v0.4.0）APPROVE**，可交 Muse-captain 完成最终上线验收与部署（建议部署前核对服务器 `PUBLIC_WEB_BASE_URL=https://sentiluna.linkling.cn`、旧 `muse.linkling.cn` 301、`MODEL_*_BASE_URL`、`EMAIL_SENDER=smtp` 等环境配置）。报告归档：`reviews/M6-back-review.md`、`reviews/M6-01-contract-preview.md`、`reviews/M6-pr-checklist.md`、本文件。
+
+## 6. rev.2 追加复核（M6-03 + M6-04，commit `5b37a53`，2026-12-28）
+
+- 结论：**APPROVE（§11 hover 简化 + §12 外阴影全包对称验收通过；M6 最终结论维持 APPROVE）**
+- 独立验证：`npx tsc --noEmit` 0 错；`npx vitest run` 12 文件 **45 passed**；`npm run build` exit 0；无 `.env.local` clean build -> `NO_MOCK`、无本地主机/旧域名硬编码；独立运行 `soft_emboss_screens.py`（`with_server.py` + `dev:mock`）→ **SOFT EMBOSS QA PASSED**（含 box-shadow 四边覆盖/居中多层断言、hover 仅亮度、触屏两态）。
+- 提交范围：`5b37a53` 仅 `frontend/` 5 文件（`src/index.css` + 脚本/README/报告），无依赖/密钥/构建产物入库。
+
+### 6.1 §11（取消水流，hover 仅整体变亮）核对
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 删除 sheen/光斑/漂移/@keyframes/变量 | PASS | `src/` 无 `emboss-water-*`、`--emboss-water`、`@keyframes emboss-water-drift`、hover `::before/::after` 光斑规则（仅剩两处注释说明，无代码）；hover 选择器仅一条 `@media (hover: hover) and (pointer: fine)` 规则 |
+| hover 仅亮度 | PASS | 唯一 hover 规则：`:hover { filter: brightness(var(--emboss-hover-brightness)); }`；`--emboss-hover-brightness` 浅 `1.03` / 深 `1.04`；`.btn/.soft-raised/.soft-tab/.soft-choice/button.chip/a.chip` 均 `transition` 含 filter/brightness 约 160ms；无位移/形态变化/阴影增强 |
+| 触屏与 reduced-motion | PASS | hover 仅在 `hover:hover+pointer:fine`；触屏不触发；`prefers-reduced-motion` 下原有全局 `transition-duration: 0.001ms`，亮度保留（无漂移动画）；两态（默认凸起 / `:active`·选中凹陷）与 focus 柔光环不变 |
+
+### 6.2 §12（外阴影全包对称）核对
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 新增居中全向 ambient tokens | PASS | `:root` 新增 `--emboss-ambient-1/2/3`（浅 `rgba(20,24,38,.10/.08/.06)`、深 `rgba(0,0,0,.40/.28/.22)`）；`--emboss-raised-shadow` = `0 0 6px ambient1, 0 0 16px ambient2, 0 2px 4px ambient3, inset 1px 1px light, inset -2px -2px dark`；`--emboss-chip-shadow`、`--emboss-inset-shadow`（`inset 0 0 5px` + 双向 inset 4/3px）、`--emboss-inset-deep-shadow`、`--emboss-card-shadow`、`--emboss-float-shadow`、`--emboss-disabled-shadow`、`--emboss-ink-inset-shadow` 均为居中全向 + 双向 inset |
+| 旧单侧偏移清除 | PASS | 全站无 `6px 6px` / `4px 4px 10px` / `-4px -4px 10px` 单侧外阴影（grep/QA 断言）；`.chip-tint-*`（浅/深/移动）、`.chip-reject`（浅/深/移动）、`.stage-chip` 全部改 `0 0 4-6px` + `0 0 9-12px` + 居中 `0 1-2px 2-3px` 多层外阴影 + 双向 inset；移动端 `--emboss-raised/chip/card/float-shadow` 同步缩小保持居中对称；`.soft-screen` 为视频舞台容器（非控件）保留克制外阴影，可接受 |
+| 视觉与既有规范回归 | PASS | §9 两态、§7 淡彩/墨色拒绝/CTA、§8 容器平面、§6 无 border/无 backdrop-filter、§7 对比度与 footer 署名、品牌/路由/非 Muse 占位均未回退；QA 脚本独立 PASS |
+
+### 6.3 低优提示
+
+- `frontend/src/index.css:461,771` 注释仍提及旧 "§10 water-light sheen" / "slow water-light sheen"（无实际代码），建议后续清理注释避免误导；不阻塞。
