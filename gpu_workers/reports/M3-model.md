@@ -4,7 +4,7 @@
 - 状态：**WS `GET/WS /v1/sessions/{worker_session_id}/stream` 已实现、同步 node-3 并重启 bridge；正常一轮 + 打断实测通过**
 - 修改范围：仅 `gpu_workers/`
 - 契约：`contracts/internal-model-api.md` §5 v0.3-M3（Muse-back 落盘 `4ccc15a`，captain 批准；本实现按该草案）
-- Commit：（提交后回填）
+- Commit：（WS 实现）+ （路径脱敏修正；报告回填见后续文档小提交）
 - 连接信息：不写入仓库；远端路径用 `$HOME` / `$DATA`（`$HOME/data` 为共享数据软链）。
 
 ## 1. 实现概要
