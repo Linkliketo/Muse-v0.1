@@ -69,3 +69,11 @@
 1. 先保证前后端网页服务顺利运行（登录、门户、角色底档、授权核验、M4 门户完整度）。
 2. 高算力服务（2×3090 推理）暂缓，等用户提供 GPU 主机接入方式；模型不可用时后端优雅降级 `MODEL_UNAVAILABLE`。
 3. 详见 docs/decisions/M2-defer-web-first.md。
+
+## M2 GPU 模型引擎（已通过，见 docs/acceptance/M2-acceptance.md）
+
+| 任务 ID | 角色 | 内容 | 状态 |
+| --- | --- | --- | --- |
+| MUSE-M2-01 | Muse-model | node-3 2x3090 部署 llama.cpp-omni(18090) + FlashHead Lite bridge(18091)、权重、预热、3 轮真机实测 | DONE（c8a1900，PR APPROVE） |
+| MUSE-M2-02 | Muse-back | turn-mp4 真实调用/落盘/配权/媒体鉴权、ASR/Bridge 分离、内部契约 v0.2-M2 | DONE（3e72c79/3f46348） |
+| MUSE-M2-03 | Muse-front | Studio turn_mp4 录音/上传/播放/AI 标识/下载控制/降级 | DONE（f0ccd14，PR APPROVE） |
