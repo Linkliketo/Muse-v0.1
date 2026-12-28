@@ -3,7 +3,7 @@
 - 任务：M2 GPU 推理服务接线上线（node-3 2×RTX3090：GPU0 MiniCPM-o 4.5 + GPU1 FlashHead Lite）
 - 状态：**两个常驻服务已上线并通过 3 轮真机 `turn-mp4` 实测**；bridge 已通过 SSH 隧道映射到后端主机 `127.0.0.1:18092`，待 Muse-back 后端联调
 - 修改范围：仅 `gpu_workers/`（远端部署在仓库外 `$HOME/code`、`$DATA/Muse`）
-- Commit：（提交后回填）
+- Commit：`7eeecc8`（M2 实现与报告）；报告回填见紧随其后的文档小提交
 - 连接信息：按用户要求不写入仓库；跳板机/节点地址/账号/私钥见本地 `gpu-agent-context.md`。本文用 `$HOME` 指远端家目录、`$DATA` 指 `$HOME/data`（实际为共享数据目录软链）。
 
 ## 1. 远端环境与兼容性决策
