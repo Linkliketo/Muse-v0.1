@@ -77,3 +77,12 @@
 | MUSE-M2-01 | Muse-model | node-3 2x3090 部署 llama.cpp-omni(18090) + FlashHead Lite bridge(18091)、权重、预热、3 轮真机实测 | DONE（c8a1900，PR APPROVE） |
 | MUSE-M2-02 | Muse-back | turn-mp4 真实调用/落盘/配权/媒体鉴权、ASR/Bridge 分离、内部契约 v0.2-M2 | DONE（3e72c79/3f46348） |
 | MUSE-M2-03 | Muse-front | Studio turn_mp4 录音/上传/播放/AI 标识/下载控制/降级 | DONE（f0ccd14，PR APPROVE） |
+
+## M3 实时流式语音直通（进行中）
+
+| 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| MUSE-M3-01 | Muse-back | 公开 WS `/ws/v1/sessions/{id}`、bridge 内部流转发、打断透传、清理、配额结算 | P0 | docs/tasks/M3-01-back.md | TODO |
+| MUSE-M3-02 | Muse-front | 实时模式麦克风推流、Web Audio + canvas 音画同步、打断、字幕只读、降级回退 turn_mp4 | P0 | docs/tasks/M3-02-front.md | TODO |
+| MUSE-M3-03 | Muse-model | bridge 内部 WS 流（0x02/0x03 帧、静音判停、打断）、水印、延迟实测 | P0 | docs/tasks/M3-03-model.md | TODO |
+| MUSE-M3-04 | Muse-PR | M3 审查与端到端实时流测试 | P0 | docs/tasks/M3-04-pr.md | TODO |
