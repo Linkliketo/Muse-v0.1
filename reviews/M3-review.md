@@ -24,7 +24,7 @@
 
 真实 WS e2e 实测摘要（`tests/e2e/test_m3_ws_protocol.py`，非 stub）：
 - 鉴权：无 token / 非法 token → close **4401**；不存在 session / 他人 session → close **4403**（不泄露存在性）。
-- 协议校验：首条非 `session.start` → `error VALIDATION_ERROR` + **4400**；二进制 <12B、保留字节非 0、非 0x01、奇数 payload、`timestamp_ms>24h` → **4400**；**>64KiB → 1009**；642B 等 ≤64KiB 偶数帧正常转发。
+- 协议校验：首条非 `session.start` → `error VALIDATION_ERROR` + **4400**；二进制 <12B、保留字节非 0、非 0x01、奇数 payload、`timestamp_ms>24h` → **4400**；**>64KiB → 1009**（后端单测另行覆盖 642B 合法原样转发、64KiB 边界）。
 - 完整一轮：`session.start{sample_rate:16000}` → `session.ready{session_id=session.id}`；`session.ping` → `session.pong{client_time_ms}` 回显；SAPI 中文语音 0x01 640B/20ms + 900ms 静音触发 VAD → `reply.start` / `reply.text_delta`（只保留 `type/reply_id/delta/is_final`，`text_len=22`）/ 0x02 PCM / 0x03 JPEG / `reply.done`；实测 **audio_frames=240, video_frames=120, audio_duration_ms=4800**，`audio_duration_ms=20×audio_frames`，视频帧数≈25fps×时长，12B 大端头/保留字节 0/全帧 timestamp 严格递增；JPEG 512×512 SOI/EOI 校验通过；`reply.text_delta` 为只读旁路。
 - 配额：`reply.done` 后 `quota_usage_daily` 恰好增加 **1 轮 + ceil(4800/1000)=5 秒**（用户行锁 + 日配额 upsert 生效）。
 - 打断（第二个真实回合）：收到 reply.start 与 512×512 视频帧后发送 `session.interrupt{reason:'user_barge_in'}` → 收到同 `reply_id` 的 `reply.interrupted`（实测远小于 1s；前端 Playwright 冒烟报告 0.16–0.19s，模型 ws_smoke 报告 5.6ms）；**打断后 1.2s 观察窗内旧 reply 帧=0、无 reply.done**；打断回合不增加配额。
