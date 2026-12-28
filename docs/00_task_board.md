@@ -56,6 +56,14 @@
 | MUSE-M4-03 | Muse-PR | M4 审查与 e2e 全量测试 | P0 | docs/tasks/M4-03-pr.md | DONE（M4 APPROVE，6878dde） |
 | MUSE-M4-06 | Muse-front | 软质压膜浮雕 + 淡彩胶囊 + footer 署名「CUG刘袁缘课题组」 | P0 | docs/design/soft-emboss-design.md | DONE（M4 通过，71f982d） |
 
+## M5 登录验证与通行票申请（当前主线）
+
+| 任务 ID | 角色 | 内容 | 优先级 | 规格文件 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| MUSE-M5-01 | Muse-back | 契约 v0.3.0：邮箱验证码注册/找回密码、SMTP 邮件服务、通行票申请与管理员审核发放（email/account）、审计 | P0 | docs/tasks/M5-01-back.md | IN_PROGRESS |
+| MUSE-M5-02 | Muse-front | 验证码注册/找回密码页、通行票申请与我的申请、个人中心发放票展示、管理端审核页、footer 联系方式 | P0 | docs/tasks/M5-02-front.md | IN_PROGRESS |
+| MUSE-M5-03 | Muse-PR | M5 审查与 e2e（验证码安全、防枚举、审核并发、明文加密/IDOR、邮件 stub、页脚链接、无密钥入库） | P0 | docs/tasks/M5-03-pr.md | TODO |
+
 ## 当前优先级（2026-12-27 用户指示）
 
 1. 先保证前后端网页服务顺利运行（登录、门户、角色底档、授权核验、M4 门户完整度）。
