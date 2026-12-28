@@ -14,6 +14,19 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## internal-model-api v0.2-M2 — 2026-12-28 (FROZEN, MUSE-M2-02)
+
+Muse-captain approved freezing the M2 bridge scope in `contracts/internal-model-api.md` §4 after Muse-model field confirmation (draft commit `37a916c`):
+
+- Frozen M2 bridge endpoints (`MODEL_BRIDGE_BASE_URL`, deployed tunnel `127.0.0.1:18092`):
+  - `GET /health/ready` (200 `status=ready` / 503 loading)
+  - `POST /v1/sessions` (multipart: `session_id` idempotent UUID, `persona_profile_id`, `locale`, `interaction_mode`, `portrait_file`, `ref_audio_file` -> `{session_id, worker_session_id, status:ready}`)
+  - `POST /v1/sessions/{worker_session_id}/turn-mp4` (multipart: `audio_file`, optional `turn_id` -> JSON `{reply_text, audio_base64 (WAV 16k mono s16le), audio_mime_type, video_base64 (512x512@25fps H.264+AAC faststart MP4), video_mime_type, duration_ms, latency_ms?}`)
+  - `DELETE /v1/sessions/{worker_session_id}` (best-effort cleanup)
+  - Error body `{code,message}`: 400 `VALIDATION_ERROR` / 413 `FILE_TOO_LARGE` / 503 `MODEL_UNAVAILABLE`|`QUEUE_BUSY` / 500 `INTERNAL_ERROR`.
+- Backend call defaults: `trust_env=False`, connect timeout 5s, session timeout 90s, turn timeout 180s (configurable up to 180-300s). `MODEL_ASR_BASE_URL` (18091) remains separate from `MODEL_BRIDGE_BASE_URL` (18092); M1 ASR contract unchanged.
+- M3 streaming endpoints remain placeholders requiring separate approval. Browser-facing contracts (`openapi.yaml` v0.3.0, `ws-protocol.md`, `ws-messages.schema.json`) unchanged.
+
 ## v0.3.0 — 2026-12-27 (FROZEN)
 
 Muse-captain approved freezing the M5 contract extension at **v0.3.0** (decision `docs/decisions/M5-02-contract-freeze-v030.md`) after Muse-PR consistency pre-review APPROVE (`reviews/M5-01-contract-preview.md`):

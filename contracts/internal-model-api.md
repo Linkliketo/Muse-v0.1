@@ -1,6 +1,6 @@
 # 内部模型服务接口契约（ASR 18091 / Bridge 18092，后端 → 模型服务）
 
-> 状态：v0.1-M1 已冻结（§2/§3）；**M2 扩展 v0.2-M2-draft（§4，待 Muse-captain 批准 + Muse-model 确认）**；M3 流式（§5）仍为占位
+> 状态：v0.1-M1 已冻结（§2/§3）；**M2 扩展 v0.2-M2 已由 Muse-captain 批准冻结（2026-12-28，Muse-model 已确认字段，§4）**；M3 流式（§5）仍为占位
 > 范围：仅后端调用；ASR 使用 `MODEL_ASR_BASE_URL`（未设置时默认等于 `MODEL_BRIDGE_BASE_URL`；部署时 ASR=`127.0.0.1:18091`，Bridge 经隧道=`127.0.0.1:18092`）；前端绝不直连。
 > 说明：本文件是内部网络契约，不改变已冻结的 `contracts/openapi.yaml` / `ws-protocol.md` / `ws-messages.schema.json`（面向浏览器的公开契约）。
 
@@ -101,7 +101,7 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 - 后端对 `503` 与连接失败/超时统一映射为前端 `503 MODEL_UNAVAILABLE`；`400`/`413` 也映射为 `MODEL_UNAVAILABLE`（不向用户暴露内部细节）。
 - 后端请求超时默认 30s（`CONSENT_ASR_TIMEOUT_SECONDS`，可在根 `.env` 调整）。
 
-## 4. M2：会话桥接与 turn-mp4 保底链路（v0.2-M2-draft，待批准）
+## 4. M2：会话桥接与 turn-mp4 保底链路（v0.2-M2，FROZEN 2026-12-28）
 
 > 部署：Muse-model 在 2×3090 主机启动 `session_bridge`（FastAPI），经 SSH 隧道映射到后端主机 `127.0.0.1:18092`（`MODEL_BRIDGE_BASE_URL=http://127.0.0.1:18092`）。所有请求必须走 `httpx.AsyncClient(trust_env=False)`，后端连接超时默认 5s，建会话超时 90s，turn 生成超时 180s（可在 `.env` 调整；首轮/长回复可设 180–300s）。
 
@@ -178,5 +178,5 @@ ASR 进程加载模型（warmup）完成前返回 `503`，完成后返回 `200`�
 ## 6. 变更流程
 
 - **v0.1-M1 已冻结（2026-12-27，Muse-captain 批准）**：§2 `/health/ready`（ASR）、§3 `/v1/verify-consent` 字段与错误码以本文档为准。
-- **v0.2-M2-draft（2026-12-28，Muse-back 起草）**：§4 `GET /health/ready`（bridge）、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`、`DELETE /v1/sessions/{worker_session_id}`，待 Muse-model 确认 + Muse-captain 批准后冻结为 v0.2-M2。
+- **v0.2-M2 已冻结（2026-12-28，Muse-captain 批准）**：§4 `GET /health/ready`（bridge）、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`、`DELETE /v1/sessions/{worker_session_id}`；Muse-model 已确认字段（turn 生成超时默认 180s，可在 `.env` 调整至 180–300s）。冻结后的 M2 字段变更须先经 herdr 获 Muse-captain 批准。
 - 任何字段变更须同步后端 `backend/app/services/consent_asr.py` / `model_bridge.py` 与 `backend/tests/`，并通知 Muse-model。
