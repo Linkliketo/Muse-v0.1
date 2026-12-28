@@ -22,7 +22,7 @@ def test_openapi_is_valid_3_1() -> None:
     spec = _load_openapi()
     validate_openapi(spec)
     assert spec["openapi"].startswith("3.1")
-    assert spec["info"]["version"] in ("0.3.0-draft", "0.3.0")
+    assert spec["info"]["version"] in ("0.4.0-draft", "0.4.0")
 
 
 def test_openapi_covers_required_contract_paths() -> None:
@@ -80,6 +80,8 @@ def test_openapi_v020_additions() -> None:
     assert schemas["PassTicketType"]["enum"] == ["tide_pass", "swell_pass"]
     assert schemas["PassScopeType"]["enum"] == ["restricted", "unrestricted"]
     assert "reason" in schemas["AdminModelPatchRequest"]["properties"]
+    assert "model_version_id" in schemas["SessionCreateRequest"]["properties"]
+    assert "model_version_id" in schemas["SessionCreated"]["required"]
     error_codes = schemas["ErrorResponse"]["properties"]["code"]["enum"]
     for code in (
         "PASS_LOGIN_REQUIRED",

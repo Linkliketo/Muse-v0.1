@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sentiluna Muse-v0.1 Backend API
-  version: 0.3.0
+  version: 0.4.0-draft
   description: |
     REST contract for the Muse-v0.1 voice-direct digital human experience
     (non-commercial research preview; no payment or recharge logic).
@@ -32,6 +32,15 @@ info:
     - Unified envelope responses and anti-enumeration semantics; SMTP
       credentials are read only from server environment variables and are never
       part of this contract.
+
+    v0.4.0 draft additions (M6, pending captain approval):
+    - Multi-series platform routing: `POST /api/v1/sessions` accepts optional
+      `model_version_id` (omitted -> default Muse voice_direct model, preserving
+      compatibility). Models that are not online -> 403 `MODEL_NOT_AVAILABLE`;
+      mock/no-engine models (e.g. non-Muse series placeholders with
+      `is_mock=true` or `adapter_type=mock`) -> 503 `MODEL_UNAVAILABLE` with a
+      clear message; unknown model -> 404 `MODEL_NOT_FOUND`.
+    - `SessionCreated` echoes the selected `model_version_id`.
 
     v0.2.0 draft additions (M4, pending captain approval):
     - Passes (preview/redeem, admin batch generation) with PRD Ch8 atomic
@@ -681,6 +690,16 @@ paths:
         `CONSENT_NOT_VERIFIED`. `interaction_mode = cascade` is reserved in the
         enum but P0 only implements `voice_direct` and rejects `cascade` with
         400 `MODEL_UNSUPPORTED_MODE`.
+
+        Model routing: optional `model_version_id` selects a specific model
+        version; when omitted/null the default non-mock Muse voice_direct model
+        (`muse-rivus`) is used (backward compatible). An unknown id returns 404
+        `MODEL_NOT_FOUND`; a model that is not online (`draft`/`internal`/
+        `canary`/`maintenance`/`archived` for non-admin) returns 403
+        `MODEL_NOT_AVAILABLE`; a model without an engine (`is_mock=true` or
+        `adapter_type=mock`, e.g. other series placeholders) returns 503
+        `MODEL_UNAVAILABLE` with a clear message (never 500). The response
+        echoes the selected `model_version_id`.
       security:
         - bearerAuth: []
       requestBody:
@@ -711,13 +730,17 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Consent not verified (`CONSENT_NOT_VERIFIED`), pass/entitlement required (`PASS_REQUIRED` / `ENTITLEMENT_REQUIRED` / `ENTITLEMENT_EXPIRED`), or forbidden
+          description: Consent not verified (`CONSENT_NOT_VERIFIED`), model not online (`MODEL_NOT_AVAILABLE`), pass/entitlement required (`PASS_REQUIRED` / `ENTITLEMENT_REQUIRED` / `ENTITLEMENT_EXPIRED`), or forbidden
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: Persona profile, session or model not found (`RESOURCE_NOT_FOUND` / `MODEL_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           $ref: '#/components/responses/ValidationError'
         '429':
@@ -727,7 +750,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: GPU worker busy or model unavailable (`QUEUE_BUSY` / `MODEL_UNAVAILABLE`)
+          description: GPU worker busy, bridge unavailable or model has no engine (`QUEUE_BUSY` / `MODEL_UNAVAILABLE`)
           content:
             application/json:
               schema:
@@ -2023,6 +2046,10 @@ components:
         persona_profile_id:
           type: string
           format: uuid
+        model_version_id:
+          type: [string, 'null']
+          format: uuid
+          description: Optional target model version. Omitted/null defaults to the default non-mock Muse voice_direct model (muse-rivus), preserving v0.1 behavior.
         interaction_mode:
           $ref: '#/components/schemas/InteractionMode'
         delivery_type:
@@ -2036,6 +2063,7 @@ components:
       required:
         - id
         - persona_profile_id
+        - model_version_id
         - interaction_mode
         - delivery_type
         - status
@@ -2052,6 +2080,10 @@ components:
         persona_profile_id:
           type: string
           format: uuid
+        model_version_id:
+          type: string
+          format: uuid
+          description: Model version selected for this session (echo of request or default Muse model).
         interaction_mode:
           $ref: '#/components/schemas/InteractionMode'
         delivery_type:

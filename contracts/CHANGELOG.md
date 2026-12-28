@@ -14,6 +14,18 @@ Approved by Muse-captain via herdr:
 
 All changes to `contracts/` after freeze require prior approval from Muse-captain via herdr.
 
+## v0.4.0-draft — 2026-12-28 (MUSE-M6-02, pending captain approval)
+
+Draft multi-series platform routing extension (additive; backward compatible):
+
+- `openapi.yaml` version `0.4.0-draft`.
+- `SessionCreateRequest` gains optional nullable `model_version_id` (UUID). When omitted/null the backend keeps v0.1 behavior and picks the default non-mock Muse `voice_direct` model (`muse-rivus`).
+- `SessionCreated` gains required `model_version_id` echoing the selected model version.
+- `POST /sessions` routing rules documented: unknown `model_version_id` -> 404 `MODEL_NOT_FOUND`; model not online (`draft`/`internal`/`canary`/`maintenance`/`archived` for non-admin; admin preview rules apply) -> 403 `MODEL_NOT_AVAILABLE`; model without an engine (`is_mock=true` or `adapter_type=mock`, currently all non-Muse series placeholders) -> 503 `MODEL_UNAVAILABLE` with a clear message (never 500). Entitlement/quota/consent/bridge checks remain in force for routable real-engine models.
+- `/api/v1/models` already returns accurate `series_slug` / `model_key` for the 5 released series (`mirror-rivus`, `muse-rivus`, `mind-rivus`, `sense-rivus`, `world-rivus`); no schema change.
+- `PUBLIC_WEB_BASE_URL` deployment value updated to `https://sentiluna.linkling.cn`; admin pass `invite_url` continues to be built from `PUBLIC_WEB_BASE_URL` (no code contract change).
+- WebSocket protocol and all other endpoints unchanged; status: **draft pending Muse-captain approval + Muse-PR pre-review**.
+
 ## internal-model-api v0.2-M2 — 2026-12-28 (FROZEN, MUSE-M2-02)
 
 Muse-captain approved freezing the M2 bridge scope in `contracts/internal-model-api.md` §4 after Muse-model field confirmation (draft commit `37a916c`):
