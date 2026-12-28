@@ -78,3 +78,12 @@
 4. 本地 e2e 运行注意：需保持 13306/16380/16381 隧道与 8000/18091/18092 就绪；本机 ASR CPU 核验较慢，若 consent 核验超时可在本地测试进程临时设 `CONSENT_ASR_TIMEOUT_SECONDS=90`（不改仓库配置）；生产配置保持默认。
 
 **最终结论：MUSE-M3（M3-01 / M3-02 / M3-03 / M3-05）APPROVE。** 报告与证据：`reviews/M3-01-back-review.md`（rev.2）、`reviews/M3-03-model-review.md`、本文件、`tests/e2e/test_m3_ws_protocol.py`（3 passed）。M0–M6 全部里程碑审查闭环完成。
+
+## 5. P2 跟进（commit `1724786`，2026-12-28）
+
+Muse-front 对 §2.3 P2-1/P2-2 的改进提交经复审确认：
+
+- **P2-1 已修复（APPROVE）**：`frontend/src/lib/ws/VoiceSocket.ts` 记录 `session.ready`；ready 后服务端断开直接 `closed` 不再自动重连同一已释放 session（避免 4400 循环），ready 前抖动仍按指数重连；`StudioPage.tsx` 非主动 closed 统一清理麦克风/播放、置 error + realtimeUnavailable + 回退提示，重试新建 session，主动清理仍静默；新增 `voiceSocket.test.ts` 覆盖 ready 前重连 / ready 后不重连。
+- **P2-2 已修复（APPROVE）**：`StudioPage.tsx` `connectRealtime` 新增 `connectingRef` in-flight 互斥，`finally` 释放，快速双击/并发仅一次 `POST /sessions`。
+- 独立复核：`npx tsc --noEmit` 零报错；`npx vitest run` **15 files / 58 passed**；`npm run build` 通过；前端报告 `m3_realtime_smoke.py`（桌面/390×844、打断 0.185–0.235s、REST 503/WS close 回退）与 `m2_turn_smoke.py` PASS（音频调度断言允许首帧事件循环抖动造成的迟到丢弃/起始夹紧，仍校验稳态 20ms 时钟对齐）。
+- 修改范围仅 `frontend/`，未涉及契约/后端/模型目录；不改变 M3 最终 APPROVE 结论。剩余 P2 为模型侧错误文案通用化、首包性能优化、token query 日志脱敏（不阻塞）。
