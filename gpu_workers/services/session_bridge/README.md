@@ -1,13 +1,30 @@
-# session_bridge (M2/M3)
+# session_bridge - M2 会话桥接服务（已实现）
 
-127.0.0.1:18091 常驻会话桥接服务（FastAPI/uvicorn，运行于 FlashHead 的 `.venv-flashhead`），是后端 `backend/` 唯一调用的模型服务入口：
+GPU1 常驻 FastAPI 服务，监听 `127.0.0.1:18091`（远端 GPU 主机；后端经 SSH 隧道映射到 `127.0.0.1:18092`）。同进程内常驻 FlashHead Lite 引擎，并通过本机 HTTP 调用 GPU0 的 `llama-omni-server`（`127.0.0.1:18090`）。与 M1 CPU ASR 服务拆分：ASR 保持在后端 `MODEL_ASR_BASE_URL=127.0.0.1:18091`（本地 Windows），bridge 走 `MODEL_BRIDGE_BASE_URL=127.0.0.1:18092`。
 
-- `GET /health/ready`：warmup 完成前 503，完成后 200（含 GPU 编号、显存占用、模型版本、omni 健康状态）。
-- `POST /v1/sessions`：创建 worker 会话，绑定 `persona_profile_id`/肖像/参考录音，预编码肖像潜变量与 ⑤ 音色系统提示。
-- `POST /v1/sessions/{id}/turn-mp4`（M2 保底）：上传/传入用户语音 -> ⑤ 克隆音色回复 -> ④ 逐帧渲染 -> 合成带音轨 MP4（512x512@25fps，H.264 + AAC，`-movflags +faststart`）。
-- `WS /v1/sessions/{worker_session_id}/stream`（M3 内部流）：帧格式与契约 §5.2 对齐：12 字节大端头 `struct.pack('>B3xQ', frame_type, timestamp_ms)`，0x01 上行 PCM / 0x02 下行 PCM / 0x03 下行 JPEG（512x512）；20ms PCM = 320 采样点 = 640 字节；25fps 每帧对齐 640 采样点。
-- `POST /v1/sessions/{id}/interrupt`：打断后停止生成，清空未消费音频与画面队列，回 `reply.interrupted`。
-- `POST /v1/verify-consent`：若 M1 商定由本服务提供轻量 ASR（faster-whisper/FunASR，独立环境），返回识别文本供后端比对。
-- 会话亲和：同一会话固定绑定 GPU0/GPU1 进程与上下文；`SESSION_IDLE_TIMEOUT_SEC=120` 空闲释放；默认 `max_concurrency=1`，忙时返回 `QUEUE_BUSY`。
+## 接口（对齐 `contracts/internal-model-api.md` v0.2-M2）
 
-实际接口以 `contracts/`（Muse-back 维护，captain 批准）为准；本目录在 M1 复核契约后再写实现。
+- `GET /health/ready`：加载/warmup 完成且 omni `/health` 正常返回 200 `{"status":"ready","service":"session_bridge","ready":true,"model":"SoulX-FlashHead-Lite","model_version":...,"gpu_index":1,"warmup_done":true,"vram_used_mb":...,"vram_total_mb":...,"omni_ready":true,...}`；否则 503。
+- `POST /v1/sessions`：multipart `session_id`（幂等）、`persona_profile_id`、`locale`、`interaction_mode=voice_direct`、`portrait_file`、`ref_audio_file`。保存文件，预编码肖像 LTX-VAE 潜变量（会话级缓存），参考音频转 16kHz/截断 15s 后 `omni_init` + `prefill(cnt=0)` 注入音色。返回 `{"session_id","worker_session_id","status":"ready"}`。
+- `POST /v1/sessions/{worker_session_id}/turn-mp4`：multipart `audio_file`、可选 `turn_id`。用户音频转 16k 单声道、1s 分块 prefill ⑤ → decode SSE（文字只读旁路）→ 收集 TTS wav 重采样 16kHz → ④ 流式生成 512×512@25fps（每帧 640 采样点、AI GENERATED 水印）→ 合成 H.264+AAC faststart MP4 → 返回 JSON `{reply_text, audio_base64, audio_mime_type:"audio/wav", video_base64, video_mime_type:"video/mp4", duration_ms, latency_ms}`。
+- `DELETE /v1/sessions/{worker_session_id}`：释放会话缓存。
+- 错误体 `{"code","message"}`：400 `VALIDATION_ERROR`、413 `FILE_TOO_LARGE`、404 `NOT_FOUND`、503 `MODEL_UNAVAILABLE`/`QUEUE_BUSY`、500 `INTERNAL_ERROR`。
+
+## 启动（远端 GPU 主机）
+
+```bash
+# 环境：$HOME/conda-envs/flashhead（Python 3.10 + torch 2.6.0+cu118 + xfuser 0.4.3 + ...）
+cd "$HOME/code/Muse/gpu_workers"
+CUDA_VISIBLE_DEVICES=1 bash scripts/run_bridge_remote.sh
+# 实际部署用 screen -dmS muse-bridge ... 常驻，日志 $HOME/data/Muse/logs/bridge.log
+```
+
+配置全部来自环境变量（默认基于 `$HOME/data/Muse`）：`RUNTIME_DIR`、`MINICPMO_MODEL_DIR`、`SOULX_FLASHHEAD_DIR`、`FLASHHEAD_WAV2VEC_DIR`、`FLASHHEAD_CODE_DIR`、`OMNI_BASE_URL`、`BRIDGE_HOST/PORT`、`FLASHHEAD_ENABLE_COMPILE=0`、`FLASHHEAD_ADD_WATERMARK=1`、`MAX_UPLOAD_SIZE_MB=50`、`M2_TURN_TIMEOUT_SECONDS=300`。
+
+## 模块
+
+- `app.py`：FastAPI 路由/会话/并发锁/错误码。
+- `omni_client.py`：`llama-omni-server` 客户端（omni_init/prefill/decode SSE/收集 TTS wav，清理旧 round 输出后按 flag 收集）。
+- `flashhead_engine.py`：FlashHead Lite 常驻引擎（加载一次、warmup、肖像潜变量复用、24 帧/块流式生成、水印、MP4 封装）。
+- `audio_utils.py`：ffmpeg 解码转 16kHz 单声道 WAV、`resample_poly` 重采样、640 采样点/帧对齐。
+- `config.py`：环境变量配置（默认 `$HOME/data/Muse/...`，不含连接信息）。

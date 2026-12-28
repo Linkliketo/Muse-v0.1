@@ -110,6 +110,14 @@ $env:CUDA_VISIBLE_DEVICES="1"
 6. Windows 规则：全部用 `pathlib` 与显式 `encoding='utf-8'`；服务绑定 `127.0.0.1`；`max_concurrency` 默认 1。
 7. 权重与密钥不入 git；`.env`、venv、third_party、日志均在 `.gitignore` 中。
 
+## M2 会话桥接与 turn-mp4（已实现，2026-12-28 上线）
+
+- 远端 GPU 主机（node-3）：GPU0 `llama-omni-server`（`127.0.0.1:18090`）常驻 + GPU1 `session_bridge`（FlashHead Lite，`127.0.0.1:18091`）常驻；后端经 SSH 隧道把 `127.0.0.1:18092` 映射到 bridge（M1 ASR 独立保留在 `127.0.0.1:18091`）。
+- 启动脚本：`scripts/run_omni_remote.sh`（GPU0，读 `$HOME/code/llama.cpp-omni/build/bin/llama-omni-server` 与 `$HOME/data/Muse/models`）与 `scripts/run_bridge_remote.sh`（GPU1，`$HOME/conda-envs/flashhead`）。
+- 接口：`GET /health/ready`、`POST /v1/sessions`、`POST /v1/sessions/{worker_session_id}/turn-mp4`（JSON base64 WAV/MP4 + reply_text）、`DELETE /v1/sessions/{worker_session_id}`，字段对齐 `contracts/internal-model-api.md` v0.2-M2；详见 `services/session_bridge/README.md` 与 `reports/M2-model.md`。
+- 远端环境要点：FlashHead 用 `torch 2.6.0+cu118 + xfuser 0.4.3 + av 14.2.0`（驱动 535 / glibc 2.17 兼容，替代官方 2.7.1+cu128）；`llama.cpp-omni` 固定提交 `a64932ec` 并带 3 处最小构建补丁（见 `reports/M2-model.md` §3）；`miniCPM-o Q4_K_M` 必须 sha256 校验（`1237a97e…`）。
+- 3 轮实测：create 5.0s；turn 6.2–21.8s；输出 512×512@25fps H.264+AAC MP4；显存 GPU0 11.96GB / GPU1 6.26GB。
+
 ## M1 授权核验 CPU ASR 服务（已实现）
 
 - 位置：`services/asr/`（FastAPI + faster-whisper small int8），独立环境 `.venv-asr`（Python 3.12），模型权重 `D:/Sentiluna/models/faster-whisper-small`（`download_models.py --only asr` 下载，约 464 MB）。
@@ -120,6 +128,6 @@ $env:CUDA_VISIBLE_DEVICES="1"
 ## 里程碑
 
 - M0（已完成）：环境探测、官方下载清单核对、可复现下载/编译/建环境脚本与目录骨架。
-- M1（进行中）：授权核验 CPU ASR 常驻服务（已完成）；`contracts/internal-model-api.md` 字段待 Muse-Back 落盘后确认；M2 接口占位文档。
-- M2（用户决定暂缓，等高算力 GPU 主机）：常驻 ④ HTTP/WS 服务 + ⑤ 编排，跑通「用户语音 + 肖像 + 参考录音 -> 克隆语音 -> 带音轨 MP4」，记录两卡显存/RTF/首包耗时。
+- M1（已完成）：授权核验 CPU ASR 常驻服务（127.0.0.1:18091）；`contracts/internal-model-api.md` v0.1-M1 对齐并通过 PR 审查。
+- M2（已完成）：node-3 GPU0 llama.cpp-omni + GPU1 FlashHead Lite 常驻 bridge，跑通 `turn-mp4` 3 轮真机链路，记录显存/延迟/RTF（见 `reports/M2-model.md`）。
 - M3：§5.2 对齐的实时流式接口与打断取消（12 字节大端头 `>B3xQ`，frame_type 0x01/0x02/0x03），会话亲和、空闲超时释放、打断清队列。

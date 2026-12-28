@@ -1,0 +1,37 @@
+# Actual working dependency pins for the node-3 GPU host (CentOS 7, glibc 2.17, NVIDIA driver 535 / CUDA 12.2).
+# Official FlashHead asks for torch 2.7.1+cu128, which requires newer driver+glibc; use this compatible combo instead.
+# Install torch wheels first from local wheelhouse (see reports/M2-model.md):
+#   pip install --no-index --find-links <wheelhouse> --no-deps torch==2.6.0+cu118 torchvision==0.21.0+cu118
+#   pip install --no-index --no-deps <wheelhouse>/nvidia_*.whl
+#   (nvidia-cufft-cu11==10.9.0.58, nvidia-cusolver-cu11==11.4.1.48 included)
+# Then:
+#   pip install --no-index --find-links <deps_wheelhouse> --find-links <wheelhouse> \
+#     pillow==10.4.0 sentencepiece==0.2.0 transformers==4.57.3 "diffusers>=0.34.0" "accelerate>=1.8.1" \
+#     safetensors einops pyyaml easydict loguru imageio imageio-ffmpeg scikit-image ftfy tqdm \
+#     "xfuser==0.4.3" pyloudnorm soundfile opencv-python-headless numpy scipy fastapi uvicorn python-multipart httpx
+# Compatibility stubs used (metadata-only wheels, no runtime module): triton==3.2.0, hf-xet==1.1.3.
+# mediapipe is NOT installed; session_bridge installs a minimal module stub and uses use_face_crop=False.
+# Do not use: torch 2.7.1+cu128 (driver/glibc), xfuser 0.8.x (torch 2.6 signature incompatibility), av>=15 (no cp310 manylinux2014 wheel).
+torch==2.6.0+cu118
+torchvision==0.21.0+cu118
+transformers==4.57.3
+diffusers==0.39.0
+accelerate==1.15.0
+xfuser==0.4.3
+av==14.2.0
+pillow==10.4.0
+sentencepiece==0.2.0
+numpy==2.2.6
+scipy==1.15.3
+opencv-python-headless==5.1.0.95
+fastapi==0.162.5
+uvicorn==0.54.0
+httpx==0.29.0
+python-multipart==0.0.32
+imageio==2.38.0
+imageio-ffmpeg==0.7.0
+soundfile==0.14.0
+pyloudnorm==0.2.0
+einops==0.8.2
+safetensors==0.8.0
+scikit-image==0.25.2
