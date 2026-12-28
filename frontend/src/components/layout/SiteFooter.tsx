@@ -67,9 +67,9 @@ export function SiteFooter() {
           <p className="text-xs font-medium uppercase tracking-[0.14em] text-fg-tertiary">
             {locale === 'zh-CN' ? '外观与语言' : 'Appearance & language'}
           </p>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-3" data-testid="footer-appearance">
             <LanguageButton />
-            <div className="flex items-center gap-2">
+            <div data-testid="footer-theme-group" className="flex items-center gap-3">
               <ThemeButton />
               <ThemeName />
             </div>
@@ -79,7 +79,7 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-hairline">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-1 px-4 py-5 text-xs text-fg-tertiary sm:flex-row sm:items-center sm:justify-between md:px-6">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-3">
             <span>Sentiluna · {t('common.nonCommercialShort')}</span>
             <span className="chip chip-tint-pink">{t('home.footerAttribution')}</span>
           </span>

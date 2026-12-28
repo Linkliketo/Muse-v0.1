@@ -162,10 +162,10 @@ export function RedeemPage() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 md:px-6 md:py-14">
       <div className="mb-6">
-        <div className="flex flex-wrap items-center gap-2 text-fg-tertiary">
+        <div className="flex flex-wrap items-center gap-3 text-fg-tertiary">
           <Ticket aria-hidden="true" size={18} strokeWidth={1.5} />
           <span className="text-xs font-medium uppercase tracking-[0.16em]">Pass</span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-3">
             {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
             <Link to="/apply-pass" className="btn btn-ghost btn-sm">
               {t('apply.entry')}
@@ -177,12 +177,12 @@ export function RedeemPage() {
         {user ? <p className="mt-2 text-xs text-fg-tertiary">{t('settings.signedInAs', { email: user.email })}</p> : null}
       </div>
 
-      <ol className="mb-6 flex items-center gap-1.5 overflow-x-auto no-scrollbar md:gap-3" aria-label="steps">
+      <ol className="no-scrollbar -mx-4 mb-6 flex items-center gap-3 overflow-x-auto px-4 py-4" aria-label="steps">
         {steps.map((item, index) => {
           const active = index === currentStepIndex;
           const done = index < currentStepIndex;
           return (
-            <li key={item.id} className="flex shrink-0 items-center gap-1.5 md:gap-3">
+            <li key={item.id} className="flex shrink-0 items-center gap-3">
               <span
                 className={cn(
                   'inline-flex min-h-8 items-center gap-2 rounded-full px-3 text-xs',
@@ -208,7 +208,7 @@ export function RedeemPage() {
               <label htmlFor="pass-code" className="field-label">
                 {t('redeem.codeLabel')}
               </label>
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="flex flex-col gap-3 sm:flex-row">
                 <input
                   id="pass-code"
                   type="text"
@@ -251,9 +251,9 @@ export function RedeemPage() {
           </form>
 
           {USE_MOCK ? (
-            <div className="soft-flat mt-6 rounded-2xl p-3.5">
+            <div className="soft-flat mt-6 rounded-2xl p-4">
               <p className="text-xs font-medium text-fg-secondary">{t('redeem.mockHint')}</p>
-              <div className="mt-2.5 flex flex-wrap gap-2">
+              <div className="mt-2.5 flex flex-wrap gap-3">
                 {MOCK_CODE_CHIPS.map((item) => (
                   <button
                     key={item.code}
@@ -279,13 +279,13 @@ export function RedeemPage() {
           </span>
           <h2 className="mt-4 text-2xl font-medium text-fg">{t('redeem.successTitle')}</h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-fg-secondary">{t('redeem.successDesc')}</p>
-          <div className="soft-flat mx-auto mt-5 inline-flex flex-wrap items-center justify-center gap-2 rounded-full px-4 py-2 text-sm">
+          <div className="soft-flat mx-auto mt-5 inline-flex flex-wrap items-center justify-center gap-3 rounded-full px-4 py-3 text-sm">
             <span className={`chip ${result.entitlement.ticket_type === 'tide_pass' ? 'chip-tint-blue' : 'chip-tint-pink'}`}>
               {result.entitlement.ticket_type === 'tide_pass' ? t('redeem.passTypeTide') : t('redeem.passTypeSwell')}
             </span>
             <span className="text-fg-secondary">{t('redeem.expiresAt', { date: formatDate(result.entitlement.expires_at) })}</span>
           </div>
-          <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
+          <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <Link to="/account" className="btn btn-primary min-h-12 px-6 text-[15px]">
               {t('redeem.goAccount')}
             </Link>

@@ -73,12 +73,13 @@ export function SeriesPage() {
         {t('seriesPage.backHome')}
       </Link>
 
-      <section className="glass-card relative mt-4 overflow-hidden rounded-[24px] p-5 md:rounded-[28px] md:p-10">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-20 -top-24 h-80 w-80 rounded-full opacity-70 blur-3xl"
-          style={{ background: `radial-gradient(circle, ${series.colorStart} 0%, ${series.colorEnd} 46%, transparent 72%)` }}
-        />
+      <section className="glass-card relative mt-4 rounded-[24px] p-5 md:rounded-[28px] md:p-10">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px] md:rounded-[28px]">
+          <div
+            className="pointer-events-none absolute -right-20 -top-24 h-80 w-80 rounded-full opacity-70 blur-3xl"
+            style={{ background: `radial-gradient(circle, ${series.colorStart} 0%, ${series.colorEnd} 46%, transparent 72%)` }}
+          />
+        </div>
         <div className="relative grid items-center gap-6 md:grid-cols-[0.8fr_1.2fr] md:gap-10">
           <div className="flex justify-center">
             <MoodOrb
@@ -89,7 +90,7 @@ export function SeriesPage() {
             />
           </div>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               <p className="text-xs font-medium uppercase tracking-[0.16em] text-fg-tertiary">{t('seriesPage.eyebrow')}</p>
               <SeriesChip slug={series.slug}>{isZh ? series.positionZh : series.positionEn}</SeriesChip>
             </div>
@@ -138,7 +139,7 @@ export function SeriesPage() {
           <div className="grid gap-4 md:grid-cols-2">
             {seriesModels.map((model) => (
               <article key={model.id} className="card-hairline flex flex-col rounded-[20px] p-5 md:p-6">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-3">
                   <StatusChip status={model.status} />
                   <AccessChip accessType={model.access_type} />
                 </div>
@@ -151,9 +152,9 @@ export function SeriesPage() {
                   <p className="mt-3 text-sm leading-relaxed text-fg-secondary">{localizedModelDescription(model, locale)}</p>
                 ) : null}
 
-                <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs text-fg-tertiary">
+                <div className="mt-4 flex flex-wrap gap-x-6 gap-y-3 text-xs text-fg-tertiary">
                   {model.input_modalities?.length ? (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-3">
                       <span className="font-medium text-fg-secondary">{t('seriesPage.inputModes')}</span>
                       {model.input_modalities.map((item) => (
                         <span key={item} className="chip chip-outline">
@@ -163,7 +164,7 @@ export function SeriesPage() {
                     </div>
                   ) : null}
                   {model.output_modalities?.length ? (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-3">
                       <span className="font-medium text-fg-secondary">{t('seriesPage.outputModes')}</span>
                       {model.output_modalities.map((item) => (
                         <span key={item} className="chip chip-outline">
@@ -219,11 +220,11 @@ function SubscribeForm({ slug }: { slug: string }) {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="mt-5 max-w-md space-y-2" noValidate>
+    <form onSubmit={handleSubmit} className="mt-5 max-w-md space-y-3" noValidate>
       <label htmlFor="series-subscribe-email" className="field-label">
         {t('auth.email')}
       </label>
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex flex-col gap-3 sm:flex-row">
         <input
           id="series-subscribe-email"
           type="email"

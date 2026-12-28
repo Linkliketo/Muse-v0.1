@@ -185,7 +185,7 @@ export function AdminPassApplicationsPage() {
       </div>
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto py-1" role="group" aria-label={t('adminApplications.filterLabel')}>
+        <div data-testid="admin-app-filters" className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 py-4" role="group" aria-label={t('adminApplications.filterLabel')}>
           {filters.map((item) => (
             <button
               key={item.value}
@@ -233,7 +233,7 @@ export function AdminPassApplicationsPage() {
       <div className="grid gap-4">
         {applications.map((item) => (
           <article key={item.id} className="card-hairline rounded-[20px] p-5">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               <span className={`chip ${applicationStatusClass(item.status)}`}>{t(applicationStatusKey(item.status))}</span>
               <span className="chip chip-tint-purple">{t(identityTypeKey(item.identity_type))}</span>
               <span className="ml-auto text-xs text-fg-tertiary">
@@ -299,7 +299,7 @@ export function AdminPassApplicationsPage() {
             </dl>
 
             {item.status === 'pending' ? (
-              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <div className="mt-4 flex flex-col gap-3 sm:flex-row">
                 <button type="button" onClick={() => openReview(item, 'approve')} className="btn btn-primary btn-sm">
                   <Check aria-hidden="true" size={15} strokeWidth={1.5} />
                   {t('adminApplications.approve')}
@@ -407,7 +407,7 @@ export function AdminPassApplicationsPage() {
 
                 <div>
                   <p className="field-label">{t('adminApplications.deliveryMode')}</p>
-                  <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label={t('adminApplications.deliveryMode')}>
+                  <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label={t('adminApplications.deliveryMode')}>
                     <button
                       id="approve-delivery-email"
                       type="button"

@@ -122,7 +122,7 @@ export function ApplyPassPage() {
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('apply.subtitle')}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
           {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
           <Link to="/account" className="btn btn-ghost btn-sm">
             {t('apply.viewAccount')}
@@ -255,7 +255,7 @@ export function ApplyPassPage() {
 
           <div>
             <p className="field-label">{t('apply.series')}</p>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('apply.series')}>
+            <div className="flex flex-wrap gap-3" role="group" aria-label={t('apply.series')}>
               {SERIES_LIST.map((series) => {
                 const selected = requestedSeries.includes(series.slug);
                 return (
@@ -285,7 +285,7 @@ export function ApplyPassPage() {
           {notice ? <Alert variant="success">{notice}</Alert> : null}
           {error ? <Alert variant="error">{error}</Alert> : null}
 
-          <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
             <button
               type="submit"
               className="btn btn-primary min-h-12 px-6 text-[15px]"
@@ -368,7 +368,7 @@ export function ApplicationCard({
     : t('apply.seriesNone');
   return (
     <article className="card-hairline rounded-[20px] p-4 md:p-5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-3">
         <span className={`chip ${applicationStatusClass(item.status)}`}>{t(applicationStatusKey(item.status))}</span>
         {item.status === 'approved' && item.delivery_mode ? (
           <span className="chip chip-tint-pink">

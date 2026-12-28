@@ -298,7 +298,7 @@ export function AdminPassesPage() {
         </Alert>
       ) : null}
 
-      <div className="mb-6 flex flex-col gap-2 sm:flex-row">
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row">
         <button type="button" onClick={() => openCreate('swell_pass')} className="btn btn-secondary min-h-12 sm:w-auto">
           <Plus aria-hidden="true" size={16} strokeWidth={1.5} />
           {t('adminPasses.generateSwell')}
@@ -327,7 +327,7 @@ export function AdminPassesPage() {
       <section className="card-hairline rounded-[24px] p-4 md:p-5">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-lg font-medium text-fg">{t('adminPasses.listTitle')}</h2>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <select
               aria-label={t('adminPasses.filterType')}
               className="field min-h-11 w-full min-w-[150px] py-2 text-base sm:w-auto sm:text-sm"
@@ -362,7 +362,7 @@ export function AdminPassesPage() {
         {filteredPasses.length > 0 ? (
           <>
             {/* Desktop table */}
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto p-4 md:block">
               <table className="w-full min-w-[980px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-hairline text-xs text-fg-tertiary">
@@ -414,10 +414,10 @@ export function AdminPassesPage() {
             </div>
 
             {/* Mobile cards */}
-            <div className="grid gap-3 md:hidden">
+            <div className="grid gap-4 md:hidden">
               {filteredPasses.map((item) => (
                 <article key={item.id} className="soft-flat rounded-2xl p-4">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className={cn('chip', item.ticket_type === 'tide_pass' ? 'chip-tint-blue' : 'chip-tint-pink')}>
                       {item.ticket_type === 'tide_pass' ? t('adminPasses.tideBadge') : t('adminPasses.swellBadge')}
                     </span>
@@ -526,10 +526,10 @@ export function AdminPassesPage() {
               </div>
             </dl>
 
-            <ul className="max-h-72 space-y-2 overflow-y-auto">
+            <ul className="-mx-4 max-h-72 space-y-3 overflow-y-auto px-4 py-4">
               {generationResult.passes.slice(0, 20).map((item) => (
-                <li key={item.id} className="soft-flat rounded-2xl p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <li key={item.id} className="soft-flat rounded-2xl p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <span className="text-[11px] text-fg-tertiary">{t('adminPasses.maskedLabel')}</span>
                     <span className="font-mono text-xs text-fg">{item.masked_pass}</span>
                   </div>
@@ -539,7 +539,7 @@ export function AdminPassesPage() {
                   </div>
                   <div className="mt-2">
                     <span className="text-[11px] text-fg-tertiary">{t('adminPasses.inviteLabel')}</span>
-                    <div className="mt-1 flex items-center gap-2">
+                    <div className="mt-1 flex items-center gap-3">
                       <code className="soft-flat min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 font-mono text-[11px] text-fg-secondary">
                         {item.invite_url}
                       </code>
@@ -603,7 +603,7 @@ export function AdminPassesPage() {
 
             <div>
               <p className="field-label">{t('adminPasses.scopeLabel')}</p>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <ScopeOption
                   selected={form.scopeType === 'restricted'}
                   onClick={() => updateForm({ scopeType: 'restricted' })}
@@ -622,7 +622,7 @@ export function AdminPassesPage() {
               {form.scopeType === 'restricted' ? (
                 <div className="mt-3">
                   <p className="field-label">{t('adminPasses.scopeTargetsLabel')}</p>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-3">
                     {SERIES_LIST.map((series) => {
                       const target = `series:${series.slug}`;
                       const selected = form.allowedTargets.includes(target);
@@ -645,7 +645,7 @@ export function AdminPassesPage() {
                   {models.length > 0 ? (
                     <div className="mt-3">
                       <p className="field-label">{t('adminPasses.scopeModelTargetsLabel')}</p>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-3">
                         {models.map((model) => {
                           const target = `model:${model.model_key}`;
                           const selected = form.allowedTargets.includes(target);

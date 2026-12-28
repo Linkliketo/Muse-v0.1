@@ -141,7 +141,7 @@ export function ForgotPasswordPage() {
               <label htmlFor="forgot-code" className="field-label">
                 {t('auth.emailCode')}
               </label>
-              <div className="flex items-stretch gap-2">
+              <div className="flex items-stretch gap-3">
                 <input
                   id="forgot-code"
                   type="text"

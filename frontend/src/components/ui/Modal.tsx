@@ -71,14 +71,14 @@ export function Modal({ open, onClose, title, description, children, footer, cla
               type="button"
               onClick={onClose}
               aria-label={t('common.close')}
-              className="btn btn-ghost btn-icon -mr-1 -mt-1 shrink-0"
+              className="btn btn-ghost btn-icon shrink-0"
             >
               <X aria-hidden="true" size={18} strokeWidth={1.5} />
             </button>
           )}
         </div>
         {children ? <div className="mt-4">{children}</div> : null}
-        {footer ? <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{footer}</div> : null}
+        {footer ? <div data-testid="modal-footer" className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end sm:gap-4">{footer}</div> : null}
       </div>
     </div>
   );

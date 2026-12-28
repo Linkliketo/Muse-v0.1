@@ -92,7 +92,7 @@ export function SiteHeader() {
       <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-2 px-4 md:h-[72px] md:px-6">
         <div className="flex min-w-0 items-center gap-6">
           <BrandMark />
-          <nav aria-label={t('nav.menu')} className="hidden items-center gap-1 lg:flex">
+          <nav aria-label={t('nav.menu')} className="hidden items-center gap-3 lg:flex">
             <Link to="/#series" className={navLinkClass()} aria-current={currentPath === '/' ? 'page' : undefined}>
               {seriesLabel}
             </Link>
@@ -105,7 +105,7 @@ export function SiteHeader() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-0.5 sm:gap-1">
+        <div className="flex items-center gap-3 lg:gap-4" data-testid="header-actions">
           <LanguageButton />
           <ThemeButton />
 
@@ -130,40 +130,43 @@ export function SiteHeader() {
               {userMenuOpen ? (
                 <div
                   role="menu"
-                  className="soft-float animate-fade-up absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-2xl p-1.5"
+                  data-testid="user-menu"
+                  className="soft-float animate-fade-up absolute right-0 top-[calc(100%+12px)] z-50 w-64 overflow-visible rounded-2xl p-4"
                 >
-                  <div className="px-3 py-2">
+                  <div className="px-1 pb-1">
                     <p className="truncate text-sm font-medium text-fg">{userDisplayName(user)}</p>
                     <p className="truncate text-xs text-fg-tertiary">{user.email}</p>
                   </div>
-                  <div className="hairline-divider my-1" />
-                  <Link
-                    role="menuitem"
-                    to="/account"
-                    className="soft-tab flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm"
-                  >
-                    <UserRound aria-hidden="true" size={17} strokeWidth={1.5} />
-                    {t('nav.account')}
-                  </Link>
-                  <Link
-                    role="menuitem"
-                    to="/settings"
-                    className="soft-tab flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm"
-                  >
-                    <Settings aria-hidden="true" size={17} strokeWidth={1.5} />
-                    {t('nav.settings')}
-                  </Link>
-                  {isAdmin ? (
+                  <div className="hairline-divider my-3" />
+                  <div data-testid="user-menu-items" className="flex flex-col gap-2.5">
                     <Link
                       role="menuitem"
-                      to="/admin/models"
-                      className="soft-tab flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm"
+                      to="/account"
+                      className="soft-tab flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-sm"
                     >
-                      <LayoutDashboard aria-hidden="true" size={17} strokeWidth={1.5} />
-                      {t('nav.admin')}
+                      <UserRound aria-hidden="true" size={17} strokeWidth={1.5} />
+                      {t('nav.account')}
                     </Link>
-                  ) : null}
-                  <div className="hairline-divider my-1" />
+                    <Link
+                      role="menuitem"
+                      to="/settings"
+                      className="soft-tab flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-sm"
+                    >
+                      <Settings aria-hidden="true" size={17} strokeWidth={1.5} />
+                      {t('nav.settings')}
+                    </Link>
+                    {isAdmin ? (
+                      <Link
+                        role="menuitem"
+                        to="/admin/models"
+                        className="soft-tab flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-sm"
+                      >
+                        <LayoutDashboard aria-hidden="true" size={17} strokeWidth={1.5} />
+                        {t('nav.admin')}
+                      </Link>
+                    ) : null}
+                  </div>
+                  <div className="hairline-divider my-3" />
                   <button
                     role="menuitem"
                     type="button"
@@ -177,7 +180,7 @@ export function SiteHeader() {
               ) : null}
             </div>
           ) : (
-            <div className="hidden items-center gap-2 lg:flex">
+            <div className="hidden items-center gap-3 lg:flex">
               <Link to={loginTo} className="btn btn-ghost px-3 text-sm">
                 {t('nav.login')}
               </Link>
@@ -204,8 +207,8 @@ export function SiteHeader() {
       </div>
 
       {mobileOpen ? (
-        <div className="soft-flat animate-fade-up rounded-b-[24px] px-4 pb-4 pt-3 lg:hidden">
-          <nav aria-label={t('nav.menu')} className="flex flex-col gap-1">
+        <div data-testid="mobile-menu" className="soft-flat animate-fade-up rounded-b-[24px] px-4 pb-5 pt-4 lg:hidden">
+          <nav aria-label={t('nav.menu')} className="flex flex-col gap-3">
             <Link
               to="/#series"
               onClick={() => setMobileOpen(false)}
@@ -289,7 +292,7 @@ export function SiteHeader() {
             ) : (
               <>
                 <div className="hairline-divider my-2" />
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-3">
                   <Link to={loginTo} onClick={() => setMobileOpen(false)} className="btn btn-secondary">
                     {t('nav.login')}
                   </Link>

@@ -261,9 +261,9 @@ export function VoiceConsentPage() {
         </span>
       </div>
 
-      <ol className="mt-6 flex items-center gap-1.5 overflow-x-auto no-scrollbar" aria-label="consent steps">
+      <ol className="no-scrollbar -mx-4 mt-6 flex items-center gap-3 overflow-x-auto px-4 py-4" aria-label="consent steps">
         {[t('consent.stepChallenge'), t('consent.stepRead'), t('consent.stepVerify')].map((label, index) => (
-          <li key={label} className="flex shrink-0 items-center gap-1.5">
+          <li key={label} className="flex shrink-0 items-center gap-3">
             <span
               className={cn(
                 'inline-flex min-h-8 items-center gap-2 rounded-full px-3 text-xs',
@@ -292,7 +292,7 @@ export function VoiceConsentPage() {
           {verifiedAt ? (
             <p className="mt-2 text-xs text-fg-tertiary">{t('consent.verifySuccessAt', { date: formatDate(verifiedAt) })}</p>
           ) : null}
-          <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
+          <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <Link to={`/studio/muse?persona=${encodeURIComponent(profile.id)}`} className="btn btn-primary min-h-12 px-6 text-[15px]">
               {t('consent.goStudio')}
             </Link>
@@ -305,7 +305,7 @@ export function VoiceConsentPage() {
         <>
           {/* Challenge sentence */}
           <section className="card-hairline mt-5 rounded-[24px] p-5 md:p-7">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-medium text-fg">{t('consent.challengeTitle')}</h2>
               <button
                 type="button"
@@ -337,7 +337,7 @@ export function VoiceConsentPage() {
               </Alert>
             ) : challenge ? (
               <>
-                <div className="mt-4 flex flex-wrap items-center gap-2">
+                <div className="mt-4 flex flex-wrap items-center gap-3">
                   {countdown !== null ? (
                     <span className={cn('chip', isExpired || (secondsLeft !== null && secondsLeft <= 60) ? 'chip-outline' : 'chip-neutral')}>
                       {isExpired ? t('consent.expiredBadge') : t('consent.expiresIn', { time: countdown })}

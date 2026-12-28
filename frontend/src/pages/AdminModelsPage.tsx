@@ -194,8 +194,8 @@ export function AdminModelsPage() {
       ) : (
         <>
           {/* Desktop table */}
-          <div className="card-hairline hidden overflow-hidden rounded-[20px] md:block">
-            <div className="overflow-x-auto">
+          <div className="card-hairline hidden rounded-[20px] md:block">
+            <div className="overflow-x-auto p-4">
               <table className="w-full min-w-[1010px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-hairline text-xs text-fg-tertiary">
@@ -356,7 +356,7 @@ function AccessControl({ model, busy, onAccessChange }: { model: AdminModel; bus
   const { t, locale } = useI18n();
   const name = localizedModelName(model, locale);
   return (
-    <div className="inline-flex rounded-full p-1" role="group" aria-label={t('admin.accessSelectLabel', { name })}>
+    <div className="inline-flex flex-wrap items-center gap-3" role="group" aria-label={t('admin.accessSelectLabel', { name })}>
       <button
         type="button"
         onClick={() => onAccessChange(model, 'free')}
@@ -472,7 +472,7 @@ function ModelRow({ model, busy, onAccessChange, onToggleGuest, onToggleDownload
     <tr className={cn('border-b border-hairline align-top last:border-b-0', busy && 'opacity-60')}>
       <td className="px-5 py-4">
         <ModelIdentity model={model} />
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="mt-2 flex flex-wrap items-center gap-3">
           <AccessChip accessType={model.access_type} short />
           <StatusChip status={model.status} />
         </div>

@@ -401,6 +401,136 @@ def assert_no_overflow(page: Page, label: str) -> None:
     check(width <= inner + 1, f"[{label}] horizontal overflow: {width} > {inner}")
 
 
+LAYOUT_PROBE_JS = """(sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const cs = getComputedStyle(el);
+  const kids = Array.from(el.children).filter((k) => {
+    const s = getComputedStyle(k);
+    const r = k.getBoundingClientRect();
+    return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+  });
+  const rects = kids.map((k) => {
+    const r = k.getBoundingClientRect();
+    return {
+      tag: k.tagName,
+      testid: k.getAttribute('data-testid'),
+      cls: String(k.className || '').slice(0, 80),
+      x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom,
+    };
+  });
+  const ancestors = [];
+  let p = el.parentElement;
+  while (p && p !== document.documentElement) {
+    const s = getComputedStyle(p);
+    ancestors.push({
+      tag: p.tagName,
+      testid: p.getAttribute('data-testid'),
+      cls: String(p.className || '').slice(0, 80),
+      overflowX: s.overflowX,
+      overflowY: s.overflowY,
+      fixed: s.position === 'fixed',
+      pt: parseFloat(s.paddingTop) || 0,
+      pb: parseFloat(s.paddingBottom) || 0,
+      pl: parseFloat(s.paddingLeft) || 0,
+      pr: parseFloat(s.paddingRight) || 0,
+    });
+    p = p.parentElement;
+  }
+  const r = el.getBoundingClientRect();
+  return {
+    tag: el.tagName,
+    testid: el.getAttribute('data-testid'),
+    cls: String(el.className || '').slice(0, 120),
+    overflowX: cs.overflowX,
+    overflowY: cs.overflowY,
+    pt: parseFloat(cs.paddingTop) || 0,
+    pb: parseFloat(cs.paddingBottom) || 0,
+    pl: parseFloat(cs.paddingLeft) || 0,
+    pr: parseFloat(cs.paddingRight) || 0,
+    rect: { x: r.x, y: r.y, right: r.right, bottom: r.bottom, w: r.width, h: r.height },
+    rects,
+    ancestors,
+  };
+}"""
+
+
+def assert_group_spacing(
+    page: Page,
+    selector: str,
+    label: str,
+    *,
+    axis: str = "x",
+    min_gap: float = 12.0,
+    allow_scroll: bool = False,
+) -> None:
+    """§13: sibling emboss controls must have >=12px gap and never be clipped by a parent overflow.
+
+    For horizontal/vertical scroll containers, padding on the clipped axis must be >=12px so shadows
+    reach into padding rather than being cut by the scrollport; ancestors may not use overflow hidden/clip.
+    """
+    info = page.evaluate(LAYOUT_PROBE_JS, selector)
+    check(info is not None, f"[{label}] layout target not found: {selector}")
+    rects = info["rects"]
+    check(len(rects) >= 2, f"[{label}] expected >=2 visible children in {selector}, got {len(rects)}")
+    ordered = sorted(rects, key=(lambda r: r["x"]) if axis == "x" else (lambda r: r["y"]))
+    gaps = []
+    for a, b in zip(ordered, ordered[1:]):
+        if axis == "x":
+            gaps.append(round(b["x"] - a["right"], 2))
+        else:
+            gaps.append(round(b["y"] - a["bottom"], 2))
+    min_seen = min(gaps)
+    check(min_seen >= min_gap - 0.5, f"[{label}] {axis} gap must be >= {min_gap}px (§13), got {min_seen}px ({gaps}) children={[(r['tag'], r['cls'][:30]) for r in ordered]}")
+    own_overflow = {info["overflowX"], info["overflowY"]}
+    check(not (own_overflow & {"hidden", "clip"}), f"[{label}] scroll group itself must not hide/clip shadows via overflow hidden (§13): {info['overflowX']}/{info['overflowY']}")
+    if info["overflowX"] in ("auto", "scroll") or info["overflowY"] in ("auto", "scroll"):
+        check(allow_scroll, f"[{label}] unexpected scroll container around group (§13): {info['overflowX']}/{info['overflowY']}")
+        check(
+            info["pt"] >= 11.5 and info["pb"] >= 11.5 and info["pl"] >= 11.5 and info["pr"] >= 11.5,
+            f"[{label}] scroll container needs >=12px padding on all sides to avoid clipping shadows (§13): p={info['pt']}/{info['pb']}/{info['pl']}/{info['pr']}",
+        )
+    for anc in info["ancestors"]:
+        if anc.get("fixed") or anc.get("tag") in ("BODY", "HTML"):
+            continue
+        ov = {anc["overflowX"], anc["overflowY"]}
+        check(not (ov & {"hidden", "clip"}), f"[{label}] ancestor clips control shadows via overflow hidden/clip (§13): {anc}")
+        if ov & {"auto", "scroll"}:
+            check(
+                anc["pt"] >= 11.5 and anc["pb"] >= 11.5 and anc["pl"] >= 11.5 and anc["pr"] >= 11.5,
+                f"[{label}] scrolling ancestor needs >=12px padding so shadows are not clipped (§13): {anc}",
+            )
+    print(f"  §13 spacing ok [{label}]: gap>={min_seen}px, no clipping overflow", flush=True)
+
+
+def assert_unclipped_container(page: Page, selector: str, label: str, *, min_padding: float = 16.0) -> None:
+    """§13: dropdown/popup containers must not clip child shadows and need >=16px padding."""
+    info = page.evaluate(LAYOUT_PROBE_JS, selector)
+    check(info is not None, f"[{label}] container not found: {selector}")
+    check(info["overflowX"] == "visible" and info["overflowY"] == "visible", f"[{label}] container must be overflow:visible so child shadows are not clipped (§13): {info['overflowX']}/{info['overflowY']}")
+    pads = (info["pt"], info["pb"], info["pl"], info["pr"])
+    check(min(pads) >= min_padding - 0.5, f"[{label}] container padding must be >= {min_padding}px for shadows (§13), got {pads}")
+    for anc in info["ancestors"]:
+        if anc.get("fixed") or anc.get("tag") in ("BODY", "HTML"):
+            continue
+        ov = {anc["overflowX"], anc["overflowY"]}
+        check(not (ov & {"hidden", "clip"}), f"[{label}] ancestor clips container shadows (§13): {anc}")
+        if ov & {"auto", "scroll"}:
+            check(anc["pt"] >= 11.5 and anc["pb"] >= 11.5 and anc["pl"] >= 11.5 and anc["pr"] >= 11.5, f"[{label}] scrolling ancestor lacks shadow padding (§13): {anc}")
+    print(f"  §13 container ok [{label}]: overflow visible, padding>={min(pads)}px", flush=True)
+
+
+def assert_container_shadow_room(page: Page, selector: str, label: str, *, min_room: float = 12.0) -> None:
+    """§13: children with 16px emboss shadow must sit inside their container with enough box room."""
+    info = page.evaluate(LAYOUT_PROBE_JS, selector)
+    check(info is not None, f"[{label}] container not found: {selector}")
+    r = info["rect"]
+    margins = []
+    for child in info["rects"]:
+        margins.extend([child["x"] - r["x"], r["right"] - child["right"], child["y"] - r["y"], r["bottom"] - child["bottom"]])
+    check(min(margins) >= min_room - 0.5, f"[{label}] child shadows would extend past container edge (§13): min room {min(margins):.1f}px < {min_room}px")
+
+
 def read_style(locator: Locator) -> dict:
     return locator.evaluate(READ_STYLE_JS)
 
@@ -545,6 +675,7 @@ def main() -> None:
         dp.wait_for_timeout(450)
         assert_emboss(dp, "desktop-home")
         check(dp.evaluate("matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)').matches"), "desktop context should match desktop media query")
+        assert_group_spacing(dp, '[data-testid="header-actions"]', "desktop-header-actions", axis="x", min_gap=12)
         shot(dp, "m4-emboss-desktop-home.jpg", full_page=False)
         # §10 hover evidence: brightness + drifting water light, same raised shape (no translate).
         hover_btn = dp.locator("main .btn.btn-secondary").first
@@ -565,6 +696,19 @@ def main() -> None:
         press_desktop_and_check(dp, dp.locator("main .btn.btn-secondary").first, "desktop-btn")
         press_desktop_and_check(dp, dp.locator("#series-tab-mirror"), "desktop-unselected-tab")
         unblock_clicks(dp)
+
+        # §13: logged-in user dropdown must not clip item shadows; padding >=16, item gap >=8-12.
+        login_demo(dp, 0)
+        dp.goto(f"{BASE}/", wait_until="networkidle")
+        dp.wait_for_selector("#series-panel-muse", timeout=8000)
+        dp.wait_for_timeout(350)
+        dp.locator('button[aria-haspopup="menu"]:visible').first.click()
+        dp.wait_for_selector('[data-testid="user-menu"]', timeout=3000)
+        dp.wait_for_timeout(250)
+        assert_unclipped_container(dp, '[data-testid="user-menu"]', "desktop-user-menu", min_padding=16)
+        assert_group_spacing(dp, '[data-testid="user-menu-items"]', "desktop-user-menu-items", axis="y", min_gap=8)
+        assert_container_shadow_room(dp, '[data-testid="user-menu"]', "desktop-user-menu-room", min_room=12)
+        shot(dp, "m6-emboss-desktop-user-menu.jpg", full_page=False)
         desktop.close()
 
         # §10 reduced-motion: hover keeps brightness/sheen but disables water drift.
@@ -601,6 +745,20 @@ def main() -> None:
         assert_emboss(mp, "mobile-home")
         assert_pastel(mp, "mobile-home-light")
         assert_brand(mp, "mobile-home-light")
+        assert_group_spacing(mp, '[data-testid="header-actions"]', "mobile-header-actions", axis="x", min_gap=12)
+        assert_group_spacing(mp, '[data-testid="home-series-tabs"]', "mobile-home-series-tabs", axis="x", min_gap=12, allow_scroll=True)
+        assert_group_spacing(mp, '[data-testid="footer-appearance"]', "mobile-footer-appearance", axis="x", min_gap=12)
+        assert_group_spacing(mp, '[data-testid="footer-theme-group"]', "mobile-footer-theme-group", axis="x", min_gap=12)
+        # Mobile header menu panel: flat container, no overflow hidden, generous padding + item gaps.
+        mp.locator('header button[aria-expanded]:visible').first.click()
+        mp.wait_for_selector('[data-testid="mobile-menu"]', timeout=3000)
+        mp.wait_for_timeout(250)
+        assert_unclipped_container(mp, '[data-testid="mobile-menu"]', "mobile-menu", min_padding=12)
+        assert_group_spacing(mp, '[data-testid="mobile-menu"] nav', "mobile-menu-links", axis="y", min_gap=12)
+        assert_container_shadow_room(mp, '[data-testid="mobile-menu"]', "mobile-menu-room", min_room=12)
+        shot(mp, "m6-emboss-mobile-menu.jpg", full_page=False)
+        mp.keyboard.press("Escape")
+        mp.wait_for_timeout(250)
         footer_text = mp.locator("footer").inner_text()
         check("CUG刘袁缘课题组" in footer_text, "zh footer must contain exact attribution CUG刘袁缘课题组")
         attribution = mp.locator("footer .chip-tint-pink", has_text="CUG刘袁缘课题组")
@@ -701,6 +859,8 @@ def main() -> None:
         mp.wait_for_timeout(700)
         assert_no_overflow(mp, "mobile-studio")
         assert_emboss(mp, "mobile-studio")
+        assert_group_spacing(mp, '[data-testid="studio-mode-tabs"]', "mobile-studio-mode-tabs", axis="x", min_gap=12)
+        assert_group_spacing(mp, '[data-testid="studio-dock-actions"]', "mobile-studio-dock-actions", axis="x", min_gap=12)
         shot(mp, "m4-emboss-mobile-07-studio.jpg")
 
         mp.goto(f"{BASE}/muse/personas", wait_until="networkidle")
@@ -731,6 +891,7 @@ def main() -> None:
         mp.wait_for_timeout(300)
         assert_emboss(mp, "mobile-redeem-modal")
         assert_pastel(mp, "mobile-redeem-modal-light")
+        assert_group_spacing(mp, '[data-testid="modal-footer"]', "mobile-redeem-modal-footer", axis="y", min_gap=12)
         shot(mp, "m4-emboss-mobile-12-redeem-modal.jpg", full_page=False)
         mp.get_by_role("button", name="返回修改").click()
         mp.wait_for_timeout(250)
@@ -760,6 +921,7 @@ def main() -> None:
         mp.wait_for_timeout(450)
         assert_no_overflow(mp, "mobile-settings")
         assert_emboss(mp, "mobile-settings")
+        assert_group_spacing(mp, '[data-testid="settings-tabs"]', "mobile-settings-tabs", axis="x", min_gap=12, allow_scroll=True)
         shot(mp, "m4-emboss-mobile-14-settings.jpg")
         # §8.2 soft-choice: selected raised; unselected flat -> press raised (no inset).
         selected_choice = mp.locator("button.soft-choice[aria-pressed='true']").first
@@ -794,6 +956,7 @@ def main() -> None:
         ap.wait_for_timeout(550)
         assert_no_overflow(ap, "mobile-admin-models")
         assert_emboss(ap, "mobile-admin-models")
+        assert_group_spacing(ap, '[data-testid="admin-nav"]', "mobile-admin-nav", axis="x", min_gap=12, allow_scroll=True)
         shot(ap, "m4-emboss-mobile-15-admin-models.jpg")
 
         ap.goto(f"{BASE}/admin/passes", wait_until="networkidle")
@@ -816,6 +979,7 @@ def main() -> None:
         ap.wait_for_timeout(600)
         assert_no_overflow(ap, "mobile-admin-applications")
         assert_emboss(ap, "mobile-admin-applications")
+        assert_group_spacing(ap, '[data-testid="admin-app-filters"]', "mobile-admin-app-filters", axis="x", min_gap=12, allow_scroll=True)
         check("张同学" in ap.locator("main").inner_text(), "admin applications pending list shows seed applicant")
         shot(ap, "m5-emboss-mobile-05-admin-applications.jpg")
         ap.locator("article", has_text="张同学").get_by_role("button", name="通过并发放").click()

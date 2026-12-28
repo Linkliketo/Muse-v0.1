@@ -76,20 +76,20 @@ export function HomePage() {
   return (
     <>
       {/* Hero — single visual focus: the Moon Orb + one core slogan */}
-      <section className="relative overflow-hidden">
-        <div
-          aria-hidden="true"
-          className="ambient -left-24 top-16 h-72 w-72"
-          style={{ background: 'radial-gradient(circle, #F2AFCB 0%, transparent 68%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="ambient -right-16 top-40 h-80 w-80"
-          style={{ background: 'radial-gradient(circle, #B39DEE 0%, transparent 68%)' }}
-        />
+      <section className="relative">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div
+            className="ambient -left-24 top-16 h-72 w-72"
+            style={{ background: 'radial-gradient(circle, #F2AFCB 0%, transparent 68%)' }}
+          />
+          <div
+            className="ambient -right-16 top-40 h-80 w-80"
+            style={{ background: 'radial-gradient(circle, #B39DEE 0%, transparent 68%)' }}
+          />
+        </div>
         <div className="relative mx-auto grid w-full max-w-6xl items-center gap-8 px-4 pb-14 pt-8 md:grid-cols-[1.05fr_0.95fr] md:gap-14 md:px-6 md:pb-24 md:pt-20">
           <div className="order-2 text-center md:order-1 md:text-left">
-            <div className="mb-5 flex flex-wrap items-center justify-center gap-2 md:justify-start">
+            <div className="mb-5 flex flex-wrap items-center justify-center gap-3 md:justify-start">
               <span className="chip chip-outline">{t('home.heroTagResearch')}</span>
               <span className="chip chip-muse">{t('home.heroTagMuse')}</span>
             </div>
@@ -144,22 +144,24 @@ export function HomePage() {
             <p className="mt-3 text-[15px] leading-relaxed text-fg-secondary">{t('home.seriesSubtitle')}</p>
           </div>
 
-          <div className="glass-card relative overflow-hidden rounded-[24px] p-4 md:rounded-[28px] md:p-8">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full opacity-60 blur-3xl transition-colors duration-700"
-              style={{
-                background: `radial-gradient(circle, ${currentSeries.colorStart} 0%, ${currentSeries.colorEnd} 46%, transparent 72%)`,
-              }}
-            />
+          <div className="glass-card relative rounded-[24px] p-4 md:rounded-[28px] md:p-8">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px] md:rounded-[28px]">
+              <div
+                className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full opacity-60 blur-3xl transition-colors duration-700"
+                style={{
+                  background: `radial-gradient(circle, ${currentSeries.colorStart} 0%, ${currentSeries.colorEnd} 46%, transparent 72%)`,
+                }}
+              />
+            </div>
 
             <div className="relative">
               <div className="relative mb-5 md:mb-7">
                 <div
                   role="tablist"
                   aria-label={t('home.seriesEyebrow')}
-                  className="tab-scroll no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1.5 py-1.5 md:mx-0 md:justify-center"
-                  style={{ WebkitMaskImage: 'linear-gradient(to right, #000 88%, transparent 100%)', maskImage: 'linear-gradient(to right, #000 88%, transparent 100%)' }}
+                  data-testid="home-series-tabs"
+                  className="tab-scroll no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 py-4 md:mx-0 md:justify-center"
+                  style={{ WebkitMaskImage: 'linear-gradient(to right, #000 90%, transparent 100%)', maskImage: 'linear-gradient(to right, #000 90%, transparent 100%)' }}
                 >
                   {SERIES_LIST.map((series) => {
                     const active = selected === series.slug;
@@ -211,7 +213,7 @@ export function HomePage() {
                 </div>
 
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
                     <SeriesChip slug={currentSeries.slug}>{isZh ? currentSeries.positionZh : currentSeries.positionEn}</SeriesChip>
                     {featured ? <StatusChip status={featured.status} /> : null}
                     {featured ? <AccessChip accessType={featured.access_type} /> : null}
@@ -253,7 +255,7 @@ export function HomePage() {
                     </div>
                   ) : null}
 
-                  <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
                     <SeriesCta slug={selected} model={featured} className="min-h-12 px-6 text-[15px]" />
                     {featured ? (
                       <Link to={`/models/${selected}`} className="btn btn-secondary min-h-12 px-5 text-[15px]">
@@ -290,7 +292,7 @@ export function HomePage() {
             ) : null}
 
             {!error && !loading && seriesModels.length === 0 ? (
-              <div className="card-hairline animate-fade-up flex flex-col items-start gap-2 rounded-[20px] px-5 py-6 sm:flex-row sm:items-center sm:justify-between">
+              <div className="card-hairline animate-fade-up flex flex-col items-start gap-3 rounded-[20px] px-5 py-6 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm text-fg-secondary">{t('home.modelsEmpty')}</p>
                 <Link to={`/models/${selected}`} className="btn btn-secondary btn-sm">
                   {t('home.viewSeries')}
@@ -302,7 +304,7 @@ export function HomePage() {
               <div key={`models-${selected}`} className="animate-fade-up grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {seriesModels.map((model) => (
                   <article key={model.id} className="card-hairline flex flex-col rounded-[20px] p-5">
-                    <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <div className="mb-3 flex flex-wrap items-center gap-3">
                       <StatusChip status={model.status} />
                     </div>
                     <h4 className="text-base font-medium leading-snug text-fg">{localizedModelName(model, locale)}</h4>
@@ -395,12 +397,13 @@ export function HomePage() {
       {/* Launch demo strip */}
       <section className="py-12 md:py-20">
         <div className="mx-auto w-full max-w-6xl px-4 md:px-6">
-          <div className="glass-card relative overflow-hidden rounded-[24px] p-6 md:rounded-[28px] md:p-10">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -right-10 -top-24 h-80 w-80 rounded-full opacity-70 blur-3xl"
-              style={{ background: 'radial-gradient(circle, #F2AFCB 0%, #FCE5EF 46%, transparent 72%)' }}
-            />
+          <div className="glass-card relative rounded-[24px] p-6 md:rounded-[28px] md:p-10">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px] md:rounded-[28px]">
+              <div
+                className="pointer-events-none absolute -right-10 -top-24 h-80 w-80 rounded-full opacity-70 blur-3xl"
+                style={{ background: 'radial-gradient(circle, #F2AFCB 0%, #FCE5EF 46%, transparent 72%)' }}
+              />
+            </div>
             <div className="relative grid items-center gap-8 md:grid-cols-[1.2fr_0.8fr]">
               <div>
                 <p className="text-xs font-medium uppercase tracking-[0.16em] text-fg-tertiary">{t('home.demoEyebrow')}</p>
@@ -409,7 +412,7 @@ export function HomePage() {
                 </h2>
                 <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-fg-secondary">{t('home.demoDesc')}</p>
                 <p className="mt-3 max-w-xl text-sm leading-relaxed text-fg-tertiary">{t('home.demoNote')}</p>
-                <div className="mt-6 flex flex-wrap gap-2">
+                <div className="mt-6 flex flex-wrap gap-3">
                   <Link to="/studio/muse" className="btn btn-primary min-h-12 px-6 text-[15px]">
                     {t('home.demoCta')}
                     <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} />

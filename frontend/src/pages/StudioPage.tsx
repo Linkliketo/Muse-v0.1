@@ -1045,9 +1045,9 @@ export function StudioPage() {
 
   if (seriesPending) {
     return (
-      <div className="app-viewport flex flex-col overflow-hidden bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)]">
+      <div className="app-viewport flex flex-col bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)]">
         <header className="safe-top shrink-0 border-b border-hairline bg-[var(--bg-page-from)]">
-          <div className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-2 px-3 md:px-5">
+          <div className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-3 px-4 md:px-6">
             <Link to="/" aria-label={t('studio.backHome')} className="btn btn-ghost btn-icon">
               <ArrowLeft aria-hidden="true" size={19} strokeWidth={1.5} />
             </Link>
@@ -1080,7 +1080,7 @@ export function StudioPage() {
                 {localizedModelName(selectedModel, locale)} · v{selectedModel.version_tag}
               </p>
             ) : null}
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
               <Link to={`/models/${seriesSlug}`} className="btn btn-primary min-h-12 px-5 text-[15px]">
                 {t('studio.seriesView', { series: seriesDef.name })}
               </Link>
@@ -1198,7 +1198,7 @@ export function StudioPage() {
 
         <section>
           <h3 className="text-sm font-medium text-fg">{t('studio.modeLabel')}</h3>
-          <div className="mt-2 space-y-2">
+          <div className="mt-2 space-y-3">
             <ModeCard
               active={mode === 'realtime_stream'}
               onClick={() => handleModeChange('realtime_stream')}
@@ -1283,10 +1283,10 @@ export function StudioPage() {
   })();
 
   return (
-    <div className="app-viewport flex flex-col overflow-hidden bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)]">
+    <div className="app-viewport flex flex-col bg-[linear-gradient(180deg,var(--bg-page-from)_0%,var(--bg-page-to)_100%)]">
       {/* Studio top bar */}
       <header className="safe-top shrink-0 border-b border-hairline bg-[var(--bg-page-from)]">
-        <div className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-1.5 px-3 md:gap-2 md:px-5">
+        <div data-testid="studio-topbar" className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-3 px-4 md:gap-4 md:px-6">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
@@ -1298,7 +1298,7 @@ export function StudioPage() {
           <Link to="/" aria-label={t('studio.backHome')} className="btn btn-ghost btn-icon">
             <ArrowLeft aria-hidden="true" size={19} strokeWidth={1.5} />
           </Link>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <span className="truncate text-sm font-medium text-fg">{seriesTitle}</span>
             <span className="chip chip-outline hidden md:inline-flex">{t('common.nonCommercialShort')}</span>
             <span
@@ -1354,32 +1354,32 @@ export function StudioPage() {
         {/* Main column */}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Stage */}
-          <div className="shrink-0 px-3 pt-3 md:px-6 md:pt-5">
-            <div className="mx-auto w-full max-w-[820px]">
+          <div className="shrink-0 px-4 pt-4 md:px-6 md:pt-5">
+            <div className="relative mx-auto w-full max-w-[820px]">
               <div className="soft-screen relative aspect-[16/10] max-h-[34dvh] w-full overflow-hidden rounded-[20px] md:aspect-video md:max-h-[min(47dvh,520px)]">
                 {stageContent}
-
-                {/* AI-generated badge (always on) */}
-                <span className="stage-chip pointer-events-none absolute right-3 top-3 z-10 inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium">
-                  {t('studio.aiBadge')}
-                </span>
-
-                {/* Optional read-only subtitle overlay */}
-                {subtitlesOn && mode === 'realtime_stream' && (connected || status !== 'idle') ? (
-                  <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10">
-                    <div className="stage-chip max-w-[92%] rounded-2xl px-3.5 py-2">
-                      <p className="text-[10px] uppercase tracking-[0.12em] text-white/60">{t('studio.subtitleLabel')}</p>
-                      <p className="mt-0.5 max-h-16 overflow-y-auto text-[13px] leading-relaxed md:text-sm">
-                        {subtitle || t('studio.subtitleEmpty')}
-                      </p>
-                    </div>
-                  </div>
-                ) : null}
               </div>
 
+              {/* AI-generated badge (always on; sibling layer so its emboss shadow is never clipped) */}
+              <span className="stage-chip pointer-events-none absolute right-4 top-4 z-10 inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium">
+                {t('studio.aiBadge')}
+              </span>
+
+              {/* Optional read-only subtitle overlay */}
+              {subtitlesOn && mode === 'realtime_stream' && (connected || status !== 'idle') ? (
+                <div className="pointer-events-none absolute inset-x-4 bottom-4 z-10">
+                  <div className="stage-chip max-w-[92%] rounded-2xl px-3.5 py-2">
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-white/60">{t('studio.subtitleLabel')}</p>
+                    <p className="mt-0.5 max-h-16 overflow-y-auto text-[13px] leading-relaxed md:text-sm">
+                      {subtitle || t('studio.subtitleEmpty')}
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
               {/* Mode bar + subtitle toggle */}
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-full p-1" role="group" aria-label={t('studio.modeSwitchAria')}>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div data-testid="studio-mode-tabs" className="inline-flex flex-wrap items-center gap-3" role="group" aria-label={t('studio.modeSwitchAria')}>
                   <button
                     type="button"
                     onClick={() => handleModeChange('realtime_stream')}
@@ -1436,7 +1436,7 @@ export function StudioPage() {
 
               {/* Notice strip */}
               {(consentBlocked || personaBlocked || workspaceError || dockNotice || realtimeUnavailable || (!USE_MOCK && modelServiceFailed && mode === 'turn_mp4')) && (
-                <div className="mt-2.5 space-y-2">
+                <div className="mt-2.5 space-y-3">
                   {realtimeUnavailable ? (
                     <Alert
                       variant="info"
@@ -1517,7 +1517,7 @@ export function StudioPage() {
           </div>
 
           {/* Chat scroll area */}
-          <div ref={chatScrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-6">
+          <div ref={chatScrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
             <div className="mx-auto w-full max-w-[760px] space-y-3">
               {mode === 'turn_mp4' ? (
                 <section className="card-hairline rounded-[20px] p-4 md:p-5">
@@ -1529,7 +1529,7 @@ export function StudioPage() {
                     <span className="chip chip-neutral shrink-0">{t('studio.modeTurnShort')}</span>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
                     <input
                       ref={turnFileInputRef}
                       type="file"
@@ -1616,14 +1616,14 @@ export function StudioPage() {
                   ) : null}
 
                   {turnResult ? (
-                    <div className="mt-3 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div className="mt-3 space-y-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <span className="chip chip-neutral">{t('common.aiGenerated')}</span>
                         <span className="text-xs leading-relaxed text-fg-tertiary">
                           {turnResult.non_commercial_notice || t('studio.nonCommercialFull')}
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-3">
                         {downloadAllowed && !turnResult.video_mp4_url.startsWith('mock://') ? (
                           <a
                             href={withMediaToken(turnResult.video_mp4_url)}
@@ -1675,10 +1675,10 @@ export function StudioPage() {
 
           {/* Bottom dock */}
           {mode === 'realtime_stream' ? (
-            <div className="safe-bottom shrink-0 border-t border-hairline bg-[var(--bg-page-from)] px-3 pt-3 md:px-6">
+            <div className="safe-bottom shrink-0 border-t border-hairline bg-[var(--bg-page-from)] px-4 pt-4 md:px-6">
               <div className="mx-auto w-full max-w-[760px]">
-                <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
-                  <div className="flex min-w-0 flex-1 items-center gap-2 md:max-w-xs">
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div className="flex min-w-0 flex-1 items-center gap-3 md:max-w-xs">
                     {personas.length > 0 ? (
                       <select
                         aria-label={t('studio.personaPanelTitle')}
@@ -1704,7 +1704,7 @@ export function StudioPage() {
                     )}
                   </div>
 
-                  <div className="flex items-center justify-center gap-2 md:justify-end md:gap-3">
+                  <div data-testid="studio-dock-actions" className="flex items-center justify-center gap-3 md:justify-end md:gap-4">
                     {!connected ? (
                       <button
                         type="button"
@@ -1752,7 +1752,7 @@ export function StudioPage() {
                   </div>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed text-fg-tertiary">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-3 text-[11px] leading-relaxed text-fg-tertiary">
                   <span className="flex items-center gap-2">
                     <span className={cn('chip !py-0.5', statusChip)}>{t(STATUS_KEY[status])}</span>
                     <span className="hidden sm:inline">{realtimeCapturing ? t('studio.micRecording') : t('studio.micHint')}</span>
@@ -1781,6 +1781,7 @@ export function StudioPage() {
             role="dialog"
             aria-modal="true"
             aria-label={t('studio.settingsTitle')}
+            data-testid="studio-settings-drawer"
             className="soft-float safe-bottom animate-sheet-up fixed inset-x-0 bottom-0 z-50 max-h-[70dvh] overflow-y-auto rounded-t-[24px] p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[340px] md:max-h-none md:rounded-none md:p-6 md:animate-fade-in"
           >
             <div className="flex items-center justify-between gap-3">
@@ -1789,7 +1790,7 @@ export function StudioPage() {
                 type="button"
                 onClick={() => setSettingsOpen(false)}
                 aria-label={t('studio.settingsCloseAria')}
-                className="btn btn-ghost btn-icon -mr-1 -mt-1"
+                className="btn btn-ghost btn-icon shrink-0"
               >
                 <X aria-hidden="true" size={18} strokeWidth={1.5} />
               </button>
@@ -1798,7 +1799,7 @@ export function StudioPage() {
             <div className="mt-5 space-y-5">
               <div>
                 <p className="field-label">{t('studio.replyLocaleLabel')}</p>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-3">
                   {(
                     [
                       ['auto', t('studio.replyAuto')],
@@ -1838,7 +1839,7 @@ export function StudioPage() {
 
               <div className="hairline-divider" />
 
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <Link to="/muse/personas" className="btn btn-secondary w-full" onClick={() => setSettingsOpen(false)}>
                   <UserRound aria-hidden="true" size={16} strokeWidth={1.5} />
                   {t('studio.topbarPersonas')}

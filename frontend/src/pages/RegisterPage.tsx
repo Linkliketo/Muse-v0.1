@@ -143,7 +143,7 @@ export function RegisterPage() {
           <label htmlFor="register-email-code" className="field-label">
             {t('auth.emailCode')}
           </label>
-          <div className="flex items-stretch gap-2">
+          <div className="flex items-stretch gap-3">
             <input
               id="register-email-code"
               type="text"

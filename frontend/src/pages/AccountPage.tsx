@@ -129,7 +129,7 @@ export function AccountPage() {
               <p className="mt-0.5 truncate text-sm text-fg-secondary">{user.email}</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="chip chip-neutral">
               <UserRound aria-hidden="true" size={13} strokeWidth={1.5} />
               {role === 'admin' ? t('account.roleAdmin') : t('account.roleUser')}
@@ -172,7 +172,7 @@ export function AccountPage() {
       <section className="mt-8">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-medium text-fg">{t('account.entitlements')}</h2>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <Link to="/studio/muse" className="btn btn-ghost btn-sm hidden sm:inline-flex">
               {t('nav.studio')}
             </Link>
@@ -255,7 +255,7 @@ export function AccountPage() {
                       {model.model_key} · v{model.version_tag}
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-3">
                     <AccessChip accessType={model.access_type} short />
                     <StatusChip status={model.status} />
                   </div>
@@ -285,7 +285,7 @@ function GrantCard({
   const isAccountUnclaimed = grant.delivery_mode === 'account' && grant.status === 'unclaimed' && !!grant.pass_plain;
   return (
     <article className="card-hairline rounded-[20px] p-5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-3">
         <span className={`chip ${grant.delivery_mode === 'email' ? 'chip-tint-pink' : 'chip-tint-blue'}`}>
           {grant.delivery_mode === 'email' ? t('account.grantedEmailMode') : t('account.grantedAccountMode')}
         </span>
@@ -371,7 +371,7 @@ function EntitlementCard({
 
   return (
     <article className="card-hairline rounded-[20px] p-5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-3">
         <span className={`chip ${item.ticket_type === 'tide_pass' ? 'chip-tint-blue' : 'chip-tint-pink'}`}>
           {item.ticket_type === 'tide_pass' ? t('account.tideBadge') : t('account.swellBadge')}
         </span>

@@ -22,7 +22,7 @@ export function ProtectedRoute({ children, requireAdmin = false }: { children: R
         </span>
         <h1 className="text-2xl font-semibold text-fg md:text-3xl">{t('admin.forbiddenTitle')}</h1>
         <p className="mt-3 max-w-md text-sm leading-relaxed text-fg-secondary">{t('admin.forbiddenDesc')}</p>
-        <div className="mt-6 flex flex-wrap justify-center gap-2">
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link to="/" className="btn btn-primary">
             {t('admin.backHome')}
           </Link>

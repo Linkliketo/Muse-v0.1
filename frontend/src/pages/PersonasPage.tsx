@@ -114,7 +114,7 @@ export function PersonasPage() {
           <h1 className="text-[28px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">{t('personas.title')}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('personas.subtitle')}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
           <button
             type="button"
@@ -263,7 +263,7 @@ function PersonaCard({
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <h3 className="truncate text-base font-medium text-fg">{profile.name}</h3>
             {verified ? (
               <span className="chip chip-tint-cyan">
@@ -294,7 +294,7 @@ function PersonaCard({
         <p className="mt-3 text-[11px] text-fg-tertiary">{t('personas.previewUnavailable')}</p>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         {verified ? (
           <Link to={`/studio/muse?persona=${encodeURIComponent(profile.id)}`} className="btn btn-primary btn-sm">
             {t('personas.toStudio')}
@@ -523,7 +523,7 @@ function PersonaForm({
           {/* Reference audio */}
           <div>
             <p className="field-label">{t('personas.audioLabel')}</p>
-            <div className="mb-2 inline-flex rounded-full p-1">
+            <div className="mb-2 inline-flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => handleModeChange('upload')}
@@ -627,7 +627,7 @@ function PersonaForm({
 
         {error ? <Alert variant="error">{error}</Alert> : null}
 
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <button type="button" onClick={onCancel} className="btn btn-secondary" disabled={submitting}>
             {t('common.cancel')}
           </button>

@@ -10,7 +10,7 @@ export function AdminNav() {
     { to: '/admin/pass-applications', label: t('admin.navPassApplications'), Icon: ClipboardCheck },
   ];
   return (
-    <nav aria-label={t('admin.title')} className="no-scrollbar -mx-1 mb-6 flex gap-1.5 overflow-x-auto rounded-full px-1.5 py-1.5">
+    <nav aria-label={t('admin.title')} data-testid="admin-nav" className="no-scrollbar -mx-4 mb-6 flex gap-3 overflow-x-auto px-4 py-4">
       {items.map(({ to, label, Icon }) => (
         <NavLink
           key={to}

@@ -132,7 +132,7 @@ export function SettingsPage() {
           <h1 className="text-[28px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">{t('settings.title')}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('settings.subtitle')}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {saved ? (
             <span className="chip chip-neutral animate-fade-in">
               <Check aria-hidden="true" size={13} strokeWidth={2} />
@@ -146,7 +146,8 @@ export function SettingsPage() {
       <div className="grid gap-5 lg:grid-cols-[236px_minmax(0,1fr)] lg:items-start">
         <nav
           aria-label={t('settings.title')}
-          className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto rounded-[24px] px-4 py-1.5 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-1.5"
+          data-testid="settings-tabs"
+          className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 py-4 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:py-0"
         >
           {tabs}
         </nav>
@@ -163,7 +164,7 @@ export function SettingsPage() {
 
               <div className="mt-6 space-y-6">
                 <SettingBlock label={t('settings.themeLabel')} description={t('settings.themeDesc')}>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <OptionButton selected={theme === 'light'} onClick={() => handleThemeChange('light')}>
                       <Sun aria-hidden="true" size={16} strokeWidth={1.5} />
                       {t('nav.themeLight')}
@@ -182,7 +183,7 @@ export function SettingsPage() {
                 <div className="hairline-divider" />
 
                 <SettingBlock label={t('settings.languageLabel')} description={t('settings.languageDesc')}>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-3">
                     <OptionButton selected={locale === 'zh-CN'} onClick={() => handleLocaleChange('zh-CN')}>
                       {t('settings.replyZh')}
                     </OptionButton>
@@ -195,7 +196,7 @@ export function SettingsPage() {
                 <div className="hairline-divider" />
 
                 <SettingBlock label={t('settings.glowLabel')} description={t('settings.glowDesc')}>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-3">
                     <OptionButton selected={glow === 'standard'} onClick={() => { setGlow('standard'); flashSaved(); }}>
                       {t('settings.glowStandard')}
                     </OptionButton>
@@ -222,7 +223,7 @@ export function SettingsPage() {
 
               <div className="mt-6 space-y-6">
                 <SettingBlock label={t('settings.replyLocaleLabel')} description={t('settings.replyLocaleDesc')}>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-3">
                     <OptionButton selected={prefs.replyLocale === 'auto'} onClick={() => updatePrefs({ replyLocale: 'auto' })}>
                       {t('settings.replyAuto')}
                     </OptionButton>
@@ -257,7 +258,7 @@ export function SettingsPage() {
                 />
                 <div className="hairline-divider" />
                 <SettingBlock label={t('settings.speedLabel')} description={t('settings.speedDesc')}>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-3">
                     <OptionButton selected={prefs.speed === '1x'} onClick={() => updatePrefs({ speed: '1x' })}>
                       1x
                     </OptionButton>
@@ -313,7 +314,7 @@ export function SettingsPage() {
               </div>
 
               {USE_MOCK ? (
-                <div className="mt-7 flex flex-col gap-2 pt-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="mt-7 flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-xs leading-relaxed text-fg-tertiary">{t('settings.mockNote')}</p>
                   <button type="button" onClick={resetMock} className="btn btn-ghost btn-sm shrink-0">
                     {t('settings.resetMock')}
