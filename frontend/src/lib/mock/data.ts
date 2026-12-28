@@ -2,14 +2,15 @@ import type {
   AdminModel,
   AuthUser,
   EntitlementSummary,
+  PassApplicationAdmin,
   PassBatch,
   PassListItem,
   QuotaConfig,
 } from '../api/types';
 import type { DeliveryType } from '../constants/series';
 
-/** Bumped to v2 for the frozen contract v0.1.0 field alignment. */
-export const MOCK_STORAGE_KEY = 'sentiluna.mock.v2';
+/** Bumped to v3 for M5 (email codes, pass applications/grants) mock seed. */
+export const MOCK_STORAGE_KEY = 'sentiluna.mock.v3';
 
 export interface MockUserRecord extends AuthUser {
   password: string;
@@ -53,6 +54,29 @@ export interface MockPassDefinition {
   forced_status?: 'expired' | 'revoked';
 }
 
+export interface MockEmailCodeRecord {
+  code: string;
+  purpose: 'register' | 'password_reset';
+  expires_at: number;
+  attempts: number;
+  last_sent_at: number;
+}
+
+/** Stored grant without the derived plaintext field (plaintext lives in passPlains). */
+export interface MockPassGrantRecord {
+  id: string;
+  application_id: string;
+  pass_id: string;
+  user_id: string;
+  contact_email: string;
+  delivery_mode: 'email' | 'account';
+  masked_pass: string;
+  status: 'unclaimed' | 'claimed' | 'expired' | 'revoked';
+  emailed_at: string | null;
+  claimed_at: string | null;
+  created_at: string;
+}
+
 export interface MockState {
   users: MockUserRecord[];
   personas: MockPersonaRecord[];
@@ -61,6 +85,11 @@ export interface MockState {
   models: AdminModel[];
   passBatches: PassBatch[];
   passes: PassListItem[];
+  /** pass_id -> plaintext, used for account-mode reveal + redemption of grants. */
+  passPlains: Record<string, string>;
+  passApplications: PassApplicationAdmin[];
+  passGrants: MockPassGrantRecord[];
+  emailCodes: Record<string, MockEmailCodeRecord>;
   sessions: MockSessionRecord[];
   redemptions: Record<string, Record<string, { entitlement_id: string; redeemed_at: string }>>;
   idempotency: Record<string, { result: unknown }>;
@@ -129,6 +158,26 @@ export const MOCK_PASSES: MockPassDefinition[] = [
     max_concurrency: 3,
     quota_config: null,
     forced_status: 'revoked',
+  },
+  {
+    pass_plain: 'SL-MUSE-GRNT-2XQ8-GRN7',
+    ticket_type: 'tide_pass',
+    scope_type: 'restricted',
+    allowed_targets: ['series:muse'],
+    duration_hours: 168,
+    is_unlimited_quota: true,
+    max_concurrency: 3,
+    quota_config: null,
+  },
+  {
+    pass_plain: 'SL-MUSE-E9M4-2XQ8-E9M4',
+    ticket_type: 'swell_pass',
+    scope_type: 'restricted',
+    allowed_targets: ['series:muse'],
+    duration_hours: 72,
+    is_unlimited_quota: false,
+    max_concurrency: 1,
+    quota_config: { daily_turns: 50, daily_video_seconds: 300, max_concurrency: 1 },
   },
 ];
 
@@ -263,6 +312,17 @@ export function createInitialState(): MockState {
       created_at: createdAt,
       password: MOCK_ADMIN_USER.password,
     },
+    {
+      id: '00000000-0000-4000-8000-000000000003',
+      email: 'student@example.com',
+      nickname: 'Applicant',
+      role: 'user',
+      status: 'active',
+      preferred_locale: 'zh-CN',
+      preferred_theme: 'light',
+      created_at: createdAt,
+      password: 'StudentDemo123',
+    },
   ];
 
   const personas: MockPersonaRecord[] = [
@@ -344,6 +404,24 @@ export function createInitialState(): MockState {
       created_by: '00000000-0000-4000-8000-000000000002',
       created_at: new Date(now.getTime() - 86400000).toISOString(),
     },
+    {
+      id: '00000000-0000-4000-8000-000000000603',
+      batch_name: '演示发放批次',
+      note: null,
+      ticket_type: 'tide_pass',
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      duration_hours: 168,
+      is_unlimited_quota: true,
+      max_concurrency: 3,
+      quota_config: null,
+      is_canary_allowed: false,
+      quantity: 4,
+      activated_count: 0,
+      redeem_deadline_at: null,
+      created_by: '00000000-0000-4000-8000-000000000002',
+      created_at: createdAt,
+    },
   ];
 
   const seedPassList: PassListItem[] = [
@@ -379,6 +457,189 @@ export function createInitialState(): MockState {
       redeem_deadline_at: null,
       created_at: new Date(now.getTime() - 86400000).toISOString(),
     },
+    {
+      id: '00000000-0000-4000-8000-000000000503',
+      batch_id: '00000000-0000-4000-8000-000000000603',
+      masked_pass: 'SL-MUSE-****-****-GRN7',
+      ticket_type: 'tide_pass',
+      status: 'unused',
+      max_activations: 1,
+      activated_count: 0,
+      duration_hours: 168,
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      is_unlimited_quota: true,
+      max_concurrency: 3,
+      redeem_deadline_at: null,
+      created_at: createdAt,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000504',
+      batch_id: '00000000-0000-4000-8000-000000000603',
+      masked_pass: 'SL-MUSE-****-****-A7K2',
+      ticket_type: 'tide_pass',
+      status: 'unused',
+      max_activations: 1,
+      activated_count: 0,
+      duration_hours: 168,
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      is_unlimited_quota: true,
+      max_concurrency: 3,
+      redeem_deadline_at: null,
+      created_at: createdAt,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000505',
+      batch_id: '00000000-0000-4000-8000-000000000602',
+      masked_pass: 'SL-MUSE-****-****-E9M4',
+      ticket_type: 'swell_pass',
+      status: 'unused',
+      max_activations: 1,
+      activated_count: 0,
+      duration_hours: 72,
+      scope_type: 'restricted',
+      allowed_targets: ['series:muse'],
+      is_unlimited_quota: false,
+      max_concurrency: 1,
+      redeem_deadline_at: null,
+      created_at: createdAt,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000506',
+      batch_id: '00000000-0000-4000-8000-000000000603',
+      masked_pass: 'SL-MUSE-****-****-B3X6',
+      ticket_type: 'tide_pass',
+      status: 'unused',
+      max_activations: 1,
+      activated_count: 0,
+      duration_hours: 168,
+      scope_type: 'restricted',
+      allowed_targets: ['series:mind'],
+      is_unlimited_quota: true,
+      max_concurrency: 2,
+      redeem_deadline_at: null,
+      created_at: createdAt,
+    },
+  ];
+
+  const passPlains: Record<string, string> = {
+    '00000000-0000-4000-8000-000000000503': 'SL-MUSE-GRNT-2XQ8-GRN7',
+    '00000000-0000-4000-8000-000000000504': 'SL-MUSE-A7K2-2XQ8-A7K2',
+    '00000000-0000-4000-8000-000000000505': 'SL-MUSE-E9M4-2XQ8-E9M4',
+    '00000000-0000-4000-8000-000000000506': 'SL-MUSE-B3X6-2XQ8-B3X6',
+  };
+
+  const passApplications: PassApplicationAdmin[] = [
+    {
+      id: '00000000-0000-4000-8000-000000000801',
+      user_id: '00000000-0000-4000-8000-000000000003',
+      user_email: 'student@example.com',
+      user_nickname: 'Applicant',
+      contact_email: 'student@example.com',
+      real_name: '张同学',
+      organization: '中国地质大学',
+      department: '计算机学院',
+      identity_type: 'student',
+      education_info: '学号 20260001；研究方向：情感计算与多模态交互。',
+      reason: '希望体验 Muse 语音直通与 Mind 多模态能力，用于课程研究与毕业设计测试。',
+      requested_series: ['muse', 'mind'],
+      status: 'pending',
+      review_note: null,
+      delivery_mode: null,
+      reviewed_at: null,
+      created_at: new Date(now.getTime() - 2 * 3600 * 1000).toISOString(),
+      updated_at: new Date(now.getTime() - 2 * 3600 * 1000).toISOString(),
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000802',
+      user_id: '00000000-0000-4000-8000-000000000001',
+      user_email: MOCK_DEMO_USER.email,
+      user_nickname: 'Luna',
+      contact_email: MOCK_DEMO_USER.email,
+      real_name: 'Luna',
+      organization: '中国地质大学（CUG）',
+      department: '自动化学院',
+      identity_type: 'student',
+      education_info: '学号 20250042；研究方向：语音情感识别。',
+      reason: '希望体验 Muse 语音直通数字人对话与通行票流程。',
+      requested_series: ['muse'],
+      status: 'rejected',
+      review_note: '请补充当前在读证明或更新学号信息后重新提交。',
+      delivery_mode: null,
+      reviewed_at: new Date(now.getTime() - 86400000).toISOString(),
+      created_at: new Date(now.getTime() - 2 * 86400000).toISOString(),
+      updated_at: new Date(now.getTime() - 86400000).toISOString(),
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000803',
+      user_id: '00000000-0000-4000-8000-000000000001',
+      user_email: MOCK_DEMO_USER.email,
+      user_nickname: 'Luna',
+      contact_email: MOCK_DEMO_USER.email,
+      real_name: 'Luna',
+      organization: '中国地质大学（CUG）',
+      department: '自动化学院',
+      identity_type: 'student',
+      education_info: '学号 20250042；研究方向：语音情感识别。',
+      reason: '希望体验 Muse 语音直通数字人对话。',
+      requested_series: ['muse'],
+      status: 'approved',
+      review_note: '已通过，通行票已发放至个人中心。',
+      delivery_mode: 'account',
+      reviewed_at: new Date(now.getTime() - 3600 * 1000).toISOString(),
+      created_at: new Date(now.getTime() - 86400000).toISOString(),
+      updated_at: new Date(now.getTime() - 3600 * 1000).toISOString(),
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000804',
+      user_id: '00000000-0000-4000-8000-000000000001',
+      user_email: MOCK_DEMO_USER.email,
+      user_nickname: 'Luna',
+      contact_email: MOCK_DEMO_USER.email,
+      real_name: 'Luna',
+      organization: '中国地质大学（CUG）',
+      department: '自动化学院',
+      identity_type: 'student',
+      education_info: '学号 20250042；研究方向：语音情感识别。',
+      reason: '希望体验 Muse 与 Sense 系列能力。',
+      requested_series: ['muse', 'sense'],
+      status: 'approved',
+      review_note: '已通过，通行票已发送至联系邮箱。',
+      delivery_mode: 'email',
+      reviewed_at: new Date(now.getTime() - 2 * 3600 * 1000).toISOString(),
+      created_at: new Date(now.getTime() - 86400000).toISOString(),
+      updated_at: new Date(now.getTime() - 2 * 3600 * 1000).toISOString(),
+    },
+  ];
+
+  const passGrants: MockState['passGrants'] = [
+    {
+      id: '00000000-0000-4000-8000-000000000701',
+      application_id: '00000000-0000-4000-8000-000000000803',
+      pass_id: '00000000-0000-4000-8000-000000000503',
+      user_id: '00000000-0000-4000-8000-000000000001',
+      contact_email: MOCK_DEMO_USER.email,
+      delivery_mode: 'account',
+      masked_pass: 'SL-MUSE-****-****-GRN7',
+      status: 'unclaimed',
+      emailed_at: null,
+      claimed_at: null,
+      created_at: new Date(now.getTime() - 3600 * 1000).toISOString(),
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000702',
+      application_id: '00000000-0000-4000-8000-000000000804',
+      pass_id: '00000000-0000-4000-8000-000000000505',
+      user_id: '00000000-0000-4000-8000-000000000001',
+      contact_email: MOCK_DEMO_USER.email,
+      delivery_mode: 'email',
+      masked_pass: 'SL-MUSE-****-****-E9M4',
+      status: 'unclaimed',
+      emailed_at: new Date(now.getTime() - 2 * 3600 * 1000).toISOString(),
+      claimed_at: null,
+      created_at: new Date(now.getTime() - 2 * 3600 * 1000).toISOString(),
+    },
   ];
 
   // Seed one already-redeemed entitlement so PASS_ALREADY_REDEEMED can be demoed.
@@ -406,6 +667,10 @@ export function createInitialState(): MockState {
     models: createInitialModels(),
     passBatches: seedBatches,
     passes: seedPassList,
+    passPlains,
+    passApplications,
+    passGrants,
+    emailCodes: {},
     sessions: [],
     redemptions: {
       '00000000-0000-4000-8000-000000000001': {

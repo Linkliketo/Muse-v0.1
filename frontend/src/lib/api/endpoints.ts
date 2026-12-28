@@ -1,22 +1,38 @@
 import { API_BASE, buildWsUrl, request } from './client';
 import type {
+  AccountPassGrant,
   AccountSummary,
   AdminModel,
   AdminModelPatch,
+  AdminPassApplicationList,
   AdminPassGenerationResponse,
   AdminPassListQuery,
   AuthResponse,
   AuthUser,
   CreatePersonaInput,
   CreateSessionRequest,
+  EmailCodeRequest,
+  EmailCodeSentResponse,
   LoginRequest,
   ModelListResponse,
   ModelVersion,
+  PassApplication,
+  PassApplicationAdmin,
+  PassApplicationApproveRequest,
+  PassApplicationCreateRequest,
+  PassApplicationList,
+  PassApplicationRejectRequest,
+  PassApplicationStatus,
   PassBatch,
   PassBatchCreateRequest,
   PassBatchListResponse,
+  PassGrant,
+  PassGrantList,
   PassListResponse,
   PassPreview,
+  PasswordResetConfirmRequest,
+  PasswordResetRequest,
+  PasswordResetResult,
   PersonaProfile,
   RedeemResult,
   RegisterRequest,
@@ -45,9 +61,29 @@ export const api = {
       if (USE_MOCK) return mockApi.auth.login(input);
       return request<AuthResponse>('/auth/login', { method: 'POST', json: input, auth: false });
     },
+    sendEmailCode(input: EmailCodeRequest): Promise<EmailCodeSentResponse> {
+      if (USE_MOCK) return mockApi.auth.sendEmailCode(input);
+      return request<EmailCodeSentResponse>('/auth/email-code', { method: 'POST', json: input, auth: false });
+    },
     register(input: RegisterRequest): Promise<AuthResponse> {
       if (USE_MOCK) return mockApi.auth.register(input);
       return request<AuthResponse>('/auth/register', { method: 'POST', json: input, auth: false });
+    },
+    requestPasswordReset(input: PasswordResetRequest): Promise<EmailCodeSentResponse> {
+      if (USE_MOCK) return mockApi.auth.requestPasswordReset(input);
+      return request<EmailCodeSentResponse>('/auth/password-reset/request', {
+        method: 'POST',
+        json: input,
+        auth: false,
+      });
+    },
+    confirmPasswordReset(input: PasswordResetConfirmRequest): Promise<PasswordResetResult> {
+      if (USE_MOCK) return mockApi.auth.confirmPasswordReset(input);
+      return request<PasswordResetResult>('/auth/password-reset/confirm', {
+        method: 'POST',
+        json: input,
+        auth: false,
+      });
     },
     me(): Promise<AuthUser> {
       if (USE_MOCK) return mockApi.auth.me();
@@ -156,10 +192,25 @@ export const api = {
     },
   },
 
+  passApplications: {
+    create(input: PassApplicationCreateRequest): Promise<PassApplication> {
+      if (USE_MOCK) return mockApi.passApplications.create(input);
+      return request<PassApplication>('/pass-applications', { method: 'POST', json: input });
+    },
+    mine(): Promise<PassApplication[]> {
+      if (USE_MOCK) return mockApi.passApplications.mine();
+      return request<PassApplicationList>('/pass-applications/me').then((res) => res.items);
+    },
+  },
+
   account: {
     summary(): Promise<AccountSummary> {
       if (USE_MOCK) return mockApi.account.summary();
       return request<AccountSummary>('/account/summary');
+    },
+    passGrants(): Promise<AccountPassGrant[]> {
+      if (USE_MOCK) return mockApi.account.passGrants();
+      return request<PassGrantList>('/account/pass-grants').then((res) => res.items);
     },
   },
 
@@ -192,6 +243,26 @@ export const api = {
     createPassBatch(input: PassBatchCreateRequest): Promise<AdminPassGenerationResponse> {
       if (USE_MOCK) return mockApi.admin.createPassBatch(input);
       return request<AdminPassGenerationResponse>('/admin/passes', {
+        method: 'POST',
+        json: input,
+      });
+    },
+    listPassApplications(status?: PassApplicationStatus): Promise<PassApplicationAdmin[]> {
+      if (USE_MOCK) return mockApi.admin.listPassApplications(status);
+      return request<AdminPassApplicationList>('/admin/pass-applications', {
+        query: status ? { status } : {},
+      }).then((res) => res.items);
+    },
+    approvePassApplication(id: string, input: PassApplicationApproveRequest): Promise<PassGrant> {
+      if (USE_MOCK) return mockApi.admin.approvePassApplication(id, input);
+      return request<PassGrant>(`/admin/pass-applications/${encodeURIComponent(id)}/approve`, {
+        method: 'POST',
+        json: input,
+      });
+    },
+    rejectPassApplication(id: string, input: PassApplicationRejectRequest): Promise<PassApplication> {
+      if (USE_MOCK) return mockApi.admin.rejectPassApplication(id, input);
+      return request<PassApplication>(`/admin/pass-applications/${encodeURIComponent(id)}/reject`, {
         method: 'POST',
         json: input,
       });

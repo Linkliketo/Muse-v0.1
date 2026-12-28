@@ -162,10 +162,15 @@ export function RedeemPage() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 md:px-6 md:py-14">
       <div className="mb-6">
-        <div className="flex items-center gap-2 text-fg-tertiary">
+        <div className="flex flex-wrap items-center gap-2 text-fg-tertiary">
           <Ticket aria-hidden="true" size={18} strokeWidth={1.5} />
           <span className="text-xs font-medium uppercase tracking-[0.16em]">Pass</span>
-          {USE_MOCK ? <span className="chip chip-outline ml-auto">{t('common.mockBadge')}</span> : null}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {USE_MOCK ? <span className="chip chip-outline">{t('common.mockBadge')}</span> : null}
+            <Link to="/apply-pass" className="btn btn-ghost btn-sm">
+              {t('apply.entry')}
+            </Link>
+          </div>
         </div>
         <h1 className="mt-3 text-[28px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">{t('redeem.title')}</h1>
         <p className="mt-2 text-sm leading-relaxed text-fg-secondary md:text-[15px]">{t('redeem.subtitle')}</p>

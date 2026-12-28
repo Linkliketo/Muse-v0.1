@@ -61,7 +61,39 @@ export interface LoginRequest {
 export interface RegisterRequest {
   email: string;
   password: string;
+  /** 4-digit code sent by POST /auth/email-code (purpose=register). Contract v0.3.0. */
+  email_code: string;
   nickname?: string | null;
+}
+
+export type EmailCodePurpose = 'register' | 'password_reset';
+
+/** POST /auth/email-code body (v0.3.0). */
+export interface EmailCodeRequest {
+  email: string;
+  purpose: EmailCodePurpose;
+}
+
+/** Unified response for /auth/email-code and /auth/password-reset/request. */
+export interface EmailCodeSentResponse {
+  is_sent: boolean;
+  expires_in_seconds: number;
+}
+
+/** POST /auth/password-reset/request body (v0.3.0). */
+export interface PasswordResetRequest {
+  email: string;
+}
+
+/** POST /auth/password-reset/confirm body (v0.3.0). */
+export interface PasswordResetConfirmRequest {
+  email: string;
+  code: string;
+  new_password: string;
+}
+
+export interface PasswordResetResult {
+  is_reset: boolean;
 }
 
 export interface RefreshRequest {
@@ -263,6 +295,98 @@ export interface AccountSummary {
   entitlements: EntitlementSummary[];
   usage_today: UsageToday;
   models: ModelVersion[];
+  /** Contract v0.3.0: same data as GET /account/pass-grants. */
+  granted_passes: AccountPassGrant[];
+}
+
+/* ------------------------- Pass applications (v0.3) ----------------------- */
+
+export type PassApplicationIdentityType = 'student' | 'teacher' | 'researcher' | 'other';
+export type PassApplicationStatus = 'pending' | 'approved' | 'rejected';
+export type DeliveryMode = 'email' | 'account';
+export type PassGrantStatus = 'unclaimed' | 'claimed' | 'expired' | 'revoked';
+
+/** POST /pass-applications body (v0.3.0). */
+export interface PassApplicationCreateRequest {
+  contact_email: string;
+  real_name: string;
+  organization: string;
+  department: string;
+  identity_type: PassApplicationIdentityType;
+  education_info: string;
+  reason: string;
+  requested_series?: string[];
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassApplication */
+export interface PassApplication {
+  id: string;
+  user_id: string;
+  contact_email: string;
+  real_name: string;
+  organization: string;
+  department: string;
+  identity_type: PassApplicationIdentityType;
+  education_info: string;
+  reason: string;
+  requested_series: string[];
+  status: PassApplicationStatus;
+  review_note: string | null;
+  delivery_mode: DeliveryMode | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Admin list adds the applicant's account email + nickname. */
+export interface PassApplicationAdmin extends PassApplication {
+  user_email: string;
+  user_nickname: string | null;
+}
+
+export interface PassApplicationList {
+  items: PassApplication[];
+}
+
+export interface AdminPassApplicationList {
+  items: PassApplicationAdmin[];
+}
+
+/** POST /admin/pass-applications/{id}/approve body (v0.3.0). */
+export interface PassApplicationApproveRequest {
+  pass_id: string;
+  delivery_mode: DeliveryMode;
+  note?: string | null;
+}
+
+/** POST /admin/pass-applications/{id}/reject body (v0.3.0). */
+export interface PassApplicationRejectRequest {
+  reason: string;
+}
+
+/** contracts/openapi.yaml#/components/schemas/PassGrant (never contains plaintext). */
+export interface PassGrant {
+  id: string;
+  application_id: string;
+  pass_id: string;
+  user_id: string;
+  contact_email: string;
+  delivery_mode: DeliveryMode;
+  masked_pass: string;
+  status: PassGrantStatus;
+  emailed_at: string | null;
+  claimed_at: string | null;
+  created_at: string;
+}
+
+/** contracts/openapi.yaml#/components/schemas/AccountPassGrant */
+export interface AccountPassGrant extends PassGrant {
+  /** Non-null only when delivery_mode=account and status=unclaimed. */
+  pass_plain: string | null;
+}
+
+export interface PassGrantList {
+  items: AccountPassGrant[];
 }
 
 /** contracts/openapi.yaml#/components/schemas/SeriesSubscribeRequest */

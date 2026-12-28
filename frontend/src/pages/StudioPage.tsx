@@ -476,6 +476,47 @@ export function StudioPage() {
       setConsentBlocked(selectedPersona.id);
       return;
     }
+    if (mode === 'turn_mp4') {
+      if (generating) return;
+      if (recorder.isRecording) {
+        const capturedMs = recorder.elapsedMs;
+        const blob = await recorder.stop();
+        if (!blob) {
+          if (!recorder.error) setWorkspaceError(t('studio.permissionDenied'));
+          return;
+        }
+        const mime = blob.type || 'audio/webm';
+        const extension = mime.includes('wav')
+          ? 'wav'
+          : mime.includes('ogg')
+            ? 'ogg'
+            : mime.includes('mp4')
+              ? 'm4a'
+              : 'webm';
+        const file = new File([blob], `turn-recording-${Date.now()}.${extension}`, { type: mime });
+        setTurnFile(file);
+        setTurnResult(null);
+        setTurnError(null);
+        setTurnNotice(null);
+        setStatus('idle');
+        void generateTurn(file, capturedMs);
+        return;
+      }
+      if (!selectedPersona) return;
+      // Pause any preview/playback before opening the microphone.
+      document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((element) => {
+        if (!element.paused) element.pause();
+      });
+      setTurnResult(null);
+      setTurnFile(null);
+      setTurnError(null);
+      setTurnNotice(null);
+      const started = await recorder.start();
+      if (started) {
+        setStatus('listening');
+      }
+      return;
+    }
     if (!USE_MOCK) {
       setDockNotice(modelServiceOnline ? t('studio.m3Pending') : t('studio.modelOfflineTitle'));
       return;
@@ -544,7 +585,7 @@ export function StudioPage() {
     setWorkspaceError(null);
   };
 
-  const handleTurnGenerate = async () => {
+  const generateTurn = async (fileOverride?: File, recordedDurationMs?: number) => {
     setWorkspaceError(null);
     setConsentBlocked(null);
     setTurnError(null);
@@ -557,7 +598,8 @@ export function StudioPage() {
       setConsentBlocked(selectedPersona.id);
       return;
     }
-    if (!turnFile) {
+    const audioFile = fileOverride ?? turnFile;
+    if (!audioFile) {
       setTurnError(t('studio.turnNoFile'));
       return;
     }
@@ -578,7 +620,7 @@ export function StudioPage() {
         delivery_type: 'turn_mp4',
         locale: replyLocaleResolved,
       });
-      const result = await api.sessions.turnMp4(session.id, turnFile, controller.signal);
+      const result = await api.sessions.turnMp4(session.id, audioFile, controller.signal);
       if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       setTurnResult(result);
       setModelServiceOnline(true);
@@ -586,7 +628,13 @@ export function StudioPage() {
       setSubtitle(result.reply_text);
       setMessages((current) => [
         ...current,
-        { id: uid('user'), role: 'user', text: t('studio.mockUserAudioLabel'), createdAt: Date.now() },
+        {
+          id: uid('user'),
+          role: 'user',
+          text: t('studio.mockUserAudioLabel'),
+          createdAt: Date.now(),
+          audioDurationMs: recordedDurationMs,
+        },
         { id: uid('assistant'), role: 'assistant', text: result.reply_text, createdAt: Date.now() },
       ]);
     } catch (err) {
@@ -611,6 +659,8 @@ export function StudioPage() {
       setGenerating(false);
     }
   };
+
+  const handleTurnGenerate = () => generateTurn();
 
   const handleTurnCancel = () => {
     turnCancelledRef.current = true;
@@ -798,12 +848,20 @@ export function StudioPage() {
         }
         return (
           <video
+            key={turnResult.turn_id}
             ref={(element) => {
-              if (element) element.setAttribute('webkit-playsinline', 'true');
+              if (element) {
+                element.setAttribute('webkit-playsinline', 'true');
+                element.setAttribute('controlsList', 'nodownload');
+              }
             }}
             src={withMediaToken(turnResult.video_mp4_url)}
             controls
             playsInline
+            preload="metadata"
+            aria-label={t('studio.turnPlaybackLabel')}
+            controlsList="nodownload"
+            onContextMenu={downloadAllowed ? undefined : (event) => event.preventDefault()}
             className="h-full w-full bg-black object-contain"
           />
         );
@@ -1063,13 +1121,31 @@ export function StudioPage() {
                       type="button"
                       onClick={() => turnFileInputRef.current?.click()}
                       className="btn btn-secondary btn-sm"
-                      disabled={generating}
+                      disabled={generating || recorder.isRecording}
                     >
                       <AudioLines aria-hidden="true" size={14} strokeWidth={1.5} />
                       {t('studio.turnChooseFile')}
                     </button>
+                    <button
+                      type="button"
+                      id="turn-record-button"
+                      onClick={() => void handleMicClick()}
+                      disabled={generating || personasLoading || !selectedPersona || personaBlocked}
+                      className={cn('btn btn-sm', recorder.isRecording ? 'btn-primary is-recording' : 'btn-secondary')}
+                    >
+                      {recorder.isRecording ? (
+                        <Square aria-hidden="true" size={14} strokeWidth={2} />
+                      ) : (
+                        <Mic aria-hidden="true" size={14} strokeWidth={1.6} />
+                      )}
+                      {recorder.isRecording ? t('studio.turnStopRecord') : t('studio.turnRecord')}
+                    </button>
                     <span className="min-w-0 flex-1 truncate text-xs text-fg-tertiary">
-                      {turnFile ? turnFile.name : t('studio.turnFileHint')}
+                      {recorder.isRecording
+                        ? `${t('studio.micRecording')} · ${Math.max(1, Math.round(recorder.elapsedMs / 1000))}s`
+                        : turnFile
+                          ? turnFile.name
+                          : t('studio.turnFileHint')}
                     </span>
                   </div>
 
@@ -1097,13 +1173,18 @@ export function StudioPage() {
                     <button
                       type="button"
                       onClick={() => void handleTurnGenerate()}
-                      disabled={!selectedPersona || !turnFile || personaBlocked}
+                      disabled={!selectedPersona || !turnFile || personaBlocked || recorder.isRecording}
                       className="btn btn-primary mt-4 w-full sm:w-auto"
                     >
                       {t('studio.turnGenerate')}
                     </button>
                   )}
 
+                  {recorder.isRecording ? (
+                    <p className="mt-3 text-xs leading-relaxed text-fg-secondary" aria-live="polite">
+                      {t('studio.micRecording')} · {Math.max(1, Math.round(recorder.elapsedMs / 1000))}s
+                    </p>
+                  ) : null}
                   {turnError ? <Alert variant="error" className="mt-3">{turnError}</Alert> : null}
                   {turnNotice ? <Alert variant="success" className="mt-3">{turnNotice}</Alert> : null}
 
@@ -1115,22 +1196,30 @@ export function StudioPage() {
                   ) : null}
 
                   {turnResult ? (
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      {downloadAllowed && !turnResult.video_mp4_url.startsWith('mock://') ? (
-                        <a
-                          href={withMediaToken(turnResult.video_mp4_url)}
-                          download
-                          className="btn btn-secondary btn-sm"
-                        >
-                          <Download aria-hidden="true" size={14} strokeWidth={1.5} />
-                          {t('studio.downloadVideo')}
-                        </a>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-fg-tertiary">
-                          <Lock aria-hidden="true" size={13} strokeWidth={1.5} />
-                          {t('studio.downloadDisabledNote')}
+                    <div className="mt-3 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="chip chip-neutral">{t('common.aiGenerated')}</span>
+                        <span className="text-xs leading-relaxed text-fg-tertiary">
+                          {turnResult.non_commercial_notice || t('studio.nonCommercialFull')}
                         </span>
-                      )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {downloadAllowed && !turnResult.video_mp4_url.startsWith('mock://') ? (
+                          <a
+                            href={withMediaToken(turnResult.video_mp4_url)}
+                            download
+                            className="btn btn-secondary btn-sm"
+                          >
+                            <Download aria-hidden="true" size={14} strokeWidth={1.5} />
+                            {t('studio.downloadVideo')}
+                          </a>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-fg-tertiary">
+                            <Lock aria-hidden="true" size={13} strokeWidth={1.5} />
+                            {t('studio.downloadDisabledNote')}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   ) : null}
 

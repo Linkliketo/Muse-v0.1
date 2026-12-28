@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom';
+import { GitBranch, Mail, Phone } from 'lucide-react';
 import { useI18n } from '../../lib/i18n/I18nContext';
 import { useTheme } from '../../lib/theme/ThemeContext';
 import { LanguageButton, ThemeButton } from '../AppearanceControls';
+import { FOOTER_CONTACTS } from '../../lib/constants/contacts';
 
 export function SiteFooter() {
   const { t, locale } = useI18n();
@@ -11,6 +13,33 @@ export function SiteFooter() {
         <div className="space-y-4">
           <p className="font-serif text-2xl leading-snug text-fg md:text-3xl">{t('home.footerSlogan')}</p>
           <p className="max-w-md text-sm leading-relaxed text-fg-secondary">{t('home.footerDesc')}</p>
+          <div className="space-y-1">
+            <p className="text-xs font-medium uppercase tracking-[0.14em] text-fg-tertiary">{t('home.footerContact')}</p>
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
+              {FOOTER_CONTACTS.map((item) => {
+                const Icon = item.id === 'email' ? Mail : item.id === 'phone' ? Phone : GitBranch;
+                const label =
+                  item.id === 'email'
+                    ? t('home.footerContactEmail')
+                    : item.id === 'phone'
+                      ? t('home.footerContactPhone')
+                      : t('home.footerContactGithub');
+                const external = item.id === 'github';
+                return (
+                  <a
+                    key={item.id}
+                    href={item.href}
+                    {...(external ? { target: '_blank', rel: 'noreferrer noopener' } : {})}
+                    aria-label={`${label} ${item.label}`}
+                    className="inline-flex min-h-11 max-w-full items-center gap-2 text-sm text-fg-secondary transition-colors hover:text-fg"
+                  >
+                    <Icon aria-hidden="true" size={15} strokeWidth={1.5} className="shrink-0" />
+                    <span className="break-all">{item.label}</span>
+                  </a>
+                );
+              })}
+            </div>
+          </div>
           <p className="font-serif text-sm italic text-fg-tertiary">{t('home.sloganEn')}</p>
         </div>
 

@@ -1,34 +1,72 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, RefreshCw, Ticket, UserRound } from 'lucide-react';
+import { KeyRound, Plus, RefreshCw, Ticket, UserRound } from 'lucide-react';
 import { Alert } from '../components/ui/Alert';
 import { Spinner } from '../components/ui/Spinner';
 import { AccessChip, StatusChip } from '../components/ModelBadges';
 import { api, USE_MOCK } from '../lib/api/endpoints';
 import { errorText } from '../lib/api/errorText';
-import type { AccountSummary, EntitlementSummary } from '../lib/api/types';
+import type { AccountPassGrant, AccountSummary, EntitlementSummary, PassApplication } from '../lib/api/types';
 import { SERIES, isSeriesSlug } from '../lib/constants/series';
 import { localizedModelName } from '../lib/models';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { userDisplayName, userInitial } from '../lib/auth/display';
+import { createIdempotencyKey } from '../lib/pass';
+import { grantStatusClass, grantStatusKey } from '../lib/passApplications';
+import { ApplicationCard } from './ApplyPassPage';
 
 export function AccountPage() {
   const { t, locale, formatDate } = useI18n();
   const [summary, setSummary] = useState<AccountSummary | null>(null);
+  const [grants, setGrants] = useState<AccountPassGrant[]>([]);
+  const [applications, setApplications] = useState<PassApplication[]>([]);
+  const [applicationsError, setApplicationsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [grantNotice, setGrantNotice] = useState<string | null>(null);
+  const [grantError, setGrantError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setApplicationsError(null);
     try {
-      setSummary(await api.account.summary());
+      const summaryData = await api.account.summary();
+      setSummary(summaryData);
+      setGrants(summaryData.granted_passes ?? []);
     } catch (err) {
       setError(errorText(err, t));
-    } finally {
       setLoading(false);
+      return;
     }
+    const [grantsResult, appsResult] = await Promise.allSettled([api.account.passGrants(), api.passApplications.mine()]);
+    if (grantsResult.status === 'fulfilled') {
+      setGrants(grantsResult.value);
+    }
+    if (appsResult.status === 'fulfilled') {
+      setApplications(appsResult.value);
+    } else {
+      setApplicationsError(errorText(appsResult.reason, t) || t('account.applicationsLoadFailed'));
+    }
+    setLoading(false);
   }, [t]);
+
+  const handleActivateGrant = async (grant: AccountPassGrant) => {
+    if (!grant.pass_plain) return;
+    setActivatingId(grant.id);
+    setGrantNotice(null);
+    setGrantError(null);
+    try {
+      await api.passes.redeem(grant.pass_plain, createIdempotencyKey());
+      setGrantNotice(t('account.grantedActivated'));
+      await load();
+    } catch (err) {
+      setGrantError(errorText(err, t));
+    } finally {
+      setActivatingId(null);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -105,13 +143,41 @@ export function AccountPage() {
         {USE_MOCK ? <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('account.mockHint')}</p> : null}
       </section>
 
+      {/* Granted passes (M5) */}
+      <section className="mt-8">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-medium text-fg">{t('account.grantedTitle')}</h2>
+          <span className="text-xs text-fg-tertiary">{grants.length}</span>
+        </div>
+        {grantNotice ? <Alert variant="success" className="mb-4">{grantNotice}</Alert> : null}
+        {grantError ? <Alert variant="error" className="mb-4">{grantError}</Alert> : null}
+        {grants.length === 0 ? (
+          <div className="card-hairline rounded-[20px] p-5 text-sm text-fg-secondary">{t('account.grantedEmpty')}</div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {grants.map((grant) => (
+              <GrantCard
+                key={grant.id}
+                grant={grant}
+                formatDate={formatDate}
+                activating={activatingId === grant.id}
+                onActivate={() => void handleActivateGrant(grant)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Entitlements */}
       <section className="mt-8">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-medium text-fg">{t('account.entitlements')}</h2>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Link to="/muse" className="btn btn-ghost btn-sm hidden sm:inline-flex">
               {t('nav.studio')}
+            </Link>
+            <Link to="/apply-pass" className="btn btn-ghost btn-sm">
+              {t('account.applyPass')}
             </Link>
             <Link to="/redeem" className="btn btn-secondary btn-sm">
               <Plus aria-hidden="true" size={14} strokeWidth={1.5} />
@@ -137,7 +203,27 @@ export function AccountPage() {
         )}
       </section>
 
-      <div className="mt-6 grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
+      {/* My pass applications (M5) */}
+      <section className="mt-8">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-medium text-fg">{t('account.applicationsTitle')}</h2>
+          <Link to="/apply-pass" className="btn btn-secondary btn-sm">
+            {t('account.applyPass')}
+          </Link>
+        </div>
+        {applicationsError ? <Alert variant="error" className="mb-4">{applicationsError}</Alert> : null}
+        {applications.length === 0 ? (
+          <div className="card-hairline rounded-[20px] p-5 text-sm text-fg-secondary">{t('account.applicationsEmpty')}</div>
+        ) : (
+          <div className="grid gap-4">
+            {applications.map((item) => (
+              <ApplicationCard key={item.id} item={item} formatDate={formatDate} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <div className="mt-8 grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
         {/* Today usage */}
         <section className="card-hairline rounded-[20px] p-5">
           <h2 className="text-lg font-medium text-fg">{t('account.usage')}</h2>
@@ -180,6 +266,80 @@ export function AccountPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+function GrantCard({
+  grant,
+  formatDate,
+  activating,
+  onActivate,
+}: {
+  grant: AccountPassGrant;
+  formatDate: (value: string | number | Date) => string;
+  activating: boolean;
+  onActivate: () => void;
+}) {
+  const { t } = useI18n();
+  const statusLabel = t(grantStatusKey(grant.status));
+  const isAccountUnclaimed = grant.delivery_mode === 'account' && grant.status === 'unclaimed' && !!grant.pass_plain;
+  return (
+    <article className="card-hairline rounded-[20px] p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`chip ${grant.delivery_mode === 'email' ? 'chip-tint-pink' : 'chip-tint-blue'}`}>
+          {grant.delivery_mode === 'email' ? t('account.grantedEmailMode') : t('account.grantedAccountMode')}
+        </span>
+        <span className={`chip ${grantStatusClass(grant.status)}`}>{statusLabel}</span>
+      </div>
+
+      <p className="mt-3 font-mono text-sm text-fg">{grant.masked_pass}</p>
+
+      {isAccountUnclaimed ? (
+        <div className="soft-flat mt-3 rounded-2xl p-3">
+          <p className="text-xs text-fg-tertiary">{t('account.grantedPlainLabel')}</p>
+          <p className="mt-1 break-all font-mono text-base font-medium tracking-[0.04em] text-fg">{grant.pass_plain}</p>
+          <button type="button" onClick={onActivate} disabled={activating} className="btn btn-primary mt-3 min-h-11 w-full text-sm sm:w-auto">
+            {activating ? (
+              <>
+                <Spinner />
+                {t('account.grantedActivating')}
+              </>
+            ) : (
+              <>
+                <KeyRound aria-hidden="true" size={15} strokeWidth={1.5} />
+                {t('account.grantedActivate')}
+              </>
+            )}
+          </button>
+        </div>
+      ) : null}
+
+      {grant.delivery_mode === 'email' ? (
+        <div className="mt-3 space-y-1 text-xs text-fg-secondary">
+          <p className="break-all font-medium text-fg">{t('account.grantedSentTo', { email: grant.contact_email })}</p>
+          <p>{t('account.grantedPlainHidden')}</p>
+        </div>
+      ) : null}
+
+      <dl className="mt-3 space-y-1.5 text-xs text-fg-secondary">
+        <div className="flex justify-between gap-4">
+          <dt className="text-fg-tertiary">{t('account.grantedCreatedAt')}</dt>
+          <dd>{formatDate(grant.created_at)}</dd>
+        </div>
+        {grant.emailed_at ? (
+          <div className="flex justify-between gap-4">
+            <dt className="text-fg-tertiary">{t('account.grantedEmailedAt')}</dt>
+            <dd>{formatDate(grant.emailed_at)}</dd>
+          </div>
+        ) : null}
+        {grant.claimed_at ? (
+          <div className="flex justify-between gap-4">
+            <dt className="text-fg-tertiary">{t('account.grantedClaimedAt')}</dt>
+            <dd>{formatDate(grant.claimed_at)}</dd>
+          </div>
+        ) : null}
+      </dl>
+    </article>
   );
 }
 

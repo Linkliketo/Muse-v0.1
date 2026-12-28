@@ -29,7 +29,7 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(searchParams.get('reset') === '1' ? t('auth.resetSuccess') : null);
 
   if (isAuthenticated) return <Navigate to={redirect} replace />;
 
@@ -96,13 +96,12 @@ export function LoginPage() {
             <label htmlFor="login-password" className="field-label">
               {t('auth.password')}
             </label>
-            <button
-              type="button"
-              onClick={() => setNotice(t('auth.forgotUnavailable'))}
-              className="mb-1 text-xs text-fg-tertiary underline-offset-2 hover:underline"
+            <Link
+              to="/forgot-password"
+              className="mb-1 inline-flex min-h-8 items-center text-xs text-fg-tertiary underline-offset-2 hover:underline"
             >
               {t('auth.forgotPassword')}
-            </button>
+            </Link>
           </div>
           <div className="relative">
             <input

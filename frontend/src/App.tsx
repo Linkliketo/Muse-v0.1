@@ -7,6 +7,7 @@ import { HomePage } from './pages/HomePage';
 import { SeriesPage } from './pages/SeriesPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { RedeemPage } from './pages/RedeemPage';
 import { AccountPage } from './pages/AccountPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -15,6 +16,8 @@ import { VoiceConsentPage } from './pages/VoiceConsentPage';
 import { StudioPage } from './pages/StudioPage';
 import { AdminModelsPage } from './pages/AdminModelsPage';
 import { AdminPassesPage } from './pages/AdminPassesPage';
+import { ApplyPassPage } from './pages/ApplyPassPage';
+import { AdminPassApplicationsPage } from './pages/AdminPassApplicationsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 function ScrollManager() {
@@ -59,6 +62,7 @@ export default function App() {
           <Route path="/models/:series" element={<SeriesPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route
             path="/muse"
             element={
@@ -88,6 +92,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <RedeemPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/apply-pass"
+            element={
+              <ProtectedRoute>
+                <ApplyPassPage />
               </ProtectedRoute>
             }
           />
@@ -122,6 +134,14 @@ export default function App() {
             element={
               <ProtectedRoute requireAdmin>
                 <AdminPassesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/pass-applications"
+            element={
+              <ProtectedRoute requireAdmin>
+                <AdminPassApplicationsPage />
               </ProtectedRoute>
             }
           />

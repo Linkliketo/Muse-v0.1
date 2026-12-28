@@ -1,5 +1,6 @@
 import { ApiError } from '../api/errors';
 import type {
+  AccountPassGrant,
   AccountSummary,
   AdminModel,
   AdminModelPatch,
@@ -9,15 +10,28 @@ import type {
   AuthUser,
   CreatePersonaInput,
   CreateSessionRequest,
+  EmailCodePurpose,
+  EmailCodeRequest,
+  EmailCodeSentResponse,
   EntitlementSummary,
   LoginRequest,
   ModelVersion,
   PassApplicableModel,
+  PassApplication,
+  PassApplicationAdmin,
+  PassApplicationApproveRequest,
+  PassApplicationCreateRequest,
+  PassApplicationRejectRequest,
+  PassApplicationStatus,
   PassBatch,
   PassBatchCreateRequest,
+  PassGrant,
   PassListItem,
   PassListResponse,
   PassPreview,
+  PasswordResetConfirmRequest,
+  PasswordResetRequest,
+  PasswordResetResult,
   PersonaProfile,
   RedeemResult,
   RegisterRequest,
@@ -63,6 +77,10 @@ function loadState(): MockState {
       idempotency: parsed.idempotency ?? {},
       passBatches: parsed.passBatches ?? base.passBatches,
       passes: parsed.passes ?? base.passes,
+      passPlains: parsed.passPlains ?? base.passPlains,
+      passApplications: parsed.passApplications ?? base.passApplications,
+      passGrants: parsed.passGrants ?? base.passGrants,
+      emailCodes: parsed.emailCodes ?? {},
       sessions: parsed.sessions ?? [],
       subscriptions: parsed.subscriptions ?? [],
     };
@@ -175,6 +193,35 @@ function tokenFor(user: MockUserRecord): AuthResponse {
   return { ...tokenPairFor(user), user: toAuthUser(user) };
 }
 
+async function issueEmailCode(purpose: EmailCodePurpose, rawEmail: string): Promise<EmailCodeSentResponse> {
+  await delay(240);
+  const state = loadState();
+  const email = rawEmail.trim().toLowerCase();
+  assertEmailFormat(email);
+  if (purpose !== 'register' && purpose !== 'password_reset') {
+    validationError(isZh() ? '验证码用途不合法。' : 'Invalid verification code purpose.');
+  }
+  const key = emailCodeKey(purpose, email);
+  const now = Date.now();
+  const existing = state.emailCodes[key];
+  if (existing && now - existing.last_sent_at < 60_000) {
+    throw new ApiError(429, 'AUTH_RATE_LIMITED', isZh() ? '验证码发送过于频繁，请稍后再试。' : 'Too many code requests. Please try again later.');
+  }
+  // Anti-enumeration: password reset always returns the same response; only existing accounts get a stored code.
+  if (purpose === 'password_reset' && !state.users.some((user) => user.email.toLowerCase() === email)) {
+    return { is_sent: true, expires_in_seconds: 600 };
+  }
+  state.emailCodes[key] = {
+    code: '1234',
+    purpose,
+    expires_at: now + 600_000,
+    attempts: 0,
+    last_sent_at: now,
+  };
+  saveState(state);
+  return { is_sent: true, expires_in_seconds: 600 };
+}
+
 const fileUrlMap = new Map<string, string>();
 
 function retainUrl(key: string, file: Blob): string | undefined {
@@ -225,9 +272,95 @@ function normalizePass(passPlain: string): string {
   return passPlain.trim().toUpperCase();
 }
 
-function findPass(passPlain: string): MockPassDefinition | undefined {
+function resolvePass(state: MockState, passPlain: string): MockPassDefinition | undefined {
   const normalized = normalizePass(passPlain);
-  return MOCK_PASSES.find((item) => item.pass_plain.toUpperCase() === normalized);
+  const known = MOCK_PASSES.find((item) => item.pass_plain.toUpperCase() === normalized);
+  if (known) return known;
+  const entry = Object.entries(state.passPlains).find(([, plain]) => normalizePass(plain) === normalized);
+  if (!entry) return undefined;
+  const [passId, plain] = entry;
+  const item = state.passes.find((pass) => pass.id === passId);
+  if (!item) return undefined;
+  const batch = state.passBatches.find((candidate) => candidate.id === item.batch_id);
+  return {
+    pass_plain: plain,
+    ticket_type: item.ticket_type,
+    scope_type: item.scope_type,
+    allowed_targets: [...item.allowed_targets],
+    duration_hours: item.duration_hours,
+    is_unlimited_quota: item.is_unlimited_quota,
+    max_concurrency: item.max_concurrency,
+    quota_config: batch?.quota_config
+      ? { ...batch.quota_config }
+      : item.is_unlimited_quota
+        ? null
+        : { daily_turns: 20, daily_video_seconds: 120, max_concurrency: item.max_concurrency },
+  };
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const APPLICATION_IDENTITY_TYPES = ['student', 'teacher', 'researcher', 'other'] as const;
+const APPLICATION_STATUSES: PassApplicationStatus[] = ['pending', 'approved', 'rejected'];
+
+function validationError(message: string): never {
+  throw new ApiError(422, 'VALIDATION_ERROR', message);
+}
+
+function assertEmailFormat(email: string): void {
+  if (!EMAIL_PATTERN.test(email) || email.length > 254) {
+    validationError(isZh() ? '请输入有效的邮箱地址。' : 'Please enter a valid email address.');
+  }
+}
+
+function emailCodeKey(purpose: EmailCodePurpose, email: string): string {
+  return `${purpose}:${email.trim().toLowerCase()}`;
+}
+
+function assertEmailCode(state: MockState, purpose: EmailCodePurpose, email: string, code: string): void {
+  const key = emailCodeKey(purpose, email);
+  const record = state.emailCodes[key];
+  if (!record) {
+    throw new ApiError(400, 'AUTH_CODE_INVALID', isZh() ? '验证码不正确，请重新输入。' : 'The verification code is incorrect.');
+  }
+  if (record.expires_at <= Date.now()) {
+    delete state.emailCodes[key];
+    saveState(state);
+    throw new ApiError(400, 'AUTH_CODE_EXPIRED', isZh() ? '验证码已过期，请重新发送。' : 'The verification code has expired.');
+  }
+  if (record.attempts >= 5 || record.code !== code.trim()) {
+    record.attempts += 1;
+    saveState(state);
+    throw new ApiError(400, 'AUTH_CODE_INVALID', isZh() ? '验证码不正确，请重新输入。' : 'The verification code is incorrect.');
+  }
+}
+
+function toPassApplication(record: PassApplicationAdmin): PassApplication {
+  return {
+    id: record.id,
+    user_id: record.user_id,
+    contact_email: record.contact_email,
+    real_name: record.real_name,
+    organization: record.organization,
+    department: record.department,
+    identity_type: record.identity_type,
+    education_info: record.education_info,
+    reason: record.reason,
+    requested_series: [...record.requested_series],
+    status: record.status,
+    review_note: record.review_note,
+    delivery_mode: record.delivery_mode,
+    reviewed_at: record.reviewed_at,
+    created_at: record.created_at,
+    updated_at: record.updated_at,
+  };
+}
+
+function toAccountGrant(state: MockState, grant: MockState['passGrants'][number]): AccountPassGrant {
+  const passPlain =
+    grant.delivery_mode === 'account' && grant.status === 'unclaimed'
+      ? state.passPlains[grant.pass_id] ?? null
+      : null;
+  return { ...grant, pass_plain: passPlain };
 }
 
 function assertPassUsable(state: MockState, userId: string, def: MockPassDefinition): void {
@@ -339,10 +472,19 @@ export const mockApi = {
       return tokenFor(record);
     },
 
+    async sendEmailCode(input: EmailCodeRequest): Promise<EmailCodeSentResponse> {
+      return issueEmailCode(input.purpose, input.email);
+    },
+
     async register(input: RegisterRequest): Promise<AuthResponse> {
       await delay(320);
       const state = loadState();
       const email = input.email.trim().toLowerCase();
+      assertEmailFormat(email);
+      if (!/^\d{4}$/.test(input.email_code ?? '')) {
+        throw new ApiError(400, 'AUTH_CODE_INVALID', isZh() ? '验证码不正确，请重新输入。' : 'The verification code is incorrect.');
+      }
+      assertEmailCode(state, 'register', email, input.email_code);
       if (state.users.some((item) => item.email.toLowerCase() === email)) {
         throw new ApiError(409, 'AUTH_EMAIL_TAKEN', isZh() ? '该邮箱已注册。' : 'This email is already registered.');
       }
@@ -359,8 +501,32 @@ export const mockApi = {
         password: input.password,
       };
       state.users.push(record);
+      delete state.emailCodes[emailCodeKey('register', email)];
       saveState(state);
       return tokenFor(record);
+    },
+
+    async requestPasswordReset(input: PasswordResetRequest): Promise<EmailCodeSentResponse> {
+      return issueEmailCode('password_reset', input.email);
+    },
+
+    async confirmPasswordReset(input: PasswordResetConfirmRequest): Promise<PasswordResetResult> {
+      await delay(320);
+      const state = loadState();
+      const email = input.email.trim().toLowerCase();
+      assertEmailFormat(email);
+      if (!/^\d{4}$/.test(input.code ?? '')) {
+        throw new ApiError(400, 'AUTH_CODE_INVALID', isZh() ? '验证码不正确，请重新输入。' : 'The verification code is incorrect.');
+      }
+      const user = state.users.find((item) => item.email.toLowerCase() === email);
+      if (!user) {
+        throw new ApiError(400, 'AUTH_CODE_INVALID', isZh() ? '验证码不正确，请重新输入。' : 'The verification code is incorrect.');
+      }
+      assertEmailCode(state, 'password_reset', email, input.code);
+      user.password = input.new_password;
+      delete state.emailCodes[emailCodeKey('password_reset', email)];
+      saveState(state);
+      return { is_reset: true };
     },
 
     async me(): Promise<AuthUser> {
@@ -641,7 +807,7 @@ export const mockApi = {
       await delay(280);
       const state = loadState();
       const { user } = requireUser(state);
-      const def = findPass(passPlain);
+      const def = resolvePass(state, passPlain);
       if (!def) throw new ApiError(404, 'PASS_NOT_FOUND', isZh() ? '通行票无效。' : 'Invalid Pass.');
       assertPassUsable(state, user.id, def);
       return {
@@ -664,7 +830,7 @@ export const mockApi = {
       const existingResult = state.idempotency[idemKey]?.result as RedeemResult | undefined;
       if (existingResult) return { ...existingResult, is_replayed: true };
 
-      const def = findPass(passPlain);
+      const def = resolvePass(state, passPlain);
       if (!def) throw new ApiError(404, 'PASS_NOT_FOUND', isZh() ? '通行票无效。' : 'Invalid Pass.');
       assertPassUsable(state, user.id, def);
 
@@ -689,10 +855,88 @@ export const mockApi = {
         entitlement_id: entitlement.id,
         redeemed_at: now.toISOString(),
       };
+      // If this plaintext belongs to a tracked pass/grant, mark them claimed/used.
+      const normalized = normalizePass(def.pass_plain);
+      const passEntry = Object.entries(state.passPlains).find(([, plain]) => normalizePass(plain) === normalized);
+      if (passEntry) {
+        const [passId] = passEntry;
+        const passItem = state.passes.find((item) => item.id === passId);
+        if (passItem) {
+          passItem.status = 'used';
+          passItem.activated_count = Math.min(passItem.max_activations, passItem.activated_count + 1);
+        }
+        const grant = state.passGrants.find((item) => item.pass_id === passId && item.status === 'unclaimed');
+        if (grant) {
+          grant.status = 'claimed';
+          grant.claimed_at = now.toISOString();
+        }
+      }
       const result: RedeemResult = { entitlement, is_replayed: false };
       state.idempotency[idemKey] = { result };
       saveState(state);
       return result;
+    },
+  },
+
+  passApplications: {
+    async create(input: PassApplicationCreateRequest): Promise<PassApplication> {
+      await delay(320);
+      const state = loadState();
+      const { user } = requireUser(state);
+      const contactEmail = (input.contact_email ?? '').trim().toLowerCase();
+      assertEmailFormat(contactEmail);
+      const realName = (input.real_name ?? '').trim();
+      const organization = (input.organization ?? '').trim();
+      const department = (input.department ?? '').trim();
+      const educationInfo = (input.education_info ?? '').trim();
+      const reason = (input.reason ?? '').trim();
+      if (!realName || realName.length > 64) validationError(isZh() ? '请填写姓名（1–64 字）。' : 'Enter your full name (1-64 characters).');
+      if (!organization || organization.length > 128) validationError(isZh() ? '请填写学校或单位（1–128 字）。' : 'Enter your school or organization (1-128 characters).');
+      if (!department || department.length > 128) validationError(isZh() ? '请填写院系或部门（1–128 字）。' : 'Enter your department (1-128 characters).');
+      if (!APPLICATION_IDENTITY_TYPES.includes(input.identity_type)) validationError(isZh() ? '身份类型不合法。' : 'Invalid identity type.');
+      if (!educationInfo || educationInfo.length > 1000) validationError(isZh() ? '请填写教育资格说明（1–1000 字）。' : 'Enter your education qualification (1-1000 characters).');
+      if (!reason || reason.length > 1000) validationError(isZh() ? '请填写申请说明（1–1000 字）。' : 'Enter the reason for applying (1-1000 characters).');
+      const requested = input.requested_series ?? [];
+      if (!Array.isArray(requested) || requested.length > 5 || requested.some((slug) => typeof slug !== 'string' || !isSeriesSlug(slug))) {
+        validationError(isZh() ? '意向系列不合法。' : 'Invalid requested series.');
+      }
+      if (state.passApplications.some((item) => item.user_id === user.id && item.status === 'pending')) {
+        throw new ApiError(409, 'PASS_APPLICATION_PENDING', isZh() ? '你已有一条审核中的申请，请等待审核结果。' : 'You already have a pending application.');
+      }
+      const now = new Date().toISOString();
+      const record: PassApplicationAdmin = {
+        id: uid(),
+        user_id: user.id,
+        user_email: user.email,
+        user_nickname: user.nickname,
+        contact_email: contactEmail,
+        real_name: realName,
+        organization,
+        department,
+        identity_type: input.identity_type,
+        education_info: educationInfo,
+        reason,
+        requested_series: [...new Set(requested)],
+        status: 'pending',
+        review_note: null,
+        delivery_mode: null,
+        reviewed_at: null,
+        created_at: now,
+        updated_at: now,
+      };
+      state.passApplications.push(record);
+      saveState(state);
+      return toPassApplication(record);
+    },
+
+    async mine(): Promise<PassApplication[]> {
+      await delay(200);
+      const state = loadState();
+      const { user } = requireUser(state);
+      return state.passApplications
+        .filter((item) => item.user_id === user.id)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map(toPassApplication);
     },
   },
 
@@ -717,6 +961,10 @@ export const mockApi = {
           .filter(publicStatusVisible)
           .map((model) => toModelSummary(model, state)),
       );
+      const granted_passes = state.passGrants
+        .filter((item) => item.user_id === user.id)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map((item) => toAccountGrant(state, item));
       return {
         user: toAuthUser(user),
         role: user.role,
@@ -727,7 +975,18 @@ export const mockApi = {
           video_seconds_used: hasUnlimited ? 42 : entitlements.length > 0 ? 42 : 0,
         },
         models,
+        granted_passes,
       };
+    },
+
+    async passGrants(): Promise<AccountPassGrant[]> {
+      await delay(200);
+      const state = loadState();
+      const { user } = requireUser(state);
+      return state.passGrants
+        .filter((item) => item.user_id === user.id)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map((item) => toAccountGrant(state, item));
     },
   },
 
@@ -824,6 +1083,7 @@ export const mockApi = {
         const plain = generatePassPlain();
         const id = uid();
         const masked = maskPassCode(plain);
+        state.passPlains[id] = plain;
         generated.push({
           id,
           pass_plain: plain,
@@ -852,6 +1112,94 @@ export const mockApi = {
       state.passes.push(...listItems);
       saveState(state);
       return { batch, passes: generated };
+    },
+
+    async listPassApplications(status?: PassApplicationStatus): Promise<PassApplicationAdmin[]> {
+      await delay(220);
+      const state = loadState();
+      requireAdmin(state);
+      if (status !== undefined && !APPLICATION_STATUSES.includes(status)) {
+        validationError(isZh() ? '申请状态不合法。' : 'Invalid application status.');
+      }
+      return state.passApplications
+        .filter((item) => !status || item.status === status)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map((item) => ({ ...item, requested_series: [...item.requested_series] }));
+    },
+
+    async approvePassApplication(id: string, input: PassApplicationApproveRequest): Promise<PassGrant> {
+      await delay(340);
+      const state = loadState();
+      requireAdmin(state);
+      const application = state.passApplications.find((item) => item.id === id);
+      if (!application) throw new ApiError(404, 'RESOURCE_NOT_FOUND', isZh() ? '申请不存在。' : 'Application not found.');
+      if (application.status !== 'pending') {
+        throw new ApiError(409, 'PASS_APPLICATION_NOT_PENDING', isZh() ? '该申请已不在待审核状态。' : 'This application is no longer pending.');
+      }
+      const pass = state.passes.find((item) => item.id === input.pass_id);
+      if (!pass) throw new ApiError(404, 'PASS_NOT_FOUND', isZh() ? '通行票不存在。' : 'Pass not found.');
+      const deadlinePassed = pass.redeem_deadline_at ? new Date(pass.redeem_deadline_at).getTime() <= Date.now() : false;
+      const alreadyGranted = state.passGrants.some((item) => item.pass_id === pass.id);
+      if (pass.status !== 'unused' || deadlinePassed || alreadyGranted) {
+        throw new ApiError(409, 'PASS_GRANT_UNAVAILABLE', isZh() ? '所选通行票不可用或已被发放。' : 'The selected Pass is unavailable or already granted.');
+      }
+      if (input.delivery_mode !== 'email' && input.delivery_mode !== 'account') {
+        validationError(isZh() ? '发放方式不合法。' : 'Invalid delivery mode.');
+      }
+      const note = input.note ? input.note.trim() : null;
+      if (note && note.length > 500) {
+        validationError(isZh() ? '审核备注不能超过 500 字。' : 'Review note must be at most 500 characters.');
+      }
+      if (!state.passPlains[pass.id]) {
+        const plain = generatePassPlain();
+        state.passPlains[pass.id] = plain;
+        pass.masked_pass = maskPassCode(plain);
+      }
+      const now = new Date().toISOString();
+      const grant: MockState['passGrants'][number] = {
+        id: uid(),
+        application_id: application.id,
+        pass_id: pass.id,
+        user_id: application.user_id,
+        contact_email: application.contact_email,
+        delivery_mode: input.delivery_mode,
+        masked_pass: pass.masked_pass,
+        status: 'unclaimed',
+        emailed_at: input.delivery_mode === 'email' ? now : null,
+        claimed_at: null,
+        created_at: now,
+      };
+      state.passGrants.push(grant);
+      application.status = 'approved';
+      application.review_note = note;
+      application.delivery_mode = input.delivery_mode;
+      application.reviewed_at = now;
+      application.updated_at = now;
+      saveState(state);
+      return { ...grant };
+    },
+
+    async rejectPassApplication(id: string, input: PassApplicationRejectRequest): Promise<PassApplication> {
+      await delay(300);
+      const state = loadState();
+      requireAdmin(state);
+      const application = state.passApplications.find((item) => item.id === id);
+      if (!application) throw new ApiError(404, 'RESOURCE_NOT_FOUND', isZh() ? '申请不存在。' : 'Application not found.');
+      if (application.status !== 'pending') {
+        throw new ApiError(409, 'PASS_APPLICATION_NOT_PENDING', isZh() ? '该申请已不在待审核状态。' : 'This application is no longer pending.');
+      }
+      const reason = (input.reason ?? '').trim();
+      if (!reason || reason.length > 1000) {
+        validationError(isZh() ? '请填写拒绝原因（1–1000 字）。' : 'Enter a rejection reason (1-1000 characters).');
+      }
+      const now = new Date().toISOString();
+      application.status = 'rejected';
+      application.review_note = reason;
+      application.delivery_mode = null;
+      application.reviewed_at = now;
+      application.updated_at = now;
+      saveState(state);
+      return toPassApplication(application);
     },
   },
 };

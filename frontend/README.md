@@ -5,10 +5,12 @@ Sentiluna 模型门户与 Muse 语音直通数字人体验平台的 React 前端
 - M0：工程骨架、主题/i18n、全部 P0 页面与 Mock 流程、WS 帧/消息协议封装（已验收）
 - M1：门户模型列表、登录/注册/401 自动 refresh、角色底档上传与管理、音色授权朗读核验已接通真实 FastAPI 后端；模型服务未接入时工作台明确显示「模型服务待接入 / 高算力服务暂未上线」，不伪造结果
 - M4：契约 v0.2.0 全部页面接通真实 API（通行票预览/激活、个人中心、系列订阅、管理端模型/通行票批次、AI 生成与非商业声明、下载控制）；五系列全部公开可浏览；全站控件采用软质压膜浮雕（Soft-Laminated Emboss）风格，仅「重要信息提示 + 可点按控件」带浮雕，外层容器/卡片/弹窗/分段外框全部平面；移动端按压为平→凸（无凹陷），桌面保留凸→悬停轻抬→按下凹陷；状态/开放/Free/系列标签采用 §7 低饱和淡彩胶囊，仅拒绝/不可用状态使用墨色；清理 AI 腔对举文案；全站页脚署名「CUG刘袁缘课题组」
+- M5：按冻结契约 v0.3.0 完成 4 位邮箱验证码注册（60 秒倒计时）、找回密码、教育资格通行票申请与我的申请、个人中心被发放通行票（账户模式明文 + 去激活、邮箱模式发送状态）、管理端 `/admin/pass-applications` 审核（选择 unused 票 + email/account 发放方式 + 拒绝原因）、全站页脚联系方式（邮箱 `link@cug.edu.cn`、电话 `17857509001`、GitHub `https://github.com/Linkliketo/Muse-v0.1`）
+- M2-03：工作台 `turn_mp4` 保底链路支持麦克风录音/上传 -> `POST /sessions` + `POST /sessions/{id}/turn-mp4` -> 播放带音轨 MP4（原生控件、AI 生成标识、非商业声明、`is_download_allowed` 下载控制）；GPU bridge 不可用时保持「模型服务待接入」提示，不伪造结果
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind CSS 4（CSS-first token）+ React Router 7 + Lucide 线性图标
 - 主要依赖：`clsx`、`tailwind-merge`、`lucide-react`
-- 单元测试：Vitest（API 客户端 refresh 重试、WS 协议帧/消息、PCM 工具、i18n 字典与文案规范、通行票流程/幂等键、管理端鉴权、M4 Mock 契约）
-- 端到端冒烟脚本：`scripts/m0_smoke.py`、`scripts/m4_smoke.py`、`scripts/soft_emboss_screens.py`（Mock）；`scripts/m1_live_smoke.py`、`scripts/m4_live_smoke.py`（真实后端）
+- 单元测试：Vitest（API 客户端 refresh 重试、WS 协议帧/消息、PCM 工具、i18n 字典与文案规范、通行票流程/幂等键、管理端鉴权、M4/M5 Mock 契约、验证码倒计时、页脚联系方式）
+- 端到端冒烟脚本：`scripts/m0_smoke.py`、`scripts/m4_smoke.py`、`scripts/m5_smoke.py`、`scripts/soft_emboss_screens.py`（Mock）；`scripts/m1_live_smoke.py`、`scripts/m4_live_smoke.py`、`scripts/m5_live_smoke.py`（真实后端）；`scripts/m2_turn_smoke.py`（真实前端模式 + 网络拦截验证 turn_mp4 录音/上传/播放/降级）
 
 ## 启动与构建
 
@@ -56,7 +58,7 @@ npm run dev
 - 授权核验录音：`MediaRecorder` 以 `echoCancellation/noiseSuppression/autoGainControl` 采集，提交前在浏览器内解码并转成 16-bit PCM WAV（`lib/media/audioConvert.ts`），兼容真实 ASR 桥。
 - 角色底档参考录音：上传仅接受 WAV / MP3 / OGG；现场录音同样在浏览器内转 WAV 后上传（服务端按魔术字节校验）。
 - 模型服务未接入时：Studio 顶部告警显示「模型服务待接入 / 高算力服务暂未上线」，不会产生 Mock 回复或伪造 MP4；`/sessions` + WS 未就绪时同样不伪造结果。
-- M4 的 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/admin/passes*` 已按冻结契约 v0.2.0 接通真实后端；M2/M3 的 `/sessions/{id}/turn-mp4` 与 `/ws/v1/sessions/{id}` 音画链路尚未接入，工作台会明确显示「模型服务待接入 / 高算力服务暂未上线」或不可用提示，不伪造结果。
+- M4 的 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/admin/passes*` 已按冻结契约 v0.2.0 接通真实后端；M5 新增的 `/auth/email-code`、`/auth/password-reset/request|confirm`（注册必填 `email_code`）、`/pass-applications*`、`/admin/pass-applications*`、`/account/pass-grants` + `AccountSummary.granted_passes` 已按冻结契约 v0.3.0 完成前端类型/API/Mock 与页面，字段与 Muse-back M5 schema 一致；真实 SMTP/stub 验证码 e2e 由 Muse-PR 验证。M2 的 `/sessions/{id}/turn-mp4` 前端录音/上传/播放链路已就绪；GPU bridge 不可用时工作台保持「模型服务待接入 / 高算力服务暂未上线」提示，不伪造结果；实时音画 `/ws/v1/sessions/{id}` 仍在 M3。
 
 ### 测试账号
 
@@ -81,15 +83,18 @@ npm run dev
 | --- | --- | --- | --- |
 | `/` | 门户首页 | 公开 | 已接通真实 `/models`（5 系列 Tab、模型卡 access_type/can_use_now/required_action） |
 | `/models/:series` | 系列详情页 | 公开 | 已接通；`POST /series/{slug}/subscribe` 真实上线通知订阅 |
-| `/login`、`/register` | 登录 / 注册 | 访客 | 已接通；支持站内 `redirect` 安全回跳与 `?pass=` 参数接力 |
+| `/login`、`/register` | 登录 / 注册 | 访客 | 已接通；注册需 4 位邮箱验证码（`/auth/email-code` + 60 秒倒计时）；支持站内 `redirect` 安全回跳与 `?pass=` 参数接力 |
+| `/forgot-password` | 找回密码 | 访客 | 已接通（契约 v0.3.0）：`POST /auth/password-reset/request` 统一提示 → 4 位验证码 + 新密码 → `POST /auth/password-reset/confirm` → 跳登录并提示 |
 | `/muse` | Muse 语音直通工作台 | 登录 | 角色绑定/模型离线提示已接通；`/sessions` 权限闸已接通；AI 生成标识 + 非商业声明 + 下载权限提示；真实音画 M2/M3 |
 | `/muse/personas` | 角色底档管理 | 登录 | 已接通（multipart 上传、预览 media token、删除级联） |
 | `/muse/personas/:id/consent` | 音色授权朗读 | 登录 | 已接通（随机授权句 + 4 位数字等宽高亮 + 有效期倒计时 + 录音转 WAV + 校验结果） |
-| `/redeem` | 通行票兑换 | 登录 | 已接通 v0.2.0：预览确认弹窗 → 幂等激活；文案统一通行票/潮汐票/涌浪票 |
-| `/account` | 个人中心 | 登录 | 已接通 `GET /account/summary`（身份/资格卡/今日用量/模型可用状态） |
+| `/redeem` | 通行票兑换 | 登录 | 已接通 v0.2.0：预览确认弹窗 → 幂等激活；文案统一通行票/潮汐票/涌浪票；页面提供「申请通行票」入口 |
+| `/apply-pass` | 教育资格通行票申请 | 登录 | 已接通 v0.3.0：联系邮箱/姓名/单位/院系/身份/教育资格/申请说明/意向系列多选 → `POST /pass-applications`；提交后展示审核中与 `GET /pass-applications/me` 我的申请（含审核备注） |
+| `/account` | 个人中心 | 登录 | 已接通 `GET /account/summary`（身份/资格卡/今日用量/模型可用状态）+ `granted_passes` / `GET /account/pass-grants`（账户模式未激活明文 + 去激活调 `/passes/redeem`；邮箱模式展示发送状态）+ 我的申请与审核结果 |
 | `/settings`、`/settings/:tab` | 设置中心 | 登录 | 外观/语言/偏好持久化 + 退出登录（与 `/account` 分离） |
 | `/admin`、`/admin/models` | 管理后台模型管理 | `admin` | 已接通 `GET/PATCH /admin/models*`：上下线、access_type、is_guest_allowed、is_download_allowed（保存后刷新列表） |
 | `/admin/passes` | 管理后台通行票管理 | `admin` | 已接通 `GET/POST /admin/passes`、`GET /admin/passes/batches`：潮汐/涌浪批次校验、一次性明文/邀请链接、CSV 下载、脱敏列表 |
+| `/admin/pass-applications` | 管理后台通行票申请审核 | `admin` | 已接通 v0.3.0：`GET /admin/pass-applications?status=`；通过弹窗从 `GET /admin/passes?status=unused` 选票 + `delivery_mode` email/account + 备注 → `approve`；拒绝填原因 → `reject`；非 admin 403 |
 | `*` | 404 | 公开 | — |
 
 ## 目录结构（frontend/）
@@ -104,7 +109,10 @@ frontend/
 │  ├─ m1_live_smoke.py         # 真实后端 M1 联调（注册/门户/底档/refresh/授权 ASR/登录）
 │  ├─ m4_smoke.py              # M4 页面/颜色/文案/管理端/通行票/Mock 联调
 │  ├─ m4_live_smoke.py         # 真实后端 v0.2.0 联调（5 系列/订阅/账户/管理端/通行票闭环）
-│  └─ soft_emboss_screens.py   # M4-06 软质压膜浮雕 + §7 淡彩 + 390×844 浅/深色截图与样式断言
+│  ├─ m5_smoke.py              # M5 Mock 全流程（验证码/找回密码/申请/审核/account 发放/页脚联系方式）
+│  ├─ m5_live_smoke.py         # M5 真实后端 v0.3.0 API 联调（申请/审核/account|email 发放/去激活/拒绝/403）
+│  ├─ m2_turn_smoke.py         # M2-03 turn_mp4 录音->上传->MP4 播放 + AI/非商用/下载控制/离线降级
+│  └─ soft_emboss_screens.py   # M4/M5 软质压膜浮雕 + §7 淡彩 + §8 按压 + 390×844 浅/深色截图与样式断言
 ├─ reports/
 │  ├─ M0-front.md / M1-front.md / M4-front.md
 │  └─ screenshots/             # 本地生成（根 .gitignore 忽略 *.jpg，可脚本复现）
@@ -146,6 +154,28 @@ frontend/
 
 > 契约 v0.2.0（冻结）：已包含 `/passes/preview`、`/passes/redeem`、`/account/summary`、`/series/{slug}/subscribe`、`/admin/models*`、`/admin/passes*`，前端已全部接通真实后端并通过 `m4_live_smoke.py` 回归；M2/M3 音画链路的 `/sessions/{id}/turn-mp4` 与 `/ws/v1/sessions/{id}` 仍待后端接入，前端在真实模式下明确显示不可用，不伪造结果。
 
+## M5 契约 v0.3.0 对齐（冻结）
+
+- 认证：`POST /auth/email-code`（`{email, purpose: register|password_reset}` -> `{is_sent: true, expires_in_seconds: 600}`，4 位码 1000–9999、10 分钟 TTL、60 秒发送间隔）；`POST /auth/register` 必填 `email_code`；`POST /auth/password-reset/request`（`{email}` -> 统一 `EmailCodeSentResponse`）；`POST /auth/password-reset/confirm`（`{email, code, new_password}` -> `{is_reset: true}`）。
+- 申请：`POST /pass-applications`（`{contact_email, real_name, organization, department, identity_type, education_info, reason, requested_series?}` -> 201 `PassApplication`, `status=pending`；重复 pending 409 `PASS_APPLICATION_PENDING`）；`GET /pass-applications/me` -> `{items: PassApplication[]}`。
+- 审核：`GET /admin/pass-applications?status=pending|approved|rejected` -> `{items: PassApplicationAdmin[]}`（含 `user_email/user_nickname`）；`POST /admin/pass-applications/{id}/approve`（`{pass_id, delivery_mode: email|account, note?}` -> `PassGrant`，不含明文）；`POST /admin/pass-applications/{id}/reject`（`{reason}` -> `PassApplication`，`review_note=reason`）。
+- 个人中心：`GET /account/summary.granted_passes` 与 `GET /account/pass-grants` -> `{items: AccountPassGrant[]}`；`pass_plain` 仅 `delivery_mode=account && status=unclaimed` 时非 null；状态 `unclaimed|claimed|expired|revoked`；账户模式去激活调用既有 `POST /passes/redeem`（UUID `Idempotency-Key`）。
+- 新错误码本地化：`AUTH_CODE_INVALID`、`AUTH_CODE_EXPIRED`、`EMAIL_SEND_FAILED`、`PASS_APPLICATION_PENDING`、`PASS_APPLICATION_NOT_PENDING`、`PASS_GRANT_UNAVAILABLE`（zh-CN / en-US 均覆盖；`AUTH_RATE_LIMITED` 复用既有 `errors.rateLimited`）。
+- 安全：前端只调用同源 `/api/v1/auth/email-code` 与 `/api/v1/auth/password-reset/*`；不包含、不读取、不提交任何 SMTP 授权码/密码或服务器密钥。
+
+### M5 冒烟与 390×844 QA
+
+```bash
+# Mock UI 全流程（注册验证码 -> 申请 -> 管理员审核 -> 账户去激活 -> 找回密码 -> 页脚）
+python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/m5_smoke.py
+
+# 真实后端 API 全链路（凭据仅从环境变量读取）
+M5_USER_EMAIL=... M5_USER_PASSWORD=... M5_ADMIN_EMAIL=... M5_ADMIN_PASSWORD=... python scripts/m5_live_smoke.py
+
+# 390×844 浅/深色截图与样式 QA（含 M5 页面与页脚联系方式）
+python <webapp-testing>/scripts/with_server.py --server "npm run dev:mock" --port 5173 -- python scripts/soft_emboss_screens.py
+```
+
 ## 移动端竖屏与可访问性
 
 - 根容器 `100dvh`；Studio 用 `visualViewport` 同步 `--app-height`，软键盘弹起时底栏贴键盘上方。
@@ -169,7 +199,8 @@ frontend/
   - 触屏/窄屏（`(hover: none)`、`(pointer: coarse)` 或 `max-width: 767px` 任一命中，390×844）：可点按控件默认平面 → 点按/选中直接轻微凸起（`140ms`，无位移、无凹陷态）；输入框/文本域保持默认凹陷材质不参与；focus 柔光环保留。
   - 桌面（`@media (hover: hover) and (pointer: fine) and (min-width: 768px)`）：按钮/选项默认凸起 → 悬停轻抬 → 按下平滑转凹陷 → 松开回凸起；未选中 Tab 默认平面、悬停凸起、按下凹陷、选中凸起；输入框默认凹陷 + focus 柔光环；所有 hover 规则均由 `hover:hover + pointer:fine + min-width:768px` 门控。
 - §7 低饱和淡彩胶囊（`chip-green/red/amber/rose/lavender` 等旧语义色已移除，无高饱和纯绿/纯红）：`已上线 · 体验开放` = 淡青 `chip-tint-cyan`；`Free · 免费体验` = 淡黄 `chip-tint-yellow`；通行票/角色授权/生效中等 = 同色系淡彩；系列标签用 PRD 五色马卡龙（Mirror 蓝 / Muse 粉 / Mind 紫 / Sense 青 / World 黄）；淡彩胶囊使用同色系低透明阴影与内高光，浅/深色文字对比度均 ≥ 4.5:1（脚本实测 5.4–8.1:1）。墨色仅用于拒绝/不可用状态（`chip-reject`：已下线、维护中、已用完、已过期、已作废等）；主 CTA 仍为墨白胶囊（浅色墨底白字 / 深色月白底墨字）。首页 Hero 的 Muse 标签使用 `.chip-muse` 柔底 + 次级文字，不再使用深玫红 `chip-rose`。
-- 全站页脚（`SiteFooter`）在「非商业科研预览」声明旁展示署名淡彩胶囊：中文逐字为「CUG刘袁缘课题组」，英文为「CUG Liu Yuanyuan Research Group」；390×844 下可换行、不溢出。
+- 全站页脚（`SiteFooter`）在「非商业科研预览」声明旁展示署名淡彩胶囊：中文逐字为「CUG刘袁缘课题组」，英文为「CUG Liu Yuanyuan Research Group」；并展示联系方式：`mailto:link@cug.edu.cn`、`tel:17857509001`、`https://github.com/Linkliketo/Muse-v0.1`（新标签页 + `rel="noopener"`）；390×844 下纵向/横向可换行、不溢出。
+- M5 新增页面（注册验证码、找回密码、`/apply-pass`、个人中心被发放通行票/申请、`/admin/pass-applications` 审核列表与弹窗）全部沿用 §6/§7/§8：容器/卡片/弹窗平面无浮雕、输入框凹陷+focus 柔光环、按钮/Tab/选项触屏平→凸、状态胶囊淡彩（拒绝/不可用 `chip-reject`）、无边框/无毛玻璃。
 - 清理“不是…是/而是…”AI 腔：`home.demoTitle` 改为「声音直达，表情随声而生」/「Voice straight through, expression follows」；`admin.forbiddenDesc` 改为「仅管理员可访问管理后台」/「Administrator access is required for the admin area.」；单元测试对 zh/en 文案做正则防回归。
 - 通行票相关中文文案不含“码”字：统一「通行票 / 输入通行票 / 潮汐票 / 涌浪票」；列表脱敏字段为「脱敏展示」；英语统一 Pass / Tide Pass / Swell Pass。
 

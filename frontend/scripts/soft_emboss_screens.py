@@ -280,6 +280,25 @@ def assert_mobile_context(page: Page, label: str) -> None:
     check(flags["w"] <= 767, f"[{label}] mobile width <=767: {flags}")
 
 
+def assert_footer_contacts(page: Page, label: str) -> None:
+    footer = page.locator("footer")
+    text = footer.inner_text()
+    check("联系方式" in text, f"[{label}] footer contact heading missing")
+    for href, visible in [
+        ("mailto:link@cug.edu.cn", "link@cug.edu.cn"),
+        ("tel:17857509001", "17857509001"),
+        ("https://github.com/Linkliketo/Muse-v0.1", "https://github.com/Linkliketo/Muse-v0.1"),
+    ]:
+        link = footer.locator(f'a[href="{href}"]')
+        check(link.count() == 1, f"[{label}] footer contact link {href} missing")
+        check(visible in link.first.inner_text(), f"[{label}] footer contact text {visible} missing")
+        fits = link.first.evaluate("el => el.getBoundingClientRect().width <= window.innerWidth - 32")
+        check(fits, f"[{label}] footer contact link overflows narrow viewport: {href}")
+    github = footer.locator('a[href="https://github.com/Linkliketo/Muse-v0.1"]').first
+    check(github.get_attribute("target") == "_blank", f"[{label}] github footer link should open a new tab")
+    check("noopener" in (github.get_attribute("rel") or ""), f"[{label}] github footer link rel noopener")
+
+
 def assert_no_overflow(page: Page, label: str) -> None:
     width = page.evaluate("document.documentElement.scrollWidth")
     inner = page.evaluate("window.innerWidth")
@@ -410,6 +429,7 @@ def main() -> None:
         attribution = mp.locator("footer .chip-tint-pink", has_text="CUG刘袁缘课题组")
         check(attribution.count() >= 1, "footer attribution chip should use pastel pink emboss chip")
         check(attribution.first.evaluate("el => el.getBoundingClientRect().width <= window.innerWidth - 32") if attribution.count() else False, "footer attribution should fit 390px viewport")
+        assert_footer_contacts(mp, "mobile-home-light")
         shot(mp, "m4-emboss-mobile-01-home.jpg")
 
         # Selected tab raised; unselected tabs flat (HomePage series selector).
@@ -455,6 +475,25 @@ def main() -> None:
         assert_no_overflow(mp, "mobile-register")
         assert_emboss(mp, "mobile-register")
         shot(mp, "m4-emboss-mobile-06-register.jpg")
+        mp.locator("#register-email").fill("mobile-code@example.com")
+        mp.get_by_role("button", name="发送验证码").click()
+        mp.wait_for_timeout(500)
+        check("秒后重新发送" in mp.locator("main").inner_text(), "register countdown visible on mobile")
+        check("验证码已发送" in mp.locator("main").inner_text(), "register code sent notice on mobile")
+        assert_emboss(mp, "mobile-register-code-sent")
+        shot(mp, "m5-emboss-mobile-01-register.jpg")
+
+        mp.goto(f"{BASE}/forgot-password", wait_until="networkidle")
+        mp.wait_for_timeout(400)
+        assert_no_overflow(mp, "mobile-forgot")
+        assert_emboss(mp, "mobile-forgot")
+        mp.locator("#forgot-email").fill("demo@sentiluna.dev")
+        mp.get_by_role("button", name="发送验证码").click()
+        mp.wait_for_timeout(500)
+        forgot_text = mp.locator("main").inner_text()
+        check("若邮箱存在" in forgot_text and "密码" in forgot_text, "forgot unified notice + password fields visible")
+        assert_emboss(mp, "mobile-forgot-requested")
+        shot(mp, "m5-emboss-mobile-02-forgot.jpg")
 
         # Mobile logged-in pages (demo user)
         print("[2] Mobile user pages", flush=True)
@@ -501,7 +540,22 @@ def main() -> None:
         mp.wait_for_timeout(650)
         assert_no_overflow(mp, "mobile-account")
         assert_emboss(mp, "mobile-account")
+        account_text = mp.locator("main").inner_text()
+        check("被发放的通行票" in account_text, "mobile account shows granted passes")
+        check("SL-MUSE-GRNT-2XQ8-GRN7" in account_text, "mobile account shows account-mode plaintext")
+        check("邮箱发放" in account_text and "已发送至 demo@sentiluna.dev" in account_text, "mobile account shows email-mode grant")
+        check("我的通行票申请" in account_text and "已通过" in account_text and "已拒绝" in account_text, "mobile account shows application statuses")
         shot(mp, "m4-emboss-mobile-13-account.jpg")
+        shot(mp, "m5-emboss-mobile-04-account.jpg")
+
+        mp.goto(f"{BASE}/apply-pass", wait_until="networkidle")
+        mp.wait_for_timeout(500)
+        assert_no_overflow(mp, "mobile-apply-pass")
+        assert_emboss(mp, "mobile-apply-pass")
+        apply_text = mp.locator("main").inner_text()
+        check("申请通行票" in apply_text and "我的申请" in apply_text, "mobile apply page rendered")
+        check(mp.locator("#apply-contact-email").input_value() == "demo@sentiluna.dev", "apply contact email prefilled")
+        shot(mp, "m5-emboss-mobile-03-apply-pass.jpg")
 
         mp.goto(f"{BASE}/settings", wait_until="networkidle")
         mp.wait_for_timeout(450)
@@ -554,6 +608,21 @@ def main() -> None:
         ap.wait_for_timeout(350)
         assert_emboss(ap, "mobile-admin-pass-modal")
         shot(ap, "m4-emboss-mobile-17-admin-pass-modal.jpg", full_page=False)
+        ap.keyboard.press("Escape")
+        ap.wait_for_timeout(250)
+
+        ap.goto(f"{BASE}/admin/pass-applications", wait_until="networkidle")
+        ap.wait_for_selector("text=通行票申请审核", timeout=8000)
+        ap.wait_for_timeout(600)
+        assert_no_overflow(ap, "mobile-admin-applications")
+        assert_emboss(ap, "mobile-admin-applications")
+        check("张同学" in ap.locator("main").inner_text(), "admin applications pending list shows seed applicant")
+        shot(ap, "m5-emboss-mobile-05-admin-applications.jpg")
+        ap.locator("article", has_text="张同学").get_by_role("button", name="通过并发放").click()
+        ap.wait_for_selector("h2:has-text('通过申请并发放通行票')", timeout=4000)
+        ap.wait_for_timeout(500)
+        assert_emboss(ap, "mobile-admin-approve-modal")
+        shot(ap, "m5-emboss-mobile-06-admin-approve-modal.jpg", full_page=False)
         admin_ctx.close()
 
         # Dark theme 390x844 pass (pastel tint chips must adapt; light text on low-saturation dark tints).
@@ -571,6 +640,7 @@ def main() -> None:
         assert_pastel(dk, "dark-home", dark=True)
         dk_footer_text = dk.locator("footer").inner_text()
         check("CUG刘袁缘课题组" in dk_footer_text, "dark zh footer must contain exact attribution CUG刘袁缘课题组")
+        assert_footer_contacts(dk, "mobile-home-dark")
         shot(dk, "m4-emboss-mobile-18-home-dark.jpg")
 
         # Dark touch press stays flat -> raised (no inset).
@@ -578,13 +648,37 @@ def main() -> None:
         press_mobile_and_check(dk, dk.locator("main .btn.btn-secondary").first, "dark-mobile-btn")
         unblock_clicks(dk)
 
+        dk.goto(f"{BASE}/register", wait_until="networkidle")
+        dk.wait_for_timeout(400)
+        assert_no_overflow(dk, "dark-register")
+        assert_emboss(dk, "dark-register")
+        shot(dk, "m5-emboss-mobile-11-register-dark.jpg")
+
+        dk.goto(f"{BASE}/forgot-password", wait_until="networkidle")
+        dk.wait_for_timeout(400)
+        assert_no_overflow(dk, "dark-forgot")
+        assert_emboss(dk, "dark-forgot")
+        dk.locator("#forgot-email").fill("demo@sentiluna.dev")
+        dk.get_by_role("button", name="发送验证码").click()
+        dk.wait_for_timeout(500)
+        assert_emboss(dk, "dark-forgot-requested")
+        shot(dk, "m5-emboss-mobile-12-forgot-dark.jpg")
+
         login_demo(dk, 0)
         dk.goto(f"{BASE}/account", wait_until="networkidle")
         dk.wait_for_timeout(650)
         assert_no_overflow(dk, "dark-account")
         assert_emboss(dk, "dark-account")
         assert_pastel(dk, "dark-account", dark=True)
+        check("被发放的通行票" in dk.locator("main").inner_text(), "dark account shows granted passes")
         shot(dk, "m4-emboss-mobile-19-account-dark.jpg")
+        shot(dk, "m5-emboss-mobile-13-account-dark.jpg")
+
+        dk.goto(f"{BASE}/apply-pass", wait_until="networkidle")
+        dk.wait_for_timeout(500)
+        assert_no_overflow(dk, "dark-apply-pass")
+        assert_emboss(dk, "dark-apply-pass")
+        shot(dk, "m5-emboss-mobile-14-apply-dark.jpg")
 
         dk.goto(f"{BASE}/redeem", wait_until="networkidle")
         dk.wait_for_timeout(450)
@@ -619,6 +713,12 @@ def main() -> None:
         assert_emboss(da, "dark-admin-passes")
         assert_pastel(da, "dark-admin-passes", dark=True)
         shot(da, "m4-emboss-mobile-22-admin-passes-dark.jpg")
+        da.goto(f"{BASE}/admin/pass-applications", wait_until="networkidle")
+        da.wait_for_selector("text=通行票申请审核", timeout=8000)
+        da.wait_for_timeout(600)
+        assert_no_overflow(da, "dark-admin-applications")
+        assert_emboss(da, "dark-admin-applications")
+        shot(da, "m5-emboss-mobile-15-admin-applications-dark.jpg")
         dark_admin_ctx.close()
 
         browser.close()
