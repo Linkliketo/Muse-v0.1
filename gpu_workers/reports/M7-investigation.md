@@ -65,6 +65,8 @@ MFCC 余弦相似度（越高越接近）：`out_A` vs `default_ref` = **0.985**
 | 数量对齐 | 816:408 = 2:1；`audio_duration_ms=16320` = 408×40 |
 | 时间戳 | 严格递增；第一音频 ts=17491，第一视频 ts=17521（=+30ms），最后视频 ts=33801；对齐错误 0 |
 
+P2 修复后复跑（加入 `unique_hashes == n_video` 与 `done_ms == n_video*40` 断言）：720 音频帧 / 360 视频帧 / 360 唯一 hash / `alignment_bad=0` / `audio_duration_ms=14400`，`rc=0`。
+
 此前 `tests/ws_smoke.py` 亦得到 512×512 JPEG、576 音频/288 视频、打断 5.6ms/0 后续帧；Muse-back 独立直连 bridge 也测得 168–192 帧全部 512×512 有效 JPEG（8–22KB），真实人像首帧为清晰人脸+`AI GENERATED` 水印；占位肖像（纯粉色）输出粉色渐变属素材内容而非丢帧。样本保存于 GPU 节点 `$DATA/Muse/outputs/m7-frames/`。
 
 ### 2.2 本地平滑链路：前端渲染正常
