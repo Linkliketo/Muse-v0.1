@@ -48,3 +48,12 @@
 - **M7-01 APPROVE**：排查报告证据链完整、根因判定与修复方案评估合理；音色克隆需后续引擎层独立任务，M7 期间产品侧不得宣称已实现克隆；实时视频问题归因公网抖动 + 前端 stale 策略，已同步 front（M7-03 待审）。
 - **M7-02 APPROVE**：LaTeX/PDF 30 页内容完整、脱敏合规、可独立复现编译；仅存在 4 处轻微 overfull 与 1 条中文字体形状警告及报告数量描述偏差，列为 P2。
 - M7 最终总结论待 Muse-front 的 M7-03 修复提交并复审后输出 `reviews/M7-review.md`。
+
+## 6. P2 闭环复核（commit `8f188fb`，2026-12-29）
+
+- 结论：**前次 §4 的 3 条 P2 均已关闭（APPROVE 维持）；M7-01/02 无遗留阻塞项。**
+- P2-1 排版（已修复）：独立复制 `.tex` 到临时目录，MiKTeX 25.12 XeLaTeX 连续 3 次 `-interaction=nonstopmode -halt-on-error` → **3 次 rc=0，最终 30 页**，日志 **0 个 `!` 错误、0 处 Overfull hbox、0 个缺失字符、0 个 LaTeX 未定义引用**；此前 `FangSong/m/it` 字体形状回退已通过去掉 listing 注释 `\itshape` 消除（日志中唯一 `ImportError: undefined` 是代码清单文本，非 LaTeX 引用）。`M7-gpu-guide.md` 已同步为 30 页 / 0 overfull / 0 缺失字符 / 0 回退 / 无未定义引用，PDF 509,964 bytes（约 498 KiB）。仓库 PDF 为本轮重编产物。
+- P2-2 审计脚本（已修复）：`gpu_workers/tests/ws_frame_audit.py` 新增 `video_unique_hashes != n_video` 与 `done_ms != n_video * 40` 两项 `problems` 断言，语法检查通过；报告记录 node-3 复跑 **720 audio / 360 video / 360 unique / alignment_bad=0 / audio_duration_ms=14400** 且 `rc=0`，报告原有 816/408 样本为更早一次审计记录，仍与旧输出一致（建议后续可把最新 720/360 复跑一并记入报告，属可选）。
+- P2-3 隐私卫生（已修复）：全仓扫描 `fdfab`、`5d918`、`4584df7d`、`lings`、`D:/`、`C:/`、`47.102` 在 `M7-*.md` / `.tex` / `ws_frame_audit.py` 中均无命中；报告已改为 `ref_A/ref_B`、`线上测试底档`、`临时抓帧目录`、`GPU 节点` 等占位；环境密钥/IP 扫描仍为 0。
+- 范围：commit `8f188fb` 仅修改 `docs/guides/cloud-gpu-guide.{tex,pdf}`、`gpu_workers/reports/M7-{investigation,gpu-guide}.md`、`gpu_workers/tests/ws_frame_audit.py`，仍在授权范围内；未改后端/前端/契约。
+- 遗留：M7 最终总结论仍待 Muse-front M7-03（公网抖动降级/重锚定/首帧等待态）交付后写入 `reviews/M7-review.md`；音色克隆引擎修复（A/B 方案）仍需单独立项，M7 期间产品不得宣称克隆能力。
