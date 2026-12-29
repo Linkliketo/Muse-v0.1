@@ -86,3 +86,11 @@
 | MUSE-M3-02 | Muse-front | 实时模式麦克风推流、音画同步、打断、降级回退 | P0 | docs/tasks/M3-02-front.md | DONE（M3 通过，fb1eace/360bf08） |
 | MUSE-M3-03 | Muse-model | bridge 内部 WS 流、VAD、打断、水印、延迟实测 | P0 | docs/tasks/M3-03-model.md | DONE（M3 通过，b011acf） |
 | MUSE-M3-04 | Muse-PR | M3 审查与端到端实时流测试 | P0 | docs/tasks/M3-04-pr.md | DONE（M3 APPROVE，ba6b8e0） |
+
+## M7 Bug 排查与文档（已通过，见 docs/acceptance/M7-acceptance.md）
+
+| 任务 ID | 角色 | 内容 | 状态 |
+| --- | --- | --- | --- |
+| MUSE-M7-01 | back/model | 音色克隆与实时视频根因排查（引擎固定音色；公网成簇+前端 stale） | DONE（APPROVE） |
+| MUSE-M7-02 | Muse-model | 云 GPU 全过程详解 LaTeX→PDF（30 页 docs/guides/cloud-gpu-guide.pdf） | DONE（APPROVE） |
+| MUSE-M7-03 | Muse-front | 实时播放抗滞后修复 + 「?」HelpTip 收拢小字 + 音色文案中性化 | DONE（c1b635f） |
