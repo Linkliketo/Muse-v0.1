@@ -36,15 +36,49 @@ export function HelpTip({ label, content, className }: HelpTipProps) {
     if (!button) return;
     const rect = button.getBoundingClientRect();
     const bubble = bubbleRef.current?.getBoundingClientRect();
+    const margin = 8;
     const bubbleWidth = bubble?.width || Math.min(280, window.innerWidth - 16);
     const bubbleHeight = bubble?.height || 56;
     const half = bubbleWidth / 2;
     const preferredX = rect.left + rect.width / 2;
-    const left = Math.min(Math.max(preferredX, half + 8), window.innerWidth - half - 8);
-    const placement: 'above' | 'below' = rect.top >= bubbleHeight + 24 ? 'above' : 'below';
-    const top = placement === 'above' ? rect.top - 10 : rect.bottom + 10;
-    setPos({ left, top, placement });
+    const left = Math.min(Math.max(preferredX, half + margin), window.innerWidth - half - margin);
+
+    // Measure first, then flip/clamp vertically so long tooltips never overflow the viewport.
+    let placement: 'above' | 'below';
+    let top: number;
+    const aboveTop = rect.top - 10;
+    const belowTop = rect.bottom + 10;
+    if (aboveTop - bubbleHeight >= margin) {
+      placement = 'above';
+      top = aboveTop;
+    } else if (belowTop + bubbleHeight <= window.innerHeight - margin) {
+      placement = 'below';
+      top = belowTop;
+    } else {
+      const roomAbove = rect.top - margin;
+      const roomBelow = window.innerHeight - rect.bottom - margin;
+      if (roomAbove >= roomBelow) {
+        placement = 'above';
+        top = Math.max(margin + bubbleHeight, aboveTop);
+      } else {
+        placement = 'below';
+        top = Math.min(window.innerHeight - margin - bubbleHeight, belowTop);
+      }
+    }
+    setPos((current) =>
+      current && current.left === left && current.top === top && current.placement === placement
+        ? current
+        : { left, top, placement },
+    );
   }, []);
+
+  const setBubbleNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      bubbleRef.current = node;
+      if (node) reposition();
+    },
+    [reposition],
+  );
 
   useLayoutEffect(() => {
     if (!open) {
@@ -53,6 +87,25 @@ export function HelpTip({ label, content, className }: HelpTipProps) {
     }
     reposition();
   }, [open, content, reposition]);
+
+  // After the portalled bubble mounts (or its content reflows), verify the real box stays inside the
+  // viewport and re-clamp horizontally/vertically if needed (long tooltips near edges).
+  useLayoutEffect(() => {
+    if (!open) return;
+    const bubble = bubbleRef.current;
+    const button = buttonRef.current;
+    if (!bubble || !button) return;
+    const rect = bubble.getBoundingClientRect();
+    const margin = 8;
+    if (
+      rect.left < margin ||
+      rect.right > window.innerWidth - margin ||
+      rect.top < margin ||
+      rect.bottom > window.innerHeight - margin
+    ) {
+      reposition();
+    }
+  }, [open, pos, content, reposition]);
 
   useEffect(() => {
     if (!open) return;
@@ -99,7 +152,7 @@ export function HelpTip({ label, content, className }: HelpTipProps) {
     open && pos
       ? createPortal(
           <div
-            ref={bubbleRef}
+            ref={setBubbleNode}
             id={tipId}
             role="tooltip"
             data-testid="help-tip"

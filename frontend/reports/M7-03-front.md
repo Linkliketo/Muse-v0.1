@@ -9,7 +9,7 @@
 ### 1.1 根因
 - bridge 0x03 全部为有效 512×512 JPEG、时间戳严格 `ts_audio+30ms`；本地 dev 前端 + 本地后端可正常绘制 120 帧真实人像。
 - 公网路径 WS 到达成簇/严重滞后：首帧相对偏移约 1s，后续 lag 1–2s，簇间隔 200–720ms；旧逻辑首帧音频以 `now+80ms` 锚定音频主时钟，迟到音频 >35ms 直接丢弃，视频队列 `maxStaleMs=120ms` 将所有滞后帧当 stale 丢弃，画布停在黑/首帧/占位粉图。
-- 线上演示底档 `4584df7d` 肖像为 1504B 纯粉色占位 PNG，即使绘制也呈粉色渐变+水印（非渲染 bug）；真实人像底档 `fdfab2a4` 输出清晰人脸。
+- 线上演示底档肖像为 1504B 纯粉色占位 PNG，即使绘制也呈粉色渐变+水印（非渲染 bug）；真实人像底档输出清晰人脸。
 
 ### 1.2 修复（`src/lib/media/realtimePlayback.ts`）
 - **jitter buffer**：默认 `leadSeconds` 由 80ms 提升至 160ms。
@@ -24,9 +24,9 @@
 
 ### 1.3 验证证据
 - **成簇滞后回归（`scripts/m3_realtime_smoke.py` 新增 `run_bursty_flow`）**：base ts=12000；先发 8 tick 红帧，等 900ms 使时钟越过下一簇时间戳；再整簇发送 30 tick 蓝帧（全部音频迟到、视频全部 stale）；画布由红更新为蓝（最新帧绘制），音频重锚定后继续排程；`realtime bursty/lagged flow PASS`。截图 `m7-bursty-lag-latest-frame.jpg`。
-- **真实桥帧回放（真实浏览器）**：用真实人像帧 `m7-real-frames/b_1_8612.jpg` / `b_2_8652.jpg`（512×512 人脸）通过 Playwright 假 WS 以 base ts=8612、40ms 节奏、`reply.start` 后等待 10s 再发帧；`生成中…` 保持 10s；canvas 中心像素 `[231,174,155]`、左上/右上白底、下方西装深色，`errors=[]`（脚本 `D:/tmp/replay_m7.py` 本地执行，截图 `m7-replay-real-frames.jpg`）。
+- **真实桥帧回放（真实浏览器）**：用本地临时抓取的真实桥人像帧（两张 512×512 人脸 JPEG）通过 Playwright 假 WS 以 base ts=8612、40ms 节奏、`reply.start` 后等待 10s 再发帧；`生成中…` 保持 10s；canvas 中心像素 `[231,174,155]`、左上/右上白底、下方西装深色，`errors=[]`（仅本地临时回放脚本，不提交；截图 `m7-replay-real-frames.jpg` 本地留存）。
 - 平滑流成功链路（桌面/390×844）继续 PASS，打断 0.201s / 0.221s；REST 503 / WS close 回退 PASS。
-- 备注：公网静态站需部署本次提交后做最终线上浏览器复测；演示账号 `front-demo` 建议更换真实人像底档（当前 `4584df7d` 为纯粉占位图），并在角色页对纯色/占位肖像给出提示。
+- 备注：公网静态站需部署本次提交后做最终线上浏览器复测；演示账号建议更换真实人像底档（当前演示底档为纯粉占位图），并在角色页对纯色/占位肖像给出提示。
 
 ## 2. 全站小字收进「?」图标
 

@@ -62,7 +62,7 @@ M3 REALTIME SMOKE PASSED
 ### 2.3 真实后端联调状态
 
 - `scripts/m3_live_ws_smoke.py` 已按真实后端/生产域名 `wss://sentiluna.linkling.cn/ws/v1/sessions/{id}?token=` 编写并可执行（凭据从环境变量读取，不写入仓库/报告）。
-- 本轮实测生产 `front-demo@example.com` 登录/底档/模型均 200；`POST /sessions(realtime_stream)` 因 bridge/隧道瞬时不可用返回 `503 QUEUE_BUSY` 或读超时（Muse-back 已知 18092 隧道波动）；待 18092/18100 稳定后执行 `M3_USER_EMAIL=... M3_USER_PASSWORD=... M3_PERSONA_ID=... python scripts/m3_live_ws_smoke.py` 即可完成公网真实 WS 验收；前端协议路径已由假 WS 冒烟按同一 `ws-protocol v0.1.0` 帧格式逐项验证。
+- 本轮实测生产演示账号登录/底档/模型均 200；`POST /sessions(realtime_stream)` 因 bridge/隧道瞬时不可用返回 `503 QUEUE_BUSY` 或读超时（Muse-back 已知 18092 隧道波动）；待 18092/18100 稳定后执行 `M3_USER_EMAIL=... M3_USER_PASSWORD=... M3_PERSONA_ID=... python scripts/m3_live_ws_smoke.py` 即可完成公网真实 WS 验收；前端协议路径已由假 WS 冒烟按同一 `ws-protocol v0.1.0` 帧格式逐项验证。
 
 ## 3. 说明
 

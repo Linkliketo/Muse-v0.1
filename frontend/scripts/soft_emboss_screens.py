@@ -704,6 +704,8 @@ def main() -> None:
         footer_help.hover()
         dp.wait_for_selector('[role="tooltip"]', timeout=2500)
         check("本平台输出由人工智能生成" in dp.locator('[role="tooltip"]').inner_text(), "hover tooltip shows footer disclaimer")
+        d_tip_box = dp.locator('[role="tooltip"]').bounding_box()
+        check(d_tip_box is not None and d_tip_box["y"] >= 0 and d_tip_box["y"] + d_tip_box["height"] <= 901, f"desktop tooltip clamped inside viewport: {d_tip_box}")
         shot(dp, "m7-emboss-desktop-helptip.jpg", full_page=False)
         dp.mouse.move(0, 0)
         dp.wait_for_timeout(180)
@@ -795,6 +797,7 @@ def main() -> None:
         shot(mp, "m7-emboss-mobile-helptip.jpg", full_page=False)
         tip_box = mp.locator('[role="tooltip"]').bounding_box()
         check(tip_box is not None and tip_box["x"] >= 0 and tip_box["x"] + tip_box["width"] <= 391, f"tooltip fits 390px viewport: {tip_box}")
+        check(tip_box["y"] >= 0 and tip_box["y"] + tip_box["height"] <= 845, f"mobile tooltip clamped inside 844px height: {tip_box}")
         m_help.click()
         mp.wait_for_timeout(150)
         check(mp.locator('[role="tooltip"]').count() == 0, "second tap closes mobile tooltip")
@@ -903,6 +906,16 @@ def main() -> None:
         assert_emboss(mp, "mobile-studio")
         assert_group_spacing(mp, '[data-testid="studio-mode-tabs"]', "mobile-studio-mode-tabs", axis="x", min_gap=12)
         assert_group_spacing(mp, '[data-testid="studio-dock-actions"]', "mobile-studio-dock-actions", axis="x", min_gap=12)
+        # Long Studio help content: after re-measure/flip it must stay fully inside the 390x844 viewport.
+        studio_help = mp.get_by_role("button", name="工作台说明").first
+        studio_help.scroll_into_view_if_needed()
+        studio_help.click()
+        mp.wait_for_selector('[role="tooltip"]', timeout=2500)
+        long_tip = mp.locator('[role="tooltip"]').bounding_box()
+        check(long_tip is not None and long_tip["x"] >= 0 and long_tip["x"] + long_tip["width"] <= 391, f"long tooltip fits width: {long_tip}")
+        check(long_tip["y"] >= 0 and long_tip["y"] + long_tip["height"] <= 845, f"long tooltip clamped vertically inside viewport: {long_tip}")
+        studio_help.click()
+        mp.wait_for_timeout(150)
         shot(mp, "m4-emboss-mobile-07-studio.jpg")
 
         mp.goto(f"{BASE}/muse/personas", wait_until="networkidle")
