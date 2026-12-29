@@ -55,3 +55,11 @@
 - **M7-02 APPROVE**：30 页云 GPU 指南内容完整、脱敏合规、可独立复现编译且 P2 排版问题已关闭。
 - **M7-03 APPROVE**：实时播放抗成簇滞后、HelpTip 小字收拢、音色文案中性化均实现并验证；独立 tsc/vitest/build/soft QA 通过，前端报告 smoke 与公网 WS 证据齐全。
 - **M7 最终结论：APPROVE。** 遗留仅 P2 建议与需单独立项的引擎音色克隆修复（不阻塞 M7 验收）。
+
+## 6. M7-03 P2 闭环复核（commit `87849a2`，2026-12-29）
+
+- 结论：**前次 §3 的 P2-1/P2-2 已关闭；M7-03 与 M7 最终 APPROVE 维持，无残留阻塞项。**
+- P2-1 HelpTip 定位（已修复）：`frontend/src/components/ui/HelpTip.tsx` 通过 callback ref 在 portal bubble 挂载/回流后调用 `reposition()` 读取真实宽高；水平按真实宽度夹紧 8px margin；垂直依次判断上方空间→下方空间→按较大空间翻转并夹紧（`above` 保证 `top >= margin + bubbleHeight`，`below` 保证 `top <= innerHeight - margin - bubbleHeight`），`setPos` 做相等短路避免循环；`soft_emboss_screens.py` 新增桌面/移动 tooltip 全框视口断言及移动端长内容（工作台说明）全框视口内断言。独立复跑：`tsc --noEmit` 零报错、`vitest` 15 文件/60 通过、`npm run build` 通过、`soft_emboss_screens.py` **SOFT EMBOSS QA PASSED**。
+- P2-2 报告脱敏（已修复）：`frontend/reports/M7-03-front.md` 已移除 demo/real persona ID、`front-demo` 账号名与 `D:/tmp` 路径；`frontend/reports/M3-front.md` 同步移除演示邮箱；扫描 `4584df7d`、`fdfab2a4`、`front-demo`、`D:/tmp` 在两报告均无命中。
+- 范围：`87849a2` 仅修改 `frontend/` 4 文件（HelpTip、两报告、soft_emboss_screens 脚本），未改后端/模型/契约。
+- 剩余后续（不阻塞代码验收）：待本次提交部署到公网后，用真实人像底档做最终线上浏览器复测，并更换纯粉占位肖像；音色克隆引擎修复（A/B 方案）仍需单独立项。
