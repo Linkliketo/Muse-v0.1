@@ -1,0 +1,1138 @@
+\documentclass[11pt,a4paper,fontset=windows]{ctexart}
+\setmainfont{Times New Roman}
+\setsansfont{Arial}
+\setmonofont{Consolas}
+
+% ============================== 页面与字体 ==============================
+\usepackage[a4paper,left=2.2cm,right=2.2cm,top=2.6cm,bottom=2.4cm,headheight=15pt,headsep=0.7cm,footskip=1.0cm]{geometry}
+\usepackage{fontspec}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc,backgrounds}
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+\usepackage{etoolbox}
+\emergencystretch=4em
+\AtBeginEnvironment{tabularx}{\small}
+\usepackage[colorlinks=true,linkcolor=linkblue,urlcolor=linkblue,citecolor=linkblue,bookmarksnumbered=true]{hyperref}
+
+\definecolor{linkblue}{HTML}{1F4E79}
+\definecolor{ink}{HTML}{1F2937}
+\definecolor{muted}{HTML}{5B6573}
+\definecolor{accent}{HTML}{0E7490}
+\definecolor{accentbg}{HTML}{ECFEFF}
+\definecolor{warnbg}{HTML}{FFF7ED}
+\definecolor{warnframe}{HTML}{9A3412}
+\definecolor{okbg}{HTML}{F0FDF4}
+\definecolor{okframe}{HTML}{166534}
+\definecolor{codebg}{HTML}{F6F8FA}
+\definecolor{codeframe}{HTML}{D0D7DE}
+\definecolor{tablehead}{HTML}{E8F1F5}
+
+\color{ink}
+\linespread{1.28}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.25em}
+\widowpenalty=10000
+\clubpenalty=10000
+\brokenpenalty=10000
+\predisplaypenalty=10000
+
+\setlist[itemize]{nosep,leftmargin=2em,topsep=3pt,partopsep=0pt}
+\setlist[enumerate]{nosep,leftmargin=2.2em,topsep=3pt,partopsep=0pt}
+\captionsetup{font=small,labelfont={bf,color=accent},labelsep=quad}
+\setlength{\tabcolsep}{0.55em}
+\renewcommand{\arraystretch}{1.25}
+
+% 页眉页脚
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{muted}使用云 GPU 全过程详解}
+\fancyhead[R]{\small\color{muted}\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\color{muted}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[C]{\small\color{muted}\thepage}%
+  \renewcommand{\headrulewidth}{0pt}%
+}
+
+% 标题样式
+\titleformat{\section}{\Large\bfseries\color{linkblue}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries\color{accent}}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{ink}}{\thesubsubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.3em}{0.7em}
+\titlespacing*{\subsection}{0pt}{1.0em}{0.45em}
+
+% 代码样式
+\lstdefinestyle{shell}{
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{codeframe}, framexleftmargin=3pt, framexrightmargin=3pt,
+  basicstyle=\ttfamily\small, columns=flexible, keepspaces=true,
+  breaklines=true, breakatwhitespace=false, showstringspaces=false,
+  tabsize=2, aboveskip=0.7em, belowskip=0.7em,
+  xleftmargin=0.6em, xrightmargin=0.6em,
+  keywordstyle=\color{linkblue}\bfseries, commentstyle=\color{muted}\itshape,
+  numbers=left, numberstyle=\tiny\color{muted}, numbersep=6pt
+}
+\lstdefinestyle{plaincode}{
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{codeframe}, framexleftmargin=3pt, framexrightmargin=3pt,
+  basicstyle=\ttfamily\small, columns=flexible, keepspaces=true,
+  breaklines=true, breakatwhitespace=false, showstringspaces=false,
+  tabsize=2, aboveskip=0.7em, belowskip=0.7em,
+  xleftmargin=0.6em, xrightmargin=0.6em
+}
+\lstset{style=shell}
+
+% 提示框
+\newtcolorbox{keybox}[1][]{colback=accentbg,colframe=accent,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries,title=#1}
+\newtcolorbox{warnbox}[1][]{colback=warnbg,colframe=warnframe,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries,title=#1}
+\newtcolorbox{okbox}[1][]{colback=okbg,colframe=okframe,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries,title=#1}
+\newtcolorbox{notebox}[1][]{colback=white,colframe=muted!60,boxrule=0.4pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries,title=#1}
+
+% 脱敏占位符
+\newcommand{\ph}[1]{\texttt{\textless#1\textgreater}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+\sloppy
+
+% ============================== 封面 ==============================
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+\vspace*{1.6cm}
+{\color{accent}\rule{\textwidth}{1.2pt}}\\[0.45cm]
+{\Huge\bfseries\color{linkblue} 使用云 GPU 全过程详解}\\[0.35cm]
+{\Large 从 SSH 接入、GPU 架构到训练、推理与运维}\\[0.35cm]
+{\large A Practical Guide to Cloud GPU Workflows}\\[0.45cm]
+{\color{accent}\rule{\textwidth}{1.2pt}}\\[2.2cm]
+
+\begin{minipage}{0.86\textwidth}
+\centering
+\large
+\begin{tabular}{rl}
+文档性质：& 团队内部技术指南（脱敏版）\\
+适用场景：& 租用/共享云 GPU 节点上的模型训练、推理与部署\\
+编写背景：& Muse-v0.1 模型工程与 GPU 推理服务实践\\
+版本：& v1.0\\
+日期：& 2026 年 12 月 29 日\\
+\end{tabular}
+\end{minipage}
+
+\vfill
+\begin{minipage}{0.88\textwidth}
+\small\color{muted}
+\textbf{脱敏说明：}本文所有服务器地址、账号、密钥路径、端口映射与授权信息均以占位符表示，例如
+\ph{JUMP\_HOST}、\ph{USER}、\ph{NODE\_IP}、\ph{NODE\_PORT}。请勿在公开仓库、聊天记录或文档中写入真实连接信息、私钥、密码或授权码。文中引用的项目经验仅保留技术参数，已去除任何可定位到具体机器或个人的信息。
+\end{minipage}
+\vspace*{1.0cm}
+\end{center}
+\end{titlepage}
+
+% ============================== 摘要与目录 ==============================
+\pagenumbering{Roman}
+\setcounter{page}{1}
+
+\begin{abstract}
+\noindent 云 GPU 的使用并不是简单地把本地命令搬到远端执行，而是一条由网络接入、身份认证、硬件资源、软件栈、数据流转、训练/推理工程与运维纪律共同构成的链路。任意一环配置不当，都可能表现为“连不上”“显存不够”“CUDA 版本不匹配”“下载损坏”“进程后台消失”或“服务忽快忽慢”。本文面向第一次独立使用云 GPU 的工程师与研究者，按真实工作流顺序给出原理、命令、检查方法与排错路径，并在关键位置引用 Muse-v0.1 项目在 2$\times$RTX 3090、CentOS 7、驱动 535、glibc 2.17 环境中的脱敏经验。
+
+\vspace{0.5em}
+\noindent\textbf{阅读建议：}第 2 章解决“如何安全稳定地连上去”；第 3、4 章解释“GPU 是什么、怎样建立兼容环境”；第 5 章处理数据与模型搬运；第 6、7 章讨论训练/推理架构与时间估算；第 8 章给出后台运行、监控与故障速查。附录提供上线检查清单与术语表，可作为每次开新机器的操作底稿。
+\end{abstract}
+
+\vspace{0.8em}
+\begin{keybox}[如何使用本文]
+\begin{itemize}
+  \item 文中的命令默认在 Linux 节点上以普通用户执行；Windows 本地命令使用 PowerShell 或 Git Bash 语法并单独标注。
+  \item 所有占位符都需要替换为你自己的环境值；不要把替换后的真实值提交到 git。
+  \item 先理解“为什么”，再复制“怎么做”；每节末尾的检查点用于确认前置条件已经满足。
+\end{itemize}
+\end{keybox}
+
+\newpage
+\tableofcontents
+\newpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+% ============================== 第1章 ==============================
+\section{全景：云 GPU 上的一次任务究竟经过什么}
+
+\subsection{从一次真实任务说起}
+
+假设你要在一台远端 GPU 服务器上完成一次模型微调：本地有代码仓库、训练脚本和一份约 20\,GB 的数据集；远端有 2 张 24\,GB 显存的显卡，但没有直接暴露在公网，只能先登录一台跳板机，再进入内网节点。一个完整的任务链条至少包含以下七个阶段：
+
+\begin{enumerate}
+  \item \textbf{接入与认证：}本地客户端通过 SSH 建立加密通道，经跳板机到达目标节点；如有需要，再建立本地端口转发或反向代理隧道。
+  \item \textbf{环境准备：}在用户态目录安装 Python/conda/micromamba 环境、编译器、CUDA 运行时与 Python 依赖，避免依赖系统级 root 权限。
+  \item \textbf{资源确认：}用 \code{nvidia-smi}、\code{nvcc -V}、\code{ldd --version} 与 \code{free -h} 确认 GPU 型号、驱动、CUDA、glibc、内存和磁盘空间。
+  \item \textbf{数据与权重搬运：}通过镜像站、断点续传、分片传输与 SHA-256 校验，把模型权重和数据集放到约定的数据目录。
+  \item \textbf{训练或推理：}启动进程，显式指定可见 GPU，配置混合精度、并行策略、checkpoint、日志与资源上限。
+  \item \textbf{后台运行与监控：}用 tmux/screen 或 setsid+nohup 托管长任务，持续记录日志、PID、显存、GPU 利用率与磁盘占用。
+  \item \textbf{产物回收与清理：}将 checkpoint、报告与中间结果同步回本地或对象存储，释放临时文件与显存，并留下可复现实验记录。
+\end{enumerate}
+
+这七个阶段中，任何一段缺少验证，都会在后续阶段以难以定位的方式爆发。例如：SSH 会话断开导致前台训练进程被杀；驱动只支持到 CUDA 12.2 却安装了 cu128 的 PyTorch；从外网下载的量化权重因中断而损坏，却在启动后表现为输出乱码；共享节点上两张卡被他人占用导致 “CUDA out of memory”，等等。本文的核心原则只有一句话：\textbf{每一层边界都留下可检查的证据，再进入下一层。}
+
+\subsection{网络拓扑与角色}
+
+典型的受控 GPU 环境不是“一台云主机”，而是多层网络。图~\ref{fig:topology} 给出了一个常见拓扑：本地工作站（或笔记本）通过校园网/公网访问跳板机，跳板机再访问内网 GPU 节点；节点之间可能有不同的网络隔离策略，只有跳板机允许从外部进入。GPU 节点本身只监听回环地址上的推理服务，再由反向隧道或端口转发暴露给后端服务。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=1.1cm and 1.4cm,
+  box/.style={draw=accent,rounded corners=3pt,fill=accentbg,minimum width=3.1cm,minimum height=1.05cm,align=center,font=\small},
+  net/.style={draw=warnframe,rounded corners=3pt,fill=warnbg,minimum width=2.7cm,minimum height=1.05cm,align=center,font=\small},
+  arr/.style={-{Stealth[length=2.2mm]},thick,draw=linkblue},
+  lbl/.style={font=\scriptsize,color=muted,align=center}
+]
+  \node[box] (local) {本地工作站\\\ph{LOCAL\_HOST}};
+  \node[net,right=of local] (jump) {跳板机\\\ph{JUMP\_HOST}:\ph{SSH\_PORT}};
+  \node[box,right=of jump] (node) {GPU 节点\\\ph{NODE\_IP}（内网）};
+  \node[box,below=1.3cm of node] (gpu0) {GPU 0：推理/训练\\127.0.0.1:\ph{PORT\_0}};
+  \node[box,below=1.3cm of jump] (backend) {后端服务\\127.0.0.1:\ph{BACKEND\_PORT}};
+  \node[box,left=1.1cm of backend] (tunnel) {SSH 隧道\\本地转发 / 反向转发};
+
+  \draw[arr] (local) -- node[above,lbl]{SSH 公钥认证\\ProxyJump} (jump);
+  \draw[arr] (jump) -- node[above,lbl]{内网 SSH} (node);
+  \draw[arr] (node) -- node[right,lbl]{本机回环调用} (gpu0);
+  \draw[arr] (backend) -- node[above,lbl]{18092 等映射} (node);
+  \draw[arr] (backend) -- (tunnel);
+  \draw[arr,dashed] (local.south) to[bend right=18] node[below,lbl]{本地 -L 端口转发 / 反向 -R 代理} (tunnel.south);
+  \draw[arr,dashed] (node.west) to[bend right=28] node[above,lbl]{仅 127.0.0.1 监听} (jump.east);
+\end{tikzpicture}
+\caption{典型受控 GPU 网络拓扑。实线为主动连接方向，虚线表示端口转发与回环监听约束。}
+\label{fig:topology}
+\end{figure}
+
+图中有两个容易被忽视的安全边界。第一，GPU 节点上的服务应默认绑定 \code{127.0.0.1}，不要直接监听 \code{0.0.0.0}；需要给后端或他人访问时，用 SSH 本地/远程端口转发或受控的反向代理。第二，跳板机只承担转发和轻量操作，不要在其上运行训练或推理负载；长任务必须落在明确的 GPU 节点上。
+
+\subsection{角色与权限约定}
+
+多人共享的 GPU 服务器通常有明确的礼貌规约：只能操作自己的进程，禁止 \code{sudo}、禁止修改系统级配置、禁止 \code{kill} 他人 PID、禁止占满磁盘或长期占用全部显卡。开新节点时建议先在团队文档中明确以下约定（具体值填入内部台账，不写入公开仓库）：
+
+\begin{table}[htbp]
+\centering
+\caption{共享 GPU 节点的基本权限与资源约定（示例）}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.22\textwidth} X}
+\toprule
+项目 & 约定 \\
+\midrule
+登录身份 & 普通用户 \ph{USER}，默认无 sudo；确需系统级操作时走工单/管理员流程 \\
+代码目录 & \code{\$HOME/code/\textless{}project\textgreater{}}，只放代码与脚本，不放权重和大型数据 \\
+环境目录 & \code{\$HOME/conda-envs/\textless{}env\textgreater{}} 或 \code{\$HOME/micromamba-root}，用户态可删可重建 \\
+数据目录 & \code{\$DATA/\textless{}project\textgreater{}}（通常挂载在独立大盘），放权重、日志、输出、临时运行目录 \\
+进程管理 & 长任务使用 \code{screen}/\code{tmux}/\code{nohup+setsid}，写 PID 文件；只杀自己的 PID \\
+端口约定 & 推理服务只绑 \code{127.0.0.1}，通过隧道映射到本地/后端指定端口 \\
+共享礼仪 & 提交任务前查看 \code{nvidia-smi}；不要抢占他人显存；大文件传输避开高峰期 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{贯穿全文的检查点思维}
+
+后文每一章都会给出可执行的检查命令。请把它们当作“边界探针”：例如 SSH 层确认能登录且端口转发可达；环境层确认 \code{nvidia-smi}、\code{nvcc -V}、\code{torch.cuda.is\_available()} 与 \code{torch.version.cuda} 一致；数据层确认文件大小与 SHA-256 匹配；训练层确认 step time、显存峰值与 loss 曲线合理。出现异常时，不要先猜“模型不行”，而要从最底层开始复现并收集证据：哪一个边界输入了什么、输出了什么、在哪一层开始不符合预期。
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item 能画出自己环境的网络路径：本地 $\rightarrow$ 跳板机 $\rightarrow$ GPU 节点 $\rightarrow$ 服务端口。
+  \item 明确哪些目录在 \code{\$HOME}、哪些在 \code{\$DATA}，并知道每块盘的容量与清理责任。
+  \item 能说明服务为什么只应监听 \code{127.0.0.1}，以及如何通过隧道访问。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第2章 ==============================
+\section{连接服务器与 GPU 底层原理及实操}
+
+\subsection{SSH 协议与免密登录原理}
+
+SSH（Secure Shell）在客户端与服务器之间建立加密隧道，默认使用 TCP 22 端口（或管理员指定的端口）。连接建立分为两个看似相同但目的不同的认证阶段：
+
+\begin{enumerate}
+  \item \textbf{服务器身份认证：}客户端首次连接时，服务器出示主机公钥；客户端将其指纹与本地 \code{\textasciitilde/.ssh/known\_hosts} 比对。首次见到未知主机时会提示确认指纹；如果同一主机名对应的指纹突然变化，SSH 会拒绝连接并警告存在中间人攻击风险。此时应先核实服务器是否重装、IP 是否漂移，再决定是否删除旧条目，绝对不要用 \code{StrictHostKeyChecking=\allowbreak no} 长期绕过校验。
+  \item \textbf{用户身份认证：}客户端证明自己持有私钥（默认 \code{\textasciitilde/.ssh/id\_ed25519}），服务器检查 \code{\textasciitilde/.ssh/authorized\_keys} 中是否存在对应的公钥。私钥永远留在本地，并建议设置口令保护；公钥可以安全分发到多台服务器。
+\end{enumerate}
+
+生成密钥、分发公钥、配置 ssh-agent 的基本流程如下（Windows 可在 Git Bash 或 PowerShell 中执行相同的 \code{ssh-keygen} 命令）：
+
+\begin{lstlisting}[language=bash,caption={生成与管理 SSH 密钥（示例，不含真实路径）}]
+# 1) 生成 ed25519 密钥（按提示设置口令；私钥不要发给任何人）
+ssh-keygen -t ed25519 -C "<USER>@<LOCAL_HOST>" -f ~/.ssh/id_ed25519
+
+# 2) 把公钥追加到远端 authorized_keys（首次登录仍需要密码或管理员初始方式）
+ssh-copy-id -i ~/.ssh/id_ed25519.pub -p <SSH_PORT> <USER>@<JUMP_HOST>
+ssh-copy-id -i ~/.ssh/id_ed25519.pub -p <SSH_PORT> <USER>@<NODE_IP>
+
+# 3) 使用 ssh-agent 缓存口令（可选；Windows OpenSSH 也支持）
+eval "$(ssh-agent -s)"
+ssh-add ~/.ssh/id_ed25519
+ssh-add -l
+\end{lstlisting}
+
+\subsubsection*{ssh config：把复杂参数固化下来}
+
+把跳板机、端口、私钥路径与保活参数写入 \code{\textasciitilde/.ssh/config}，既减少命令长度，也避免在脚本里重复粘贴易错的 IP 和用户名。下面是一份脱敏模板：
+
+\begin{lstlisting}[style=plaincode,caption={\~/.ssh/config 脱敏模板}]
+Host jump
+    HostName <JUMP_HOST>
+    Port <SSH_PORT>
+    User <USER>
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+    ConnectTimeout 15
+
+Host gpu-node
+    HostName <NODE_IP>
+    Port <SSH_PORT>
+    User <USER>
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ProxyJump jump
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+    ConnectTimeout 15
+
+# 可选：为后端服务建立本地端口转发
+Host gpu-node-tunnel
+    HostName <NODE_IP>
+    User <USER>
+    IdentityFile ~/.ssh/id_ed25519
+    ProxyJump jump
+    LocalForward 127.0.0.1:<LOCAL_PORT> 127.0.0.1:<REMOTE_PORT>
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+\end{lstlisting}
+
+之后只需执行 \code{ssh gpu-node} 即可登录。若不想写配置，等价命令是 \code{ssh -J jump gpu-node}；也可以把跳板参数完全展开为 \code{ssh -i <KEY> -p <SSH\_PORT>}，再附加 \code{-o ProxyJump=} 与 \code{<USER>@<JUMP\_HOST>:<SSH\_PORT>}，最后写目标 \code{<USER>@<NODE\_IP>}。
+在 Windows 的 Git Bash 中，私钥路径通常写作 \code{/c/Users/\textless{}USER\textgreater{}/.ssh/id\_ed25519}；在 PowerShell 中写作 \code{C:\textbackslash Users\textbackslash <USER>\textbackslash .ssh\textbackslash id\_ed25519}。不要把私钥路径、真实账号写进公开脚本。
+
+\subsection{ProxyJump 与多跳网络}
+
+ProxyJump（\code{-J}）会在本地与跳板机之间建立一条 TCP 转发，再通过跳板机连接最终目标。它不需要在跳板机上安装额外软件，也不会把最终目标的私钥复制到跳板机。与旧式 \code{ProxyCommand ssh jump nc \%h \%p} 相比，ProxyJump 由 OpenSSH 原生支持，对 Windows 也更稳定。
+
+如果跳板机需要不同的用户名或端口，可以写成 \code{-J \textless{}JUMP\_USER\textgreater{}@\textless{}JUMP\_HOST\textgreater{}:\textless{}JUMP\_PORT\textgreater{}}，最终目标再写 \code{\textless{}USER\textgreater{}@\textless{}NODE\_IP\textgreater{}:\textless{}NODE\_PORT\textgreater{}}。注意 ProxyJump 只负责转发 SSH 连接本身，不会自动转发其他业务端口；需要访问远端 18090/18091 这类服务时，应另外配置 \code{LocalForward}。
+
+\subsection{端口转发：本地转发、反向转发与代理借用}
+
+SSH 端口转发有三种常见形态，用途完全不同：
+
+\begin{table}[htbp]
+\centering
+\caption{SSH 端口转发类型与典型用途}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.17\textwidth} p{0.29\textwidth} X}
+\toprule
+类型 & 命令形态 & 典型用途与注意事项 \\
+\midrule
+本地转发（\code{-L}） & \code{ssh -L <LPORT>:127.0.0.1:<RPORT> gpu-node} & 把远端节点上的服务安全地映射到本地回环。例如远端推理端口 18091 映射成本地 18092。本地监听地址必须写 \code{127.0.0.1}，不要写 \code{0.0.0.0}。 \\
+反向转发（\code{-R}） & \code{ssh -R <RPORT>:127.0.0.1:<LPORT> node} & 把本地服务“借”给远端访问。常见于远端节点无外网时，借用本地的 HTTP 代理端口；远端进程通过 \code{HTTP\_PROXY=http://127.0.0.1:\textless{}RPORT\textgreater{}} 访问外网镜像。 \\
+动态转发（\code{-D}） & \code{ssh -D 127.0.0.1:\textless{}LPORT\textgreater{} jump} & 建立 SOCKS5 代理，按需让浏览器或命令行工具走跳板机出口；需配合应用层代理设置。 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{本地转发的稳定性：}长连接隧道要加 \code{ServerAliveInterval} 与 \code{ServerAliveCountMax}。如果隧道进程被杀或网络重置，本地端口会立刻变成不可连接；此时先检查隧道进程是否还在（\code{ps}、\code{netstat}），再检查远端服务是否仍监听。不要在没有确认的情况下重复启动多个占用同一端口的隧道，否则会出现“端口被占用”或流量走错实例。
+
+\textbf{反向代理借用的典型流程：}假设远端节点无法直连外网，而本地机器可以访问外部镜像（并运行本地 HTTP 代理，端口 \ph{LOCAL\_PROXY}）。先用 \code{ssh -R 127.0.0.1:<REMOTE\_PROXY>:} 加上 \code{127.0.0.1:<LOCAL\_PROXY>} 与目标 \code{<USER>@<NODE\_IP>} 登录并保持会话，再在远端执行：
+
+\begin{lstlisting}[language=bash,caption={无外网节点通过反向转发借用本地代理}]
+export HTTP_PROXY=http://127.0.0.1:<REMOTE_PROXY>
+export HTTPS_PROXY=http://127.0.0.1:<REMOTE_PROXY>
+export http_proxy="$HTTP_PROXY"
+export https_proxy="$HTTPS_PROXY"
+export NO_PROXY=127.0.0.1,localhost
+
+# 测试代理是否可用（避免把代理设置只写进当前 shell 而子进程看不到）
+curl -I --max-time 10 https://huggingface.co
+python - <<'PY'
+import urllib.request
+print(urllib.request.urlopen("https://pypi.org/simple/", timeout=10).status)
+PY
+\end{lstlisting}
+
+反向转发需要在 \code{sshd\_config} 中允许 \code{AllowTcpForwarding yes}（通常默认开启）；若被管理员关闭，应改用“本地下载 + 分片 scp”的方案（见第 5 章），不要尝试绕过权限限制。
+
+\subsection{网络故障排查与稳定性实践}
+
+SSH 在跨公网、校园网或长距离链路上经常出现瞬时抖动。日志里常见的现象包括 \code{Connection reset by peer}、\code{banner exchange: Connection timed out}、\code{kex\_exchange\_identification}、\code{UNKNOWN port 65535} 等。它们通常不是某一个命令写错，而是 TCP 连接在握手或传输阶段被中间设备重置、丢包或端口耗尽。实践建议如下：
+
+\begin{itemize}
+  \item 所有非交互命令加 \code{-o ConnectTimeout=15 -o ServerAliveInterval=10}，避免脚本无限挂起。
+  \item 大文件传输不要依赖单次 \code{scp}：使用 \code{rsync --partial --progress} 或本地拆分 \code{split} 后逐片上传并校验；失败时重试分片而不是整包重传。
+  \item 长任务不要绑在交互 SSH 会话上；用 \code{screen}、\code{tmux} 或 \code{setsid nohup} 托管（见第 8 章）。
+  \item 端口转发隧道使用独立进程与日志；定期检查隧道是否存活，必要时由进程管理器自动拉起。
+  \item 遇到 \code{REMOTE HOST IDENTIFICATION HAS CHANGED} 时先确认主机是否重装或 IP 是否复用，再手动 \code{ssh-keygen -R \textless{}host\textgreater{}} 更新条目。
+  \item 若同一时间大量 SSH 失败，先暂停脚本并检查本机到跳板机的网络，不要盲目重试造成更严重的连接风暴。
+\end{itemize}
+
+\begin{warnbox}[安全红线]
+\begin{itemize}
+  \item 禁止把私钥、密码、授权码、真实 IP/账号、数据库连接串写入代码仓库、报告、截图或聊天记录。
+  \item 禁止使用 \code{StrictHostKeyChecking=\allowbreak no} 作为长期方案绕过主机指纹校验。
+  \item 禁止在共享节点上执行 \code{sudo}、修改 \code{/etc}、强杀他人进程或占用 \code{0.0.0.0} 暴露服务。
+  \item 隧道监听的本地地址默认只写 \code{127.0.0.1}；确需局域网访问时必须有明确授权与防火墙策略。
+\end{itemize}
+\end{warnbox}
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item \code{ssh gpu-node} 能免密登录；\code{ssh -v gpu-node} 能看清经过跳板机的转发链路。
+  \item 本地转发端口能访问远端健康检查接口；远端反向代理可用 \code{curl} 取回 200。
+  \item 已在团队台账登记“谁在哪个端口上运行什么服务”，但没有把敏感值写进 git。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第3章 ==============================
+\section{GPU 底层架构基础}
+
+\subsection{从 CPU 到 GPU：吞吐优先的设计}
+
+CPU 把大量晶体管用于分支预测、乱序执行和大容量缓存，擅长低延迟、复杂控制流；GPU 则把更多晶体管用于并行算术单元，擅长高吞吐、数据并行。一个 CUDA 程序在 GPU 上运行时，最小执行单位是线程（thread），线程按固定大小组成线程块（block），线程块再组成网格（grid）。GPU 的硬件调度器以 32 个线程为一个 warp（warp /wɔːrp/）进行指令发射，同一 warp 内的线程共享程序计数器；如果分支条件不一致，就会产生分支发散（branch divergence），两条路径串行执行，吞吐下降。
+
+每个流多处理器（Streaming Multiprocessor，SM）包含若干 CUDA 核心、warp 调度器、寄存器文件、共享内存/L1 缓存与特殊函数单元。SM 能同时驻留的 warp 数量称为占用率（occupancy）；占用率过低无法隐藏内存延迟，过高则可能受寄存器或共享内存限制。现代 NVIDIA GPU 还包含 Tensor Core（张量核心 /ˈtensər kɔːr/），专门执行矩阵乘加，是深度学习训练与推理的主要算力来源。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=0.45cm and 0.55cm,
+  blk/.style={draw=accent,rounded corners=2pt,fill=accentbg,minimum height=0.85cm,align=center,font=\scriptsize},
+  mem/.style={draw=warnframe,rounded corners=2pt,fill=warnbg,minimum height=0.85cm,align=center,font=\scriptsize},
+  arr/.style={-{Stealth[length=1.8mm]},thick,draw=linkblue}
+]
+  \node[blk,minimum width=5.6cm] (host) {Host 内存 / 磁盘 $\rightarrow$ PCIe/NVLink $\rightarrow$ GPU};
+  \node[mem,below=0.75cm of host,minimum width=2.0cm] (gmem) {HBM/GDDR\\全局显存};
+  \node[blk,below=0.75cm of gmem,minimum width=1.5cm] (l2) {L2 缓存};
+  \node[blk,left=0.6cm of l2,minimum width=2.3cm] (sm) {SM\\warp 调度 / Tensor Core};
+  \node[blk,below=0.55cm of sm,minimum width=2.3cm] (shm) {共享内存 / L1 / 寄存器};
+  \node[blk,right=0.6cm of l2,minimum width=2.1cm] (sm2) {SM $\cdots$ SM};
+  \draw[arr] (host) -- (gmem);
+  \draw[arr] (gmem) -- (l2);
+  \draw[arr,<->] (l2) -- (sm);
+  \draw[arr,<->] (sm) -- (shm);
+  \draw[arr,<->] (l2) -- (sm2);
+\end{tikzpicture}
+\caption{GPU 计算单元与内存层级示意。Tensor Core 位于 SM 内，负责矩阵乘加；全局显存容量决定可放下的模型/激活规模。}
+\label{fig:gpuhier}
+\end{figure}
+
+\subsection{内存层级与带宽}
+
+理解内存层级比记住“显存越大越好”更重要。越靠近计算单元，容量越小、延迟越低、带宽越高：
+
+\begin{table}[htbp]
+\centering
+\caption{GPU 内存层级与典型特征}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.2\textwidth} p{0.25\textwidth} X}
+\toprule
+层级 & 典型容量/延迟 & 作用与约束 \\
+\midrule
+寄存器 & 每线程几十到 255 个 32-bit & 最快；占用过多会降低可驻留 warp 数，需关注寄存器压力 \\
+共享内存/L1 & 每 SM 几十至上百 KB & 线程块内协作与数据复用；容量与配置可通过程序/编译选项调整 \\
+L2 缓存 & 数 MB 至数十 MB & 跨 SM 共享；对访存模式与带宽利用率影响很大 \\
+HBM/GDDR 显存 & 12--80\,GB 或更多 & 容量决定模型权重、KV cache、激活和梯度能否同时驻留；带宽常为数百 GB/s 至数 TB/s \\
+PCIe/NVLink & 数十至数百 GB/s & 主机与 GPU、GPU 与 GPU 之间的传输通道；跨卡通信常成为分布式训练瓶颈 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+显存占用可以用一个粗略但有用的顺序来估算：模型权重（参数数 $\times$ 每参数字节数）$\rightarrow$ 优化器状态（全量微调时 Adam 通常还要约 2 份动量/方差，共约 8 字节/参数量级）$\rightarrow$ 梯度（约 2 字节/参数）$\rightarrow$ 激活与临时缓冲区 $\rightarrow$ KV cache（推理）$\rightarrow$ 框架/编译缓存。推理时通常以权重 + KV cache 为主；训练时优化器状态与激活往往比权重更大。第 6 章会给出更完整的显存预算公式和实测方法。
+
+\subsection{PCIe、NVLink、MIG 与拓扑}
+
+\textbf{PCIe} 是主机与 GPU、以及部分多卡系统之间的通用总线；带宽随代际提升，但通常仍远低于 GPU 显存。GPU 0 与 GPU 1 之间如果不走 NVLink，跨卡张量通信会经过 PCIe，甚至经过 CPU 根桥，DDP/FSDP 的通信开销会显著增加。
+
+\textbf{NVLink} 是 NVIDIA 的高速互连，用于多 GPU 之间直接通信。并不是所有服务器都启用 NVLink；使用前应检查 \code{nvidia-smi topo -m} 的拓扑。拓扑中的 \code{PIX}/\code{PXB} 表示经 PCIe 交换机，\code{PHB} 表示经 PCIe 主机桥，\code{NODE} 表示跨 NUMA 节点，\code{SYS} 表示跨系统；如果出现 \code{NV\#} 才是走 NVLink。
+
+\textbf{MIG}（Multi-Instance GPU）把单张 GPU 按计算与显存切分为多个隔离实例，常见于 A100/H100 等数据中心卡。消费级 RTX 3090 通常不支持 MIG。共享 GPU 机器上若管理员开启 MIG，应先查看 \code{nvidia-smi -L} 的实例列表，并在 \code{CUDA\_VISIBLE\_DEVICES} 中只选择分配给你的实例。
+
+\subsection{Tensor Core、精度与算力估算}
+
+Tensor Core 支持 FP16/BF16/TF32 等低精度矩阵乘加，能以远高于 FP32 CUDA Core 的吞吐运行深度学习算子。实际选择精度时需要同时看硬件、框架与数值稳定性：
+
+\begin{table}[htbp]
+\centering
+\caption{常见训练/推理精度与适用场景}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.14\textwidth} p{0.16\textwidth} X}
+\toprule
+精度 & 典型字节数 & 说明 \\
+\midrule
+FP32 & 4 & 数值稳定，作为基线；吞吐与显存占用较不占优 \\
+TF32 & 4（内部截断） & Ampere 及以上在矩阵乘中自动使用的格式，需确认框架开关 \\
+FP16 & 2 & 常见训练/推理加速格式；训练需配合 GradScaler 防止梯度下溢 \\
+BF16 & 2 & 动态范围更接近 FP32，训练更稳；需要较新的 GPU 架构支持 \\
+FP8 & 1 & 新一代数据中心 GPU 使用；消费级卡通常不适用 \\
+INT8/INT4 & 1/0.5 & 量化推理常用；需检查算子/权重格式支持与精度损失 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+理论算力估算可写为：
+\[
+  \text{峰值算力（FLOPS）} \approx \text{SM 数} \times \text{每 SM 每周期张量运算数} \times \text{频率} \times \text{精度折算系数}
+\]
+\noindent 但在真实任务中，你会受到内存带宽、kernel 启动开销、数据加载、通信和框架调度影响。用“有效算力 = 理论算力 $\times$ MFU”估算时间更现实，其中 MFU（Model FLOPs Utilization）在良好调优下常见 30\%--50\%，小 batch、短序列或频繁同步时会低得多。
+
+\subsection{显存与算力需求的双重约束}
+
+选择 GPU 时不能只看“显存够不够放下权重”。一张 24\,GB 的 RTX 3090 可以跑 7B 参数的 BF16 推理（权重约 14\,GB），但若序列很长、KV cache 很大，或要做全量微调，就很容易 OOM。反过来，一张大显存卡若带宽低、Tensor Core 利用率差，也不一定比多张消费级卡快。配置方案时建议同时列出三项：显存下限、目标吞吐（tokens/s 或 images/s）和可接受的延迟/成本，再做 batch、并行和量化的组合选择。
+
+\subsection{驱动、CUDA、cuDNN 与 PyTorch 的兼容链}
+
+这是新环境最容易踩坑的地方。可以把它们理解为一条自下而上的依赖链：
+
+\[
+\text{GPU 硬件} \rightarrow \text{NVIDIA 驱动} \rightarrow
+\text{CUDA Toolkit} \rightarrow \text{cuDNN} \rightarrow \text{PyTorch/推理引擎}
+\]
+\noindent 其中驱动决定最高支持的 CUDA 版本，CUDA Toolkit/运行时提供编译与运行库，cuDNN 与 PyTorch 提供深度学习算子。
+
+具体来说：
+
+\begin{itemize}
+  \item \code{nvidia-smi} 右上角的 \code{CUDA Version} 表示\textbf{驱动支持的最高 CUDA 版本}，不是已经安装的 CUDA Toolkit 版本。
+  \item \code{nvcc -V} 显示当前 PATH 中 CUDA Toolkit 编译器的版本；它可能来自系统安装，也可能来自 conda 环境。
+  \item PyTorch 轮子自带 CUDA 运行时（例如 \code{torch 2.6.0+cu118} 需要兼容 CUDA 11.8 的驱动与相关库），通常不要求系统安装完整 CUDA Toolkit，但编译扩展（\code{torch.utils.cpp\_extension}、llama.cpp 等）仍需要 \code{nvcc}、gcc 和 CMake。
+  \item \code{torch.version.cuda} 与 \code{torch.backends.cudnn.version()} 可以在启动后直接核对；不要只凭 \code{pip list} 猜测。
+  \item glibc 版本是另一条硬约束：较新的 Linux 轮子可能要求 glibc 2.28+，而 CentOS 7 只有 glibc 2.17；此时需要选择更旧的 manylinux 轮子或自行从源码编译。
+\end{itemize}
+
+以 Muse-v0.1 的脱敏经验为例：目标节点是 CentOS 7（glibc 2.17）、驱动 535、2 张 RTX 3090；官方 FlashHead 推荐 \code{torch 2.7.1+cu128}，但驱动最高只支持到 CUDA 12.2，且 glibc/依赖组合也不满足。最终选用 \code{torch 2.6.0+cu118}（cu118 轮子兼容该驱动与 glibc），配合 \code{torchvision 0.21.0+cu118}、\code{xfuser 0.4.3}、\code{av 14.2.0}，并把 \code{triton}/\code{hf-xet} 用元数据 stub 处理，同时关闭 \code{torch.compile}。这不是“降级凑合”，而是在硬约束下做可验证的兼容组合：先让 \code{torch.cuda.is\_available()} 与最小 CUDA kernel 跑通，再逐步加依赖。
+
+\begin{warnbox}[兼容性检查优先级]
+先运行 \code{nvidia-smi} 与 \code{ldd --version}，再决定 Python/PyTorch 版本；不要先 \code{pip install} 最新版，再回头处理 import 错误。可用下表快速对照：驱动支持上限低于轮子要求的 CUDA 版本时，换旧 CUDA 轮子；glibc 低于轮子要求时，换 manylinux2014 轮子或源码编译；\code{triton}/\code{flash-attn} 编译失败时，先确认是否有官方预编译轮子与对应 CUDA/Python 版本。
+\end{warnbox}
+
+\begin{table}[htbp]
+\centering
+\caption{常见兼容性症状与根因速查}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.28\textwidth} X}
+\toprule
+症状 & 常见根因与处理 \\
+\midrule
+\code{CUDA driver version is insufficient} & 驱动太旧或轮子 CUDA 版本过高；用 \code{nvidia-smi} 对照，换 cu118/cu121 等兼容轮子或升级驱动（需管理员） \\
+\code{No module named torch} 但 pip 显示已装 & 当前 Python 解释器与安装环境不一致；用 \code{which python}、\code{python -c "import sys; print(sys.executable)"} 核对 \\
+\code{libGL.so.1: cannot open shared object file} & 缺少图形库；无头环境安装 \code{libgl1} 类依赖或用 \code{opencv-headless} 替代 \\
+\code{GLIBC\_2.28} 缺失 & 轮子按新 glibc 构建；换 manylinux2014 轮子或源码编译 \\
+\code{ImportError: undefined} \allowbreak \code{symbol} & 二进制扩展与当前 PyTorch/NumPy ABI 不匹配；重装匹配版本或重建扩展 \\
+\code{OutOfMemoryError} & 显存不足；见第 6 章 OOM 处理清单，先量化权重/激活/KV cache 占用 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item 能解释 \code{nvidia-smi} 中的 CUDA Version、\code{nvcc -V} 与 \code{torch.version.cuda} 三者的区别。
+  \item 能说清 SM、warp、共享内存、L2、HBM 与 Tensor Core 的关系，并能粗略估算权重与 KV cache 显存。
+  \item 已记录目标节点的驱动、glibc、Python、torch 与 CUDA 轮子版本，形成可复现的环境清单。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第4章 ==============================
+\section{GPU 使用与用户态运行环境}
+
+\subsection{查看与选择 GPU}
+
+进入节点后先运行基础检查，确认设备、驱动、显存与进程占用：
+
+\begin{lstlisting}[style=plaincode,caption={GPU 与节点基础检查命令}]
+nvidia-smi                       # 驱动版本、GPU 列表、显存、进程
+nvidia-smi -L                    # 列出 GPU 与 MIG 实例
+nvidia-smi topo -m               # 多卡拓扑（PCIe/NVLink）
+watch -n 1 nvidia-smi           # 每秒刷新（交互式）
+nvtop                             # 类似 top 的 GPU 监控（如已安装）
+nvidia-smi dmon -s pucvmet       # 采样功率/利用率/时钟/显存等，适合日志记录
+free -h; df -h; lscpu | head      # 内存、磁盘、CPU 概况
+ldd --version | head -1          # glibc 版本
+\end{lstlisting}
+
+\textbf{\code{CUDA\_VISIBLE\_DEVICES} 的语义：}它是在进程启动时由 CUDA 运行时读取的环境变量，决定进程能看到哪些物理 GPU，并重新编号为逻辑 0、1、……。例如 \code{CUDA\_VISIBLE\_DEVICES=1} 时，进程里的 \code{cuda:0} 实际对应物理 GPU 1。多进程部署时必须为每个服务设置不同的可见设备，避免两个推理进程同时占同一张卡。注意：\code{CUDA\_VISIBLE\_DEVICES} 必须在 \code{import torch} 之前设置；在 Python 进程内再修改环境变量通常无效。
+
+\subsection{查看进程与礼貌共享}
+
+共享机器上不要假设显卡空闲。提交任务前先看 \code{nvidia-smi} 的 Memory-Usage 与 Processes，确认显存与算力余量；如需等待，先与使用者沟通或在队列系统中排队。不要使用 \code{kill -9} 杀不属于自己的进程；不要用 \code{fuser -k} 清理端口；不要通过重置 GPU、卸载驱动或修改系统 CUDA 软链接来“解决”问题。你只应管理自己的 PID，并优先通过进程组或服务管理器优雅退出。
+
+\subsection{为什么在 /home 安装环境、在 /data 放数据}
+
+云 GPU 节点通常有多个挂载点，合理规划能避免权限、配额和性能问题：
+
+\begin{table}[htbp]
+\centering
+\caption{目录规划原则}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.16\textwidth} p{0.25\textwidth} X}
+\toprule
+目录 & 典型用途 & 原因与注意事项 \\
+\midrule
+\code{\$HOME} & 代码、conda 环境、工具链、配置 & 用户可写、无需 sudo；但容量通常较小，不要塞大权重；共享节点换机/重装时需备份环境清单 \\
+\code{\$DATA} & 模型权重、数据集、运行输出、日志、缓存 & 大盘容量大，适合大文件与高吞吐读写；注意配额、目录权限与清理策略；不要放代码仓库 \\
+\code{/tmp} & 临时编译与中间文件 & 往往容量小/重启清空；重要产物不要只放这里；编译大项目时可指向 \code{\$DATA/tmp} \\
+\code{\$HOME/conda-envs} & 用户态 Python/编译器环境 & 不污染系统 Python，不依赖 root；创建前确认磁盘与 inode 空间 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+用户态环境（conda / micromamba / venv）的核心价值是“可复现、可重建、可丢弃”：系统只提供基础内核、驱动和挂载；你在自己的目录里安装 Python、gcc、CMake、Ninja、CUDA Toolkit 与 Python 包。环境坏了可以直接删掉重建，不需要管理员。大模型权重与环境应分离：环境放 \code{\$HOME}，权重放 \code{\$DATA}，代码仓库通过 git 管理且不包含权重。
+
+\subsection{用户态工具链的搭建方法}
+
+如果节点没有 root 权限，也缺少合适的 gcc/CMake/CUDA Toolkit，可以用 micromamba/conda 从 conda-forge 安装一套用户态工具链。典型步骤（网络受限时先在本地下载离线包或借用代理）：
+
+\begin{lstlisting}[language=bash,caption={用 micromamba 建立用户态编译/运行环境（示例）}]
+# 1) 安装 micromamba（路径与镜像源按团队规范替换）
+mkdir -p "$HOME/micromamba-root"
+# 将 micromamba 可执行文件放到 $HOME/bin 并初始化 shell（略）
+
+# 2) 创建 Python 3.10 环境，并从 conda-forge 安装编译器与构建工具
+micromamba create -y -p "$HOME/conda-envs/my-build" -c conda-forge \
+  python=3.10 gcc_linux-64=12 gxx_linux-64=12 cmake ninja \
+  cuda-toolkit=12.1 cuda-nvcc=12.1
+
+# 3) 激活并确认工具链
+export PATH="$HOME/conda-envs/my-build/bin:$PATH"
+python --version
+gcc --version | head -1
+nvcc -V
+cmake --version | head -1
+ninja --version
+\end{lstlisting}
+
+\textbf{为什么需要显式指定宿主编译器与 CUDA 根目录？}在许多 conda 打包的 CUDA 环境里，\code{nvcc} 会默认寻找系统 \code{g++}，但系统 gcc 版本可能过旧或与 CUDA 版本不匹配；同时 CMake 可能找不到 conda 内的 CUDA 库。常见做法是传入 \code{CMAKE\_CUDA\_HOST\_COMPILER}（指向 conda 环境内的 \code{x86\_64-conda-linux-gnu-g++}）与 \code{CUDAToolkit\_ROOT}（指向 \code{\$CONDA\_PREFIX}），并在需要时关闭不依赖的组件（例如 OpenSSL、Curl、RPC、ccache、native 优化），必要时给链接器加 \code{-Wl,--allow-shlib-undefined}。Muse-v0.1 在 CentOS 7 上编译 llama.cpp-omni 时就采用过这类参数，并用最小补丁适配 glibc/系统头文件差异；关键是每次编译后检查二进制能否加载依赖（\code{ldd}）并实际启动一次，而不是只看 cmake 返回 0。
+
+\subsection{Python 依赖安装与离线/受限网络}
+
+在无外网或受限网络节点上，优先使用团队认可的镜像源（如国内 PyPI 镜像、conda-forge 镜像）或本地 wheelhouse。安装时固定版本与平台标签，例如需要 Linux x86\_64 的 manylinux 轮子时明确指定平台，避免 pip 在 Windows 本地下载到错误平台。装完后用最小脚本验证：
+
+\begin{lstlisting}[language=bash,caption={安装后最小验证脚本}]
+python - <<'PY'
+import sys, torch
+print("python:", sys.version)
+print("torch:", torch.__version__, "cuda:", torch.version.cuda)
+print("cuda_available:", torch.cuda.is_available())
+if torch.cuda.is_available():
+    print("device_count:", torch.cuda.device_count())
+    print("device_name:", torch.cuda.get_device_name(0))
+    x = torch.ones((1024, 1024), device="cuda", dtype=torch.float16)
+    y = x @ x
+    torch.cuda.synchronize()
+    print("matmul ok:", float(y[0, 0]), "mem_MB:",
+          round(torch.cuda.memory_allocated() / 1024**2, 1))
+PY
+\end{lstlisting}
+
+如果 \code{torch.cuda.is\_available()} 为 False，先检查 \code{CUDA\_VISIBLE\_DEVICES} 是否指向了有效 GPU、驱动权限是否正确、容器是否挂载了设备节点；不要立即重装一堆包。若 import torch 正常但某个算子报错，优先确认是 CUDA 版本、ABI 还是缺少系统库，而不是盲目降级所有依赖。
+
+\begin{okbox}[环境交付物：一个可复现的清单]
+每个项目至少保存三样东西：环境创建脚本（conda/pip 命令）、精确版本锁文件（\code{pip freeze} 或 \code{conda env export --no-builds}）、最小验证脚本（CUDA 可用、关键 import、一次前向）。环境目录本身可以重建，清单不能丢。
+\end{okbox}
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item 能准确说出当前进程看到的逻辑 GPU 数量与对应物理卡号。
+  \item 用户态环境内的 \code{nvcc}、\code{gcc}、\code{cmake}、\code{torch} 版本互相兼容并可运行最小矩阵乘。
+  \item 权重/数据在 \code{\$DATA}，环境在 \code{\$HOME}，代码仓库不包含大文件。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第5章 ==============================
+\section{模型与数据集下载、传输与校验}
+
+\subsection{下载策略与镜像选择}
+
+模型权重的体积从几百 MB 到几十 GB 不等。下载前先确定三件事：来源（Hugging Face、ModelScope、官方发布页或团队内部存储）、精确版本（commit/revision/tag，而不是只有分支名）、完整性凭据（文件大小与 SHA-256）。优先使用国内可达的镜像站（ModelScope、团队代理的 Hugging Face 镜像或内网制品库）；在下载脚本中固定 revision 或使用 manifest 记录每个文件的预期大小与哈希，避免“今天能跑、明天换权重”的不可复现问题。
+
+Hugging Face 命令行工具与 Python API 都支持按文件下载与断点续传。典型用法如下（路径与镜像地址为占位符）：
+
+\begin{lstlisting}[language=bash,caption={固定版本下载与镜像配置（示例）}]
+# 环境变量（按团队网络情况选择；不要把 token 写入仓库）
+export HF_ENDPOINT=https://<HF_MIRROR_HOST>
+export HF_HOME="$DATA/cache/huggingface"
+
+# 下载单个仓库到指定目录（固定 revision，避免漂移）
+huggingface-cli download <ORG>/<MODEL_REPO> --revision <COMMIT_SHA> \
+  --local-dir "$DATA/models/<model-name>" --local-dir-use-symlinks False
+
+# 仅下载需要的文件（例如跳过巨大的可选权重）
+huggingface-cli download <ORG>/<MODEL_REPO> --revision <COMMIT_SHA> \
+  --include "*.gguf" "config.json" --local-dir "$DATA/models/<model-name>"
+
+# ModelScope（若使用 modelscope CLI/SDK，同样固定版本并指定缓存/输出目录）
+\end{lstlisting}
+
+\textbf{大文件断点续传与并行分片。}单连接下载在跨公网时容易超时或中断；可使用支持 Range 的并行下载器，把文件切成固定大小分片（例如 32--128\,MB），每片独立重试、记录已完成分片，最后合并。分片大小不是越小越好：太小会增加 HTTP 开销与合并复杂度，太大则单片失败代价高。对不支持 Range 的服务器，退回到官方 CLI 的断点续传或镜像站下载。
+
+\subsection{无外网节点的两条通路}
+
+内网 GPU 节点常常无法直接访问外网。可选方案主要有两种，且都应遵循最小权限：
+
+\begin{enumerate}
+  \item \textbf{本地下载 + 分片传输：}在本地工作站使用镜像下载并校验，然后通过 \code{scp}/\code{rsync} 传到跳板机再到节点。直接传大文件容易在 SSH 重置时整包失败，建议本地 \code{split -b 512M} 分片，循环上传并对每片重试，最后在远端 \code{cat part-* \textgreater{} model.bin} 合并并校验哈希。也可先压缩（\code{tar czf}）再传，但模型权重多为二进制，压缩收益有限；网络不稳定时，分片传输比单包更可靠。
+  \item \textbf{SSH 反向转发借用本地代理：}若本地有可用 HTTP 代理，用第 2 章的 \code{ssh -R} 把代理端口映射到远端 \code{127.0.0.1}，远端进程设置 \code{HTTP\_PROXY}/\code{HTTPS\_PROXY} 后访问镜像。此方案要求 SSH 配置允许转发，且不要在共享环境长期暴露代理端口。
+\end{enumerate}
+
+\begin{warnbox}[传输踩坑记录]
+跨公网传输大文件时，\code{tar} 经 SSH 管道偶尔会出现 \code{gzip: stdin not in gzip format} 或 \code{abnormal EOF}，通常是连接中断导致流被截断。改为本地分片、每片独立校验并重试，比反复重传整个大包更稳。若使用 \code{scp}，加 \code{-C} 压缩对已经压缩的权重收益不大；决定稳定性的是分片、重试与校验。
+\end{warnbox}
+
+\subsection{SHA-256 校验：不要只看文件大小}
+
+文件大小一致并不代表内容完整。磁盘位翻转、下载中断未报错、镜像同步不完整，都可能产生“大小差不多但权重损坏”的文件。Muse-v0.1 项目中就曾遇到 Q4\_K\_M 量化权重下载损坏：服务能启动，但输出 token 反复循环、语音异常；重新下载并做 SHA-256 校验后才恢复正常。因此应把校验作为下载流程的强制步骤，而不是可选项：
+
+\begin{lstlisting}[language=bash,caption={下载后校验与 Manifest 检查（示例）}]
+# 单文件校验
+sha256sum "$DATA/models/<model>/<file>.gguf"
+
+# 与官方/清单中的哈希比对（示例：manifest 为 JSON/TSV，字段名按项目约定）
+python - <<'PY'
+import hashlib, json, pathlib
+manifest = json.load(open("manifest.json", encoding="utf-8"))
+root = pathlib.Path("/data/models")
+bad = []
+for item in manifest["files"]:
+    p = root / item["path"]
+    if not p.is_file():
+        bad.append((item["path"], "missing")); continue
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    digest = h.hexdigest()
+    size = p.stat().st_size
+    if digest != item["sha256"] or (item.get("size") and size != item["size"]):
+        bad.append((item["path"], f"mismatch size={size} sha256={digest[:12]}"))
+print("bad:", len(bad))
+for row in bad[:20]: print(row)
+PY
+\end{lstlisting}
+
+\subsection{目录规划与版本命名}
+
+建议把“模型仓库版本”和“运行目录”分开：在 \code{\$DATA} 下按 \code{models/}、\code{runtime/}、\code{outputs/}、\code{logs/} 分目录。\code{models/} 保存原始权重（只读，不在其中写入运行产物）；\code{runtime/} 保存会话、临时输出与缓存；\code{outputs/} 保存实验产物；\code{logs/} 保存日志。所有路径在脚本中通过环境变量或配置文件注入，避免硬编码用户名与绝对路径。权重目录不要提交到 git；如果必须共享清单，提交 \code{download\_manifest.json}（包含 URL、revision、大小、SHA-256 与目标相对路径），不提交权重本身。
+
+\begin{table}[htbp]
+\centering
+\caption{目录布局示例（占位符）}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.27\textwidth} X}
+\toprule
+路径 & 内容与生命周期 \\
+\midrule
+\code{\$HOME/code/\textless{}project\textgreater{}} & Git 仓库与脚本；可重建，禁止放大文件 \\
+\code{\$HOME/conda-envs/\textless{}env\textgreater{}} & 用户态 Python/编译器环境；按清单重建 \\
+\code{\$DATA/models/\textless{}model\textgreater{}} & 只读权重与校验清单；下载/升级时保留 revision 记录 \\
+\code{\$DATA/datasets/\textless{}name\textgreater{}} & 原始与处理后数据；记录处理脚本与版本 \\
+\code{\$DATA/runtime/\textless{}service\textgreater{}} & 服务会话、缓存、临时文件；有清理策略 \\
+\code{\$DATA/outputs/\textless{}run\textgreater{}} & 训练/推理产物、视频/音频/报告；重要产物及时回收 \\
+\code{\$DATA/logs/\textless{}service\textgreater{}} & 日志与 PID；按天轮转，避免占满磁盘 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{okbox}[数据搬运检查点]
+下载完成后先做“三对照”：文件存在且可读、大小与 manifest 一致、SHA-256 与 manifest 一致；对需要多文件组合的模型（如 LLM + tokenizer + config）再跑一次最小加载测试。只有最小加载通过，才算数据就绪。
+\end{okbox}
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item 所有下载源固定在明确 revision，并记录 URL 与哈希。
+  \item 任意文件均可通过一条命令复核 SHA-256，且校验失败会阻止服务启动或明确报警。
+  \item 节点无外网时，能在“本地下载+分片传输”和“反向转发代理”之间选择并说明理由。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第6章 ==============================
+\section{训练与推理架构注意事项}
+
+\subsection{显存预算：先算账，再启动}
+
+训练或推理之前，先用纸笔/脚本估算显存上限，再决定是否上线。对一个参数量为 $N$、每个参数占用 $b_w$ 字节的模型，仅权重就占 $b_w N$；推理时还需要 KV cache 与临时激活，训练时还要梯度、优化器状态和大量激活：
+
+\[
+  M_{\text{train}} \approx \underbrace{b_w N}_{\text{权重}} + \underbrace{b_g N}_{\text{梯度}} + \underbrace{b_o N}_{\text{优化器}} + \underbrace{M_{\text{act}}(B, T, L, H)}_{\text{激活}} + M_{\text{temp}}
+\]
+\noindent 其中 $B$ 为 batch size，$T$ 为序列长度，$L$ 为层数，$H$ 为隐藏维度；激活显存通常随 $B \times T$ 近似线性增长。全量 Adam 混合精度训练常见经验值是每参数约 16--20 字节起步（FP16 权重 + FP16 梯度 + FP32 主权重/动量等，再叠加激活），实际会因实现（ZeRO、checkpointing、融合优化器）而变。推理时：
+
+\[
+  M_{\text{infer}} \approx b_w N + 2 \cdot n_{\text{layer}} \cdot n_{\text{kv\_heads}} \cdot d_{\text{head}} \cdot T_{\text{ctx}} \cdot B \cdot b_{\text{kv}} + M_{\text{temp}}
+\]
+\noindent KV cache 项随上下文长度与并发数线性增长；长上下文服务的瓶颈常常不是权重，而是 KV cache。使用量化权重时记得把 \code{b\_w} 换成实际平均字节数，并给框架保留几百 MB 到数 GB 的临时空间。
+
+\subsection{混合精度、梯度累积与激活检查点}
+
+\textbf{混合精度（mixed precision）}用 FP16/BF16 执行矩阵运算，同时保留 FP32 主权重或关键归约，从而降低显存并利用 Tensor Core。使用 FP16 训练时通常需要 \code{GradScaler} 动态缩放 loss，避免梯度下溢；BF16 动态范围更大，通常不需要 GradScaler，但要求 GPU 支持。自动混合精度（AMP）不是“所有算子都半精度”，LayerNorm、softmax、loss 等通常仍保持 FP32；如果出现 NaN，先检查是否有不适合半精度的算子或数据异常。
+
+\textbf{梯度累积（gradient accumulation）}在显存不够时用小 batch 多次前向/反向，再合并梯度更新，使有效 batch size 等于 \code{micro\_batch $\times$ accumulation\_steps $\times$ data\_parallel}。它节省显存但不减少计算量；训练时需按累积步数正确缩放 loss，并注意 BatchNorm（若有）在累积下的统计偏差。
+
+\textbf{激活检查点（activation checkpointing / gradient checkpointing）}在前向时不保存全部中间激活，反向时重新计算，用额外计算换显存，常用于 Transformer 训练。它能把激活显存降到约 $O(\sqrt{\cdot})$ 或常数级，但会增加约 20\%--30\% 的计算时间；推理时一般不需要开启。
+
+\subsection{Batch size、DataLoader 与数据管道}
+
+Batch size 受显存、收敛效果和吞吐共同约束；不要盲目追求最大 batch。学习率通常需要随有效 batch 调整（线性缩放或 warmup），小数据集上过大 batch 可能导致泛化变差。DataLoader 的 \code{num\_workers} 不是越大越好：在 64 核共享机器上开 32 个 worker 可能挤占其他用户 CPU 与内存；建议从 4--8 开始，观察 \code{iostat}/\code{top} 与 GPU 利用率。\code{pin\_memory=True} 可加速主机到 GPU 的拷贝，但会占用锁页内存；\code{persistent\_workers=True} 可减少 epoch 间 worker 重建开销，同时要确保数据集支持多 worker 安全访问。
+
+\subsection{并行策略：DDP、FSDP、DeepSpeed 与 ZeRO}
+
+单卡放不下时，需要理解不同并行方式的通信与显存权衡：
+
+\begin{table}[htbp]
+\centering
+\caption{常见训练并行策略对比}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.13\textwidth} p{0.26\textwidth} X}
+\toprule
+策略 & 切分对象 & 适用场景与注意事项 \\
+\midrule
+DDP & 数据并行，每卡保留完整模型副本 & 模型能单卡放下时最简单；每步需 all-reduce 梯度，显存不随卡数减少，通信量大 \\
+FSDP & 参数、梯度、优化器状态分片 & PyTorch 原生；适合单卡放不下但不想引入外部框架；需注意 \code{auto\_wrap\_policy} 与 checkpoint 保存/加载的兼容性 \\
+DeepSpeed ZeRO-1/2/3 & 优化器/梯度/参数分片 & 生态成熟、配置灵活；ZeRO-3 省显存但通信更多；需确认版本与 CUDA/PyTorch 兼容 \\
+张量并行（TP） & 单层内的权重矩阵 & 单卡模型过大或需要降低单卡显存；通信频繁，最好配合 NVLink/高速互联 \\
+流水线并行（PP） & 按层切分到多卡 & 层数很多时可与 TP/DP 组合；需处理气泡与微批调度 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+对于扩散模型/多卡推理，\code{xfuser} 等框架可按空间/序列切分计算，但版本必须与 PyTorch/CUDA 严格匹配；Muse-v0.1 在 node-3 上就遇到过 \code{xfuser 0.8.x} 与 \code{torch 2.6} 的 \code{infer\_schema} 不兼容，最终固定到 \code{0.4.3}。推理框架的 \code{torch.compile} 也会引入编译时间、缓存目录与 Triton 依赖；在受限环境或冷启动敏感的服务中可以先关闭（\code{TORCH\_COMPILE\_DISABLE=1} 或框架开关），确认正确性后再评估收益。
+
+\subsection{Checkpoint、日志与断点续训}
+
+长任务必须假定“随时可能中断”。Checkpoint 应至少保存：模型权重、优化器状态、学习率调度器、梯度缩放器（如使用 AMP）、当前 step/epoch、随机数状态（如需严格复现）与配置/代码版本。保存时先写临时文件再原子重命名，避免中断留下半个文件；同时保留最近 $k$ 个 checkpoint，防止磁盘被历史版本占满。加载时支持 \code{--resume} 参数，并在日志里明确打印“从哪个 step 恢复、当前学习率、全局 batch”。日志至少包含时间戳、step、loss、学习率、grad norm、吞吐（tokens/s 或 samples/s）、显存峰值与数据加载耗时；使用 TensorBoard/W\&B 等工具时也保留本地文本日志，便于无网环境排查。
+
+\subsection{推理架构：常驻、批处理与显存隔离}
+
+推理服务通常比训练更关注首包延迟、吞吐与稳定性。要点包括：
+
+\begin{itemize}
+  \item \textbf{模型常驻：}启动时加载一次并 warmup，避免每个请求重复加载权重；\code{/health/ready} 在 warmup 完成前返回 503，完成后返回 200，供上游编排判断。
+  \item \textbf{显存隔离与并发控制：}多个模型/服务按 GPU 分卡部署，单卡内的共享状态用锁或队列串行化；明确 \code{max\_concurrency} 并在忙时返回可识别的错误码（例如 503 \code{QUEUE\_BUSY}），而不是无限排队拖垮延迟。
+  \item \textbf{上下文与缓存：}LLM 的 KV cache、扩散模型的隐变量缓存、TTS/声码器的流式缓存都要有明确的创建/复用/释放生命周期；切换会话时清理旧缓存，避免串音或显存泄漏。
+  \item \textbf{帧/块级流式输出：}实时音视频服务要按固定节拍输出并保证时间戳单调；生成端缓冲过多会导致首包延迟，发送端突发又会导致客户端抖动，需要同时考虑生成节奏与网络带宽（例如 512$\times$512 JPEG@25fps 约需数百 KB/s 至 1\,MB/s）。
+  \item \textbf{输入校验与安全：}对上传的音视频检查格式、时长、大小与静音；对路径/ID 做白名单或规范化，避免路径穿越；日志不要输出敏感内容。
+\end{itemize}
+
+\subsection{OOM 与异常处理清单}
+
+遇到 CUDA OOM 时，按以下顺序排查，而不是直接换卡：
+
+\begin{enumerate}
+  \item 确认是否真是显存不足：看 \code{nvidia-smi} 是否有其他进程占用、是否设置了 \code{CUDA\_VISIBLE\_DEVICES}\allowbreak{} 到正确卡。
+  \item 打印 \code{memory\_summary()} 与峰值，区分权重、优化器、激活、KV cache 与临时缓冲。
+  \item 推理：减小最大上下文/并发数、启用量化、分页/流式加载；训练：减小 micro batch、开启梯度累积/激活检查点、换 ZeRO/FSDP、降低分辨率/序列长度。
+  \item 检查是否未释放旧模型或缓存：\code{del model; gc.collect(); torch.cuda.empty\_cache()}，并确认没有多个进程共享同一张卡。
+  \item 如果显存看似充足却仍 OOM，检查碎片化、显存池配置、编译缓存以及框架预留；必要时重启常驻服务并清理临时缓存。
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{推理/训练常见异常与处理建议}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.24\textwidth} X}
+\toprule
+现象 & 排查方向 \\
+\midrule
+首包延迟很高 & 是否整轮生成完才发送；是否每次请求重新加载模型；是否缺少 warmup；网络是否缓冲/带宽不足 \\
+显存缓慢增长直至 OOM & 是否累计保存历史激活/缓存；会话结束是否释放；Python 对象/循环引用是否清理 \\
+多卡训练吞吐不升反降 & 是否跨 PCIe/NUMA 通信；batch 是否太小；NCCL 拓扑与进程亲和性；是否被 CPU 数据加载拖住 \\
+生成结果重复/乱码 & 权重损坏（先校验 SHA-256）；量化格式不匹配；解码参数异常；采样随机种子或温度设置 \\
+服务偶发 503/超时 & 并发队列满；下游模型进程卡死；隧道不稳定；超时设置过短；需结合日志与健康检查定位 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item 能在启动前写出显存预算与并发上限，并在运行中记录实际峰值。
+  \item 已配置 checkpoint 原子保存与恢复流程，并验证过一次“中断后从断点继续”。
+  \item 推理服务有健康检查、忙时错误码、缓存释放与日志脱敏。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第7章 ==============================
+\section{训练时间估算方法}
+
+\subsection{从 FLOPs 到 step time}
+
+训练一个 Transformer 模型时，前向与反向传播的总浮点运算量常近似为
+\[
+  C_{\text{train}} \approx 6 N D,
+\]
+\noindent 其中 $N$ 是参与计算的参数量（对 MoE 模型应使用激活参数量而非总参数量），$D$ 是训练 token 数；系数 6 来自前向约 $2ND$ 与反向约 $4ND$。推理（生成）时每 token 约
+\[
+  C_{\text{infer}} \approx 2 N D_{\text{gen}},
+\]
+\noindent 但推理还受到显存带宽与 KV cache 读取限制，实际吞吐往往不能只用 FLOPs 估算（见 7.4 节）。若已知单步处理 token 数 $B_{\text{tok}}$，则理论单步计算时间为
+\[
+  t_{\text{step}}^{\text{theory}} = \frac{6 N B_{\text{tok}}}{P_{\text{eff}}},
+\qquad
+  P_{\text{eff}} = P_{\text{peak}} \times \text{MFU},
+\]
+\noindent 其中 $P_{\text{peak}}$ 为所选精度下的峰值算力，MFU（Model FLOPs Utilization）为有效利用率。总训练时间还要加上通信、数据加载、评估与 checkpoint 时间：
+
+\[
+  T_{\text{total}} \approx \frac{D}{B_{\text{tok}}} \cdot
+  \left( \frac{6 N B_{\text{tok}}}{P_{\text{eff}}} + t_{\text{comm}} + t_{\text{data}} \right)
+  \times \frac{1}{\text{可用时间比例}}.
+\]
+
+\subsection{示例一：7B 模型全量微调}
+
+设 $N=7\times10^9$，使用两张 RTX 3090；FP16/BF16 Tensor Core 峰值每卡约 142 TFLOPS（具体数值以厂商规格为准），两卡理论峰值约 284 TFLOPS。假设 MFU 为 35\%，则有效算力约 99 TFLOPS。若有效 batch 为 32 条、每条 2048 token，则每步约 $B_{\text{tok}}=65{,}536$ token，理论计算量 $6ND = 6 \times 7\times10^9 \times 65{,}536 \approx 2.75\times10^{15}$ FLOPs，单步纯计算时间约 $2.75\times10^{15} / 9.9\times10^{13} \approx 27.8$ \,s。若数据加载与通信额外占 15\%，则约 32\,s/step。要训练 10 亿 token，需要约 $10^9 / 65{,}536 \approx 15{,}259$ 步，总时间约 $15{,}259 \times 32\text{ s} \approx 5.65$ 天（理想连续运行）。注意：7B 全量微调在单张 24\,GB 卡上通常放不下，上述估算假设使用了 FSDP/ZeRO 或更大显存的多卡环境；如果显存不足，必须降低 batch/启用分片，这又会改变 MFU 与通信开销。
+
+\subsection{示例二：LoRA 微调与推理吞吐}
+
+LoRA 只训练低秩适配器，优化器状态与梯度显存大幅降低，但前向/反向仍要经过基座模型的大部分计算，因此 FLOPs 不会因为可训练参数少而同比例下降，时间收益主要来自“能开更大 batch、减少通信/分片开销”。估算时仍以基座模型 $N$ 计算 FLOPs，再按实际可达到的 MFU 修正。
+
+推理 decode 阶段则常受显存带宽约束：每生成 1 个 token 需要读取约 $b_w N$ 字节的权重（忽略缓存与并行），若单卡有效带宽为 $BW$（GB/s），则粗略上限为
+\[
+  \text{tokens/s} \approx \frac{BW \times 10^9}{b_w N}.
+\]
+例如 $N=7\times10^9$、FP16（$b_w=2$）权重约 14\,GB，在有效带宽 700\,GB/s 的卡上，理论上限约 $700/14=50$ token/s（实际受 kernel、KV cache、批处理与调度影响通常更低）。量化到 INT4 后权重约 3.5\,GB，带宽上限可显著提高，但要注意反量化开销与质量损失。
+
+\subsection{扩散/语音/视频模型的估算}
+
+扩散模型（diffusion）每步都要多次 U-Net/DiT 前向，总计算量随推理步数、分辨率、条件长度增加；语音/视频生成还包含音频编码、文本 LLM、声码器与视觉渲染等多个阶段。此时最可靠的方法是：\textbf{分阶段实测单块时间，再乘以块数}。例如某 2D 肖像渲染器每个 24 帧块耗时约 1.0--1.1\,s（RTX 3090，Lite 模型），25\,fps 下每秒视频需要约 25 帧，即约 1 块/秒；若回复音频 11.5\,s，生成约 12 个块，仅渲染就约 12\,s，再叠加 LLM/语音合成时间即可得到首帧延迟量级。理论峰值只能给上限，工程优化（如减少分辨率、量化、分块流水线）必须用实测验证。
+
+\subsection{实测与理论对比：用 MFU 校准}
+
+实际项目中建议记录每次运行的：模型参数量、精度、batch/token 数、单步时间、GPU 利用率、显存峰值、通信占比。将实测单步时间代入反算 MFU：
+\[
+  \text{MFU}_{\text{实测}} = \frac{6 N B_{\text{tok}}}{t_{\text{step}} \cdot P_{\text{peak}} \cdot n_{\text{gpu}}}.
+\]
+如果 MFU 远低于预期，优先排查数据加载是否成为瓶颈（GPU 利用率锯齿/长期低于 30\%）、是否频繁同步、batch 是否过小、是否走了慢路径（如未使用 Tensor Core、禁用了 compile、CPU fallback）。用实测 MFU 和吞吐线性外推剩余时间，并保留置信区间（多次取中位数或均值），比拍脑袋估“一小时”可靠得多。
+
+\begin{table}[htbp]
+\centering
+\caption{估算参数与实测记录模板}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.22\textwidth} X}
+\toprule
+记录项 & 说明 \\
+\midrule
+硬件/精度 & GPU 型号与数量、FP16/BF16/INT4、驱动与 CUDA 版本 \\
+计算量 & 激活参数量 $N$、每步 token 数/样本数、总 token 数 \\
+耗时分解 & 前向/反向、数据加载、通信、checkpoint、评估各自耗时 \\
+资源指标 & GPU 利用率、显存峰值、CPU/IO 利用率、网络吞吐 \\
+实测结果 & step time 中位数、MFU、tokens/s、预计总时长与误差来源 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item 能用 $6ND$ 公式快速估算训练总 FLOPs，并知道 MoE 要用激活参数量。
+  \item 至少做过一次实测 MFU/吞吐对比，并写明与理论差异的原因。
+  \item 推理服务知道显存带宽、KV cache 与并发上限对 tokens/s 的影响。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第8章 ==============================
+\section{后台运行、监控与运维}
+
+\subsection{进程托管：tmux、screen、setsid 与 nohup}
+
+SSH 会话断开时，前台进程通常会收到 SIGHUP 而退出。长任务应使用会话复用工具或显式的守护方式：
+
+\begin{table}[htbp]
+\centering
+\caption{后台运行方式对比}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.16\textwidth} p{0.30\textwidth} X}
+\toprule
+方式 & 优点 & 注意点与适用场景 \\
+\midrule
+tmux & 会话可随时重连、分屏、复制粘贴；功能丰富 & 需要系统安装；适合交互式训练/调试；注意共享节点上的 socket 权限 \\
+screen & 极简、兼容性好、CentOS 常见 & 某些环境下会话可能随 SSH 异常断开而消失；需配合日志与 PID 文件；\code{screen -ls} 检查 \\
+nohup + setsid & 不依赖终端复用器，适合 systemd/脚本启动 & 需重定向 stdout/stderr 到日志文件，记录 PID；进程异常退出不会自动重启 \\
+supervisor/systemd & 自动重启、日志管理、开机自启 & 通常需要管理员权限；共享节点上由管理员配置才可用 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+一个稳健的后台启动模板如下（输出日志、记录 PID、避免父进程退出影响）：
+
+\begin{lstlisting}[language=bash,caption={后台启动服务并记录 PID/日志（示例）}]
+cd "$HOME/code/<project>"
+LOG_DIR="$DATA/logs"; RUN_DIR="$DATA/runtime"
+mkdir -p "$LOG_DIR" "$RUN_DIR"
+
+# 方式 A：setsid + nohup（脚本无交互、适合服务）
+setsid nohup bash -c '
+  exec python -u -m my_service
+' > "$LOG_DIR/my_service.log" 2>&1 < /dev/null &
+echo $! > "$RUN_DIR/my_service.pid"
+
+# 方式 B：screen（便于重新附着查看）
+screen -dmS my-service bash -c '
+  cd "$HOME/code/<project>" && python -u -m my_service \
+  >> "$DATA/logs/my_service.log" 2>&1
+'
+# 重新附着：screen -r my-service；离开但不终止：Ctrl-A 然后按 D
+
+# 验证：进程、端口、健康检查
+ps -fp "$(cat "$RUN_DIR/my_service.pid")"
+ss -ltnp | grep ":<PORT>"
+curl -sS --max-time 5 http://127.0.0.1:<PORT>/health/ready
+\end{lstlisting}
+
+注意：Muse-v0.1 的实践表明，某些环境下 \code{screen} 会话会随 SSH 异常断连而消失，因此除了 screen 外还必须写 PID 文件、用日志文件确认启动完成，并在重启后检查 \code{screen -ls}、\code{ps}、端口健康检查三者一致。另外，PID 文件必须记录真实服务进程（而不是 wrapper 或 grep 自身），重启脚本要先确认旧进程确实退出、自身 PID 匹配，避免错误杀进程。
+
+\subsection{日志管理与轮转}
+
+日志必须写到文件并由标准输出重定向，不能只依赖终端回滚。建议命名包含服务名与日期，并用 \code{logrotate} 或应用内大小轮转（例如每 100\,MB 切分、保留 7 份）。没有 root 权限时，可在自己的 cron/定时任务中执行 \code{logrotate -s} 或脚本移动；应用内可用 Python \code{RotatingFileHandler}。日志至少包含：启动/就绪时间、请求 ID、关键参数、错误堆栈、显存与耗时统计；不要输出密码、token、上传音频原文与敏感路径。
+
+\subsection{监控：GPU、内存、磁盘与网络}
+
+长期任务要有最小监控集合，防止“进程在跑但实际卡死/磁盘满了”：
+
+\begin{lstlisting}[style=plaincode,caption={轻量监控命令组合}]
+# GPU 实时采样（每秒）
+nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu \
+  --format=csv -l 1
+
+# 或采样到日志（适合事后分析）
+nvidia-smi dmon -s pucvmet -o DT -f "$DATA/logs/gpu_dmon.csv"
+
+# 系统资源
+free -h; vmstat 1 5; iostat -xz 1 3; df -h "$DATA"; du -sh "$DATA"/* | sort -h | tail
+
+# 查看自己的进程树与端口
+ps -u "$USER" -o pid,ppid,etime,%cpu,%mem,cmd --sort=-%mem | head -20
+ss -ltnp | grep -E "<PORT>"
+\end{lstlisting}
+
+如果 GPU 利用率长期接近 0，而进程仍在运行，常见原因是数据加载阻塞、等待锁/队列、下游网络卡住或 NCCL 通信死锁；应结合日志和 \code{py-spy} 等工具定位，而不是直接重启。如果显存持续上涨，警惕缓存未释放、循环引用或异常重试；如果磁盘被日志/checkpoint 占满，服务会在写入时失败甚至影响同机其他用户。
+
+\subsection{共享机器礼貌与禁止事项}
+
+\begin{warnbox}[共享节点操作红线]
+\begin{itemize}
+  \item 不执行 \code{sudo}、不修改系统级包、不改驱动与内核、不删除他人文件。
+  \item 不 \code{kill} 非自己启动的进程；不占用全部 GPU 导致他人无法呼吸；不在共享目录留下匿名临时大文件。
+  \item 提交长任务前检查当前 GPU 占用并设置资源上限；优先在分配给你的卡上运行，必要时申请排队。
+  \item 不把外网代理端口长期暴露给不可信网络；下载完成后关闭反向隧道；不使用校园网/公司网做超出授权的大流量传输。
+  \item 发现异常（硬件错误、驱动报错、节点失去响应）及时记录并通知管理员，不要尝试自行重置 GPU 或重启机器。
+\end{itemize}
+\end{warnbox}
+
+\subsection{常见错误速查表}
+
+\begin{longtable}{>{\bfseries\small}p{0.27\textwidth} p{0.32\textwidth} p{0.32\textwidth}}
+\caption{云 GPU 使用常见错误速查}\\
+\toprule
+现象/错误 & 可能原因 & 处理步骤 \\
+\midrule
+\endfirsthead
+\toprule
+现象/错误 & 可能原因 & 处理步骤 \\
+\midrule
+\endhead
+\midrule
+\multicolumn{3}{r}{（续下页）}\\
+\endfoot
+\bottomrule
+\endlastfoot
+\code{Connection refused} & 端口未监听、服务未启动或隧道断 & 检查服务 PID/日志；\code{ss -ltnp} 确认监听地址与端口；检查隧道进程或重建隧道 \\
+\code{Connection reset by peer} / \allowbreak \code{banner exchange} & 网络抖动、跳板机限流、TCP 被中间设备重置 & 加超时与保活；重试；换网络/减少并发；大文件改分片传输；确认服务端未限流 \\
+\code{kex\_exchange\_}\allowbreak\code{identification} / \code{UNKNOWN\allowbreak\ port\ 65535} & SSH 握手阶段被丢包/连接风暴/端口耗尽 & 降低连接频率；检查本地端口/进程；稍后重试并先验证跳板机可达 \\
+\code{REMOTE HOST IDENTIFICATION HAS CHANGED} & 主机重装或 IP 复用 & 核实后执行 \code{ssh-keygen -R \textless{}host\textgreater{}}，不要直接关闭主机指纹校验 \\
+\code{Permission denied (publickey)} & 公钥未部署、私钥不对、\code{IdentitiesOnly} 或权限过宽 & 检查 \code{ssh -v}；确认 \code{authorized\_keys} 与私钥匹配；私钥权限收紧 \\
+\code{CUDA driver version is insufficient} & 驱动过旧或 PyTorch CUDA 版本过高 & 核对 \code{nvidia-smi} 与 \code{torch.version.cuda}；换兼容 cu118/cu121 轮子或申请升级驱动 \\
+\code{CUDA out of memory} & 批量/序列过大、KV cache/激活过多、其他进程占卡 & 按第 6 章清单排查；降 batch/上下文；开启 checkpointing/量化/ZeRO；确认 GPU 选择正确 \\
+\code{GLIBC\_2.28} 缺失 & 轮子要求新 glibc（CentOS 7 为 2.17） & 换 manylinux2014 旧轮子或源码编译；不要替换系统 glibc \\
+\code{libGL.so.1: cannot open shared object file} & 缺少图形/OpenGL 库 & 无头环境装 headless 版本（如 \code{opencv-headless}）或由管理员安装依赖 \\
+\code{No space left on device} & 日志/checkpoint/缓存/临时文件占满磁盘 & \code{du} 定位并清理自己的临时文件；启用日志轮转；检查 inode \\
+\code{tmux/screen} 会话消失或进程被杀 & 依赖终端/连接、SIGHUP、节点重启 & 使用 setsid+nohup 或服务管理器；写 PID 与日志；重启后检查进程与健康接口 \\
+任务未用 GPU（利用率 0） & 设备不可见、算子 CPU fallback、数据加载阻塞 & 检查 \code{CUDA\_VISIBLE\_DEVICES} 与 \code{torch.cuda.is\_available()}；看数据管道与日志；确认输入/模型确实在 CUDA 上 \\
+推理输出乱码/重复 & 权重损坏、量化不匹配、解码参数异常 & 先做 SHA-256 校验；核对 tokenizer/量化格式；调温度/top-p；复现最小样例 \\
+服务健康检查 503 & 模型未加载/warmup 未完成/下游不可达/并发满 & 看服务日志与依赖健康检查；确认 \code{/health/ready} 语义；忙时返回明确错误码并重试 \\
+中文乱码/编码错误 & Windows 终端 GBK 与代码 UTF-8 不一致、写文件未指定编码 & Python 文件读统一 \code{encoding="utf-8"}；脚本设置 \code{PYTHONIOENCODING=utf-8}；路径与输出规范化 \\
+\code{conda/pip} 下载超时 & 无外网或镜像不可达 & 使用镜像源/本地 wheelhouse；借用反向代理；离线下载后校验传输 \\
+\end{longtable}
+
+\begin{keybox}[本章检查点]
+\begin{itemize}
+  \item 启动后台服务后，能通过 PID 文件、日志、端口和健康检查四件事确认它真的活着。
+  \item 已配置日志轮转与最小监控，知道如何清理自己的临时文件而不影响他人。
+  \item 遇到错误时先按“网络 $\rightarrow$ 环境 $\rightarrow$ 数据 $\rightarrow$ 框架 $\rightarrow$ 模型”分层排查，并保留命令输出证据。
+\end{itemize}
+\end{keybox}
+
+% ============================== 第9章 ==============================
+\section{交付前检查清单与术语表}
+
+\subsection{开新节点检查清单}
+
+\begin{longtable}{p{0.05\textwidth} p{0.42\textwidth} p{0.43\textwidth}}
+\toprule
+序号 & 检查项 & 通过标准/证据 \\
+\midrule
+\endfirsthead
+\toprule
+序号 & 检查项 & 通过标准/证据 \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+1 & 登录与网络路径 & 能通过跳板机免密登录；内部/外部端口转发可达 \\
+2 & 权限与目录 & \code{\$HOME}/\code{\$DATA} 可写；不在系统目录写文件；不依赖 sudo \\
+3 & GPU 可见性 & \code{nvidia-smi} 正常；\code{CUDA\_VISIBLE\_DEVICES} 符合分配；无他人占满显存 \\
+4 & 驱动与 glibc & 记录 \code{nvidia-smi} 驱动/CUDA 上限与 \code{ldd --version} \\
+5 & 用户态环境 & Python/编译器/CMake/Ninja/关键依赖可用；最小 CUDA 矩阵乘通过 \\
+6 & 模型与数据 & manifest 固定 revision；文件大小与 SHA-256 校验通过；最小加载通过 \\
+7 & 推理/训练服务 & 常驻加载与 warmup；\code{/health/ready} 200；忙时错误码明确；日志落盘 \\
+8 & 后台与恢复 & screen/tmux 或 setsid+nohup；PID 文件与日志齐全；服务可优雅停止/重启 \\
+9 & 监控与清理 & GPU/磁盘/内存监控命令可用；临时文件与会话有清理策略 \\
+10 & 安全与脱敏 & 仓库/报告/日志无真实 IP/账号/密钥/密码/授权码；服务仅绑回环或受控端口 \\
+\end{longtable}
+
+\subsection{术语表}
+
+\begin{longtable}{>{\bfseries}p{0.24\textwidth} p{0.66\textwidth}}
+\toprule
+术语 & 说明 \\
+\midrule
+\endhead
+SSH & Secure Shell，加密远程登录与端口转发协议 \\
+ProxyJump & OpenSSH 的多跳连接机制，通过跳板机转发 SSH 连接 \\
+端口转发（\code{-L}/\code{-R}） & 分别把远端服务映射到本地、把本地服务映射到远端 \\
+SM & Streaming Multiprocessor，GPU 的核心计算单元 \\
+warp & GPU 调度器按 32 线程为一组发射执行的基本单位 \\
+Tensor Core & 面向矩阵乘加的专用计算单元，支持低精度高吞吐 \\
+HBM/GDDR & GPU 使用的高带宽显存；容量决定模型与缓存放置 \\
+PCIe/NVLink & 主机与 GPU、GPU 与 GPU 之间的互连通道 \\
+MIG & Multi-Instance GPU，把单卡切分为隔离实例的技术 \\
+cuDNN & NVIDIA 的深度神经网络算子库 \\
+MFU & Model FLOPs Utilization，有效算力占峰值算力的比例 \\
+KV cache & Transformer 推理缓存的历史 Key/Value，随上下文与并发增长 \\
+DDP/FSDP/ZeRO & 常见分布式训练并行与分片策略 \\
+Checkpoint & 训练过程的权重与优化器状态快照，用于断点续训 \\
+SIGTERM/SIGKILL & 优雅终止/强制终止信号；共享节点只应管理自己的进程 \\
+SHA-256 & 用于校验文件完整性的密码学哈希算法 \\
+\end{longtable}
+
+\subsection{延伸阅读}
+
+\begin{itemize}
+  \item OpenSSH 官方手册：\code{ssh\_config(5)}、\code{ssh(1)}、\code{ssh-keygen(1)}，重点阅读 ProxyJump 与端口转发章节。
+  \item NVIDIA CUDA C++ Programming Guide 与 Best Practices Guide：线程层级、内存层级、占用率与 Tensor Core。
+  \item PyTorch 官方文档：CUDA semantics、AMP、DDP/FSDP、\code{torch.cuda.memory} 与性能调优指南。
+  \item Hugging Face Hub 文档与 ModelScope 文档：固定 revision、断点续传与镜像配置。
+  \item 你所在团队的运维台账：节点清单、端口分配、权限申请流程与故障联系人（不要在公开文档中记录敏感值）。
+\end{itemize}
+
+\vspace{1em}
+\begin{notebox}[结语]
+云 GPU 的高效使用来自“可验证的习惯”：每次连接都确认路径，每次环境变更都留下清单，每次下载都做哈希校验，每次训练都记录耗时与显存，每次后台启动都写 PID 与日志，每次服务上线都给出健康检查与错误码。把这些动作固化成脚本和检查表，你就能把不可控的“玄学问题”变成可复现、可交接的工程流程。
+\end{notebox}
+
+\end{document}
