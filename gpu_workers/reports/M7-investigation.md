@@ -12,7 +12,7 @@
 
 | 层 | 行为 | 验证结果 |
 | --- | --- | --- |
-| 前端/后端 | persona 参考录音保存到 `MediaAsset`，`POST /v1/sessions` multipart 带 `portrait_file`/`ref_audio_file` | Muse-back 核查字段正确；服务端文件存在（真实用户 fdfab：48k 5.22s WAV；另有测试占位 6.52s 22.05k WAV） |
+| 前端/后端 | persona 参考录音保存到 `MediaAsset`，`POST /v1/sessions` multipart 带 `portrait_file`/`ref_audio_file` | Muse-back 核查字段正确；服务端文件存在（真实用户底档：48k 5.22s WAV；另有测试占位 6.52s 22.05k WAV） |
 | bridge `/v1/sessions` | 保存 `ref_audio.raw`，`ffmpeg` 转 16k mono s16le，截断到 15s 写入 `ref_audio_16k.wav` | 近期测试会话 ref 5.28s/12.36s 正常转换；早期测试 persona 有 0.02s（684B，320 samples）的无效参考录音，APM `n_pos=1`，属素材问题，不是本次线上用户主因 |
 | bridge `omni_client.init_context` | `POST /v1/stream/omni_init`：`{"media_type":1,"use_tts":true,"duplex_mode":false,"tts_gpu_layers":99,"token2wav_device":"gpu:0","output_dir":...,"voice_audio":<ref_wav>}`；随后 `POST /v1/stream/prefill {"audio_path_prefix":<ref_wav>,"cnt":0,"text":""}` | `server-omni.cpp` L153 解析 `voice_audio` 后**未使用**（全文件仅此一处出现）；`omni_init` 内不调用 `stream_prefill` |
 | llama.cpp-omni 系统提示 | `stream_prefill(index=0)` 在 `voice_clone_prompt` 与 `assistant_prompt` 之间嵌入 `omni_audio_embed_make_with_filename(ref_audio)` | omni 日志实测：`system prompt ref_audio: .../ref_audio_16k.wav`、`ref_audio embedding: n_pos=53`、`n_keep=122`；每会话仅一次 `stream_prefill(index=0)`，无双重 prefill（`system_prompt_initialized` 也会阻止二次 index=0） |
@@ -26,13 +26,13 @@
 
 | 文件 | 时长 | 中位 F0 | 说明 |
 | --- | --- | --- | --- |
-| `ref_2171`（用户参考） | 5.28s | 114.3 Hz | 男声 |
-| `out_2171`（回复 TTS） | 2.88s | 235.3 Hz | 输出女声 |
-| `ref_aad`（另一用户参考） | 12.36s | 111.9 Hz | 男声 |
-| `out_aad`（回复 TTS） | 4.80s | 280.7 Hz | 输出女声 |
+| `ref_A`（用户参考） | 5.28s | 114.3 Hz | 男声 |
+| `out_A`（回复 TTS） | 2.88s | 235.3 Hz | 输出女声 |
+| `ref_B`（另一用户参考） | 12.36s | 111.9 Hz | 男声 |
+| `out_B`（回复 TTS） | 4.80s | 280.7 Hz | 输出女声 |
 | `default_ref`（仓库默认参考音） | 6.02s | 246.2 Hz | 默认女声 |
 
-MFCC 余弦相似度（越高越接近）：`out_2171` vs `default_ref` = **0.985**，vs `ref_2171` = 0.954；`out_aad` vs `default_ref` = **0.990**，vs `ref_aad` = 0.918；两个不同男声 ref 的回复彼此相似度 **0.994**。结合源码证据：输出音色锁定在 `prompt_cache.gguf` 的默认说话人，system prompt 中的 ref audio 只能影响语义/部分韵律，无法改变 vocoder 的说话人嵌入。
+MFCC 余弦相似度（越高越接近）：`out_A` vs `default_ref` = **0.985**，vs `ref_A` = 0.954；`out_B` vs `default_ref` = **0.990**，vs `ref_B` = 0.918；两个不同男声 ref 的回复彼此相似度 **0.994**。结合源码证据：输出音色锁定在 `prompt_cache.gguf` 的默认说话人，system prompt 中的 ref audio 只能影响语义/部分韵律，无法改变 vocoder 的说话人嵌入。
 
 与 Hugging Face 官方 MiniCPM-o-4.5 用法对照：官方 voice cloning 示例除 `get_sys_prompt(ref_audio=...)` 外，还要求 `model.init_token2wav_cache(ref_audio)`（`docs/reference/minicpmo_hf.md` L1305/L1415）；当前 C++ `server-omni` 缺少的正是“按会话 ref audio 初始化 Token2Wav cache”这一步。
 
@@ -54,7 +54,7 @@ MFCC 余弦相似度（越高越接近）：`out_2171` vs `default_ref` = **0.98
 
 ### 2.1 bridge 侧帧审计（`gpu_workers/tests/ws_frame_audit.py`）
 
-在 node-3 直连 bridge `127.0.0.1:18091` 运行真实一轮（真实人像 + 参考录音 + 用户语音），结果 `rc=0`：
+在 GPU 节点直连 bridge `127.0.0.1:18091` 运行真实一轮（真实人像 + 参考录音 + 用户语音），结果 `rc=0`：
 
 | 指标 | 实测值 |
 | --- | --- |
@@ -65,23 +65,23 @@ MFCC 余弦相似度（越高越接近）：`out_2171` vs `default_ref` = **0.98
 | 数量对齐 | 816:408 = 2:1；`audio_duration_ms=16320` = 408×40 |
 | 时间戳 | 严格递增；第一音频 ts=17491，第一视频 ts=17521（=+30ms），最后视频 ts=33801；对齐错误 0 |
 
-此前 `tests/ws_smoke.py` 亦得到 512×512 JPEG、576 音频/288 视频、打断 5.6ms/0 后续帧；Muse-back 独立直连 bridge 也测得 168–192 帧全部 512×512 有效 JPEG（8–22KB），真实人像首帧为清晰人脸+`AI GENERATED` 水印；占位肖像（纯粉色）输出粉色渐变属素材内容而非丢帧。样本保存于 node-3 `$DATA/Muse/outputs/m7-frames/`。
+此前 `tests/ws_smoke.py` 亦得到 512×512 JPEG、576 音频/288 视频、打断 5.6ms/0 后续帧；Muse-back 独立直连 bridge 也测得 168–192 帧全部 512×512 有效 JPEG（8–22KB），真实人像首帧为清晰人脸+`AI GENERATED` 水印；占位肖像（纯粉色）输出粉色渐变属素材内容而非丢帧。样本保存于 GPU 节点 `$DATA/Muse/outputs/m7-frames/`。
 
 ### 2.2 本地平滑链路：前端渲染正常
 
 用 Playwright（Chromium，fake mic）实测：
 
-- **本地 dev 前端 `127.0.0.1:5174` + 本地后端 `127.0.0.1:8000` + node-3 bridge（18092 隧道）**，选真实人像底档：
+- **本地 dev 前端（`127.0.0.1:5174`）+ 本地后端（`127.0.0.1:8000`）+ GPU 节点 bridge（18092 隧道）**，选真实人像底档：
   - 收到 120×`0x03`；`createImageBitmap` 成功 120 次、失败 0；Canvas `drawImage` 调用 120 次；画布像素 `mean≈181.3, std≈70.4`（人像内容，非黑屏），说明前端 `RealtimePlayback`/Canvas 渲染路径本身正常。
 - 公网 `https://sentiluna.linkling.cn`（同一套前端源码/构建）：
   - 能收到 `0x02`/`0x03`，`createImageBitmap` 成功（120 帧），但 Canvas `drawImage` 仅 0–1 次，像素停在黑屏或首帧粉色；即帧已到浏览器但几乎不再绘制。
 
 ### 2.3 公网传输时序：成簇/滞后导致前端丢弃
 
-用 Python WS 直连公网后端 `/ws/v1/sessions/{id}` 实测（`5d918` 底档，合成 1s 220Hz 语音 + 1s 静音触发 VAD）：
+用 Python WS 直连公网后端 `/ws/v1/sessions/{id}` 实测（线上测试底档，合成 1s 220Hz 语音 + 1s 静音触发 VAD）：
 
 - `0x03` 的帧内时间戳本身严格相差 40ms（正常），但**到达时间**成簇且平均滞后增长：首视频到达相对媒体时间已有约 1.0s 偏移，后续 lag 到 1–2s；相邻到达间隔出现 200–720ms 的簇间隔；96 帧（3.84s 媒体）从首帧到 `reply.done` 实际跨度约 7.7s（有效吞吐约 250KB/s，而 512×512 JPEG@25fps 的码率约 0.5–0.85MB/s）。本地 dev 通过本地后端到同一 bridge 的路径则接近匀速（120 帧在约 6s 内完成，draws=120）。
-- 前端 `RealtimePlayback` 逻辑：首个 `0x02` 到达时把媒体时间戳锚定到 `AudioContext.currentTime + 80ms`；`VideoFrameQueue.takeDue` 把早于 `mediaTime - 120ms` 的帧全部丢弃；`handleAudioFrame` 对晚于计划时间 35ms 的音频帧也直接丢弃。公网突发/滞后下，首帧有时被丢，后续帧经常整体落在 stale 窗口之外，于是画布停在黑屏或第一帧（且线上 `5d918`/`4584df7d` 肖像是纯粉占位图，第一帧也只是粉色渐变）。
+- 前端 `RealtimePlayback` 逻辑：首个 `0x02` 到达时把媒体时间戳锚定到 `AudioContext.currentTime + 80ms`；`VideoFrameQueue.takeDue` 把早于 `mediaTime - 120ms` 的帧全部丢弃；`handleAudioFrame` 对晚于计划时间 35ms 的音频帧也直接丢弃。公网突发/滞后下，首帧有时被丢，后续帧经常整体落在 stale 窗口之外，于是画布停在黑屏或第一帧（且线上测试底档的肖像是纯粉占位图，第一帧也只是粉色渐变）。
 - 叠加体验因素：当前实现是“整轮 omni + FlashHead 生成完成后才按 40ms tick 下发”，公网首帧实测约 15–25s；在首帧到达前画布保持黑色，用户容易判断为“没有视频”。
 
 ### 2.4 归因与修复建议
@@ -97,10 +97,10 @@ MFCC 余弦相似度（越高越接近）：`out_2171` vs `default_ref` = **0.98
 ## 3. 交付物与复现
 
 - `gpu_workers/tests/ws_frame_audit.py`：bridge WS 帧审计脚本（逐帧验证 0x02/0x03、时间戳对齐、保存样本）。
-- 复现命令（node-3 flashhead 环境）：`python tests/ws_frame_audit.py --sample-dir $DATA/Muse/outputs/m7-frames`（`rc=0` 表示全部通过）。
+- 复现命令（GPU 节点 flashhead 环境）：`python tests/ws_frame_audit.py --sample-dir $DATA/Muse/outputs/m7-frames`（`rc=0` 表示全部通过）。
 - `gpu_workers/tests/ws_smoke.py`：上一里程碑的真实轮次 + 打断测试。
 - Muse-back 独立报告：`backend/reports/M7-investigation.md`（已采纳音色根因与占位肖像说明）。
-- 已同步 Muse-front：`D:/Sentiluna/data/tmp/m7-*` 抓帧与公网到达时序证据、前端修复建议；同步 Muse-captain 进展。
+- 已同步 Muse-front：临时抓帧与公网到达时序证据（本地临时目录，不纳入仓库）、前端修复建议；同步 Muse-captain 进展。
 
 ## 4. 后续待办
 

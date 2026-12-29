@@ -86,7 +86,7 @@
   breaklines=true, breakatwhitespace=false, showstringspaces=false,
   tabsize=2, aboveskip=0.7em, belowskip=0.7em,
   xleftmargin=0.6em, xrightmargin=0.6em,
-  keywordstyle=\color{linkblue}\bfseries, commentstyle=\color{muted}\itshape,
+  keywordstyle=\color{linkblue}\bfseries, commentstyle=\color{muted},
   numbers=left, numberstyle=\tiny\color{muted}, numbersep=6pt
 }
 \lstdefinestyle{plaincode}{
@@ -330,7 +330,7 @@ Host gpu-node-tunnel
 
 ProxyJump（\code{-J}）会在本地与跳板机之间建立一条 TCP 转发，再通过跳板机连接最终目标。它不需要在跳板机上安装额外软件，也不会把最终目标的私钥复制到跳板机。与旧式 \code{ProxyCommand ssh jump nc \%h \%p} 相比，ProxyJump 由 OpenSSH 原生支持，对 Windows 也更稳定。
 
-如果跳板机需要不同的用户名或端口，可以写成 \code{-J \textless{}JUMP\_USER\textgreater{}@\textless{}JUMP\_HOST\textgreater{}:\textless{}JUMP\_PORT\textgreater{}}，最终目标再写 \code{\textless{}USER\textgreater{}@\textless{}NODE\_IP\textgreater{}:\textless{}NODE\_PORT\textgreater{}}。注意 ProxyJump 只负责转发 SSH 连接本身，不会自动转发其他业务端口；需要访问远端 18090/18091 这类服务时，应另外配置 \code{LocalForward}。
+如果跳板机需要不同的用户名或端口，可以写成 \code{-J} 与 \code{<JUMP\_USER>@<JUMP\_HOST>} 再加上 \code{:<JUMP\_PORT>}，最终目标再写 \code{\textless{}USER\textgreater{}@\textless{}NODE\_IP\textgreater{}:\textless{}NODE\_PORT\textgreater{}}。注意 ProxyJump 只负责转发 SSH 连接本身，不会自动转发其他业务端口；需要访问远端 18090/18091 这类服务时，应另外配置 \code{LocalForward}。
 
 \subsection{端口转发：本地转发、反向转发与代理借用}
 
@@ -577,7 +577,7 @@ ldd --version | head -1          # glibc 版本
 \begin{table}[htbp]
 \centering
 \caption{目录规划原则}
-\begin{tabularx}{\textwidth}{>{\bfseries}p{0.16\textwidth} p{0.25\textwidth} X}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.20\textwidth} p{0.25\textwidth} X}
 \toprule
 目录 & 典型用途 & 原因与注意事项 \\
 \midrule
@@ -946,14 +946,14 @@ SSH 会话断开时，前台进程通常会收到 SIGHUP 而退出。长任务�
 \begin{table}[htbp]
 \centering
 \caption{后台运行方式对比}
-\begin{tabularx}{\textwidth}{>{\bfseries}p{0.16\textwidth} p{0.30\textwidth} X}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.21\textwidth} p{0.30\textwidth} X}
 \toprule
 方式 & 优点 & 注意点与适用场景 \\
 \midrule
 tmux & 会话可随时重连、分屏、复制粘贴；功能丰富 & 需要系统安装；适合交互式训练/调试；注意共享节点上的 socket 权限 \\
 screen & 极简、兼容性好、CentOS 常见 & 某些环境下会话可能随 SSH 异常断开而消失；需配合日志与 PID 文件；\code{screen -ls} 检查 \\
 nohup + setsid & 不依赖终端复用器，适合 systemd/脚本启动 & 需重定向 stdout/stderr 到日志文件，记录 PID；进程异常退出不会自动重启 \\
-supervisor/systemd & 自动重启、日志管理、开机自启 & 通常需要管理员权限；共享节点上由管理员配置才可用 \\
+systemd / supervisord & 自动重启、日志管理、开机自启 & 通常需要管理员权限；共享节点上由管理员配置才可用 \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1052,7 +1052,7 @@ ss -ltnp | grep -E "<PORT>"
 \code{libGL.so.1: cannot open shared object file} & 缺少图形/OpenGL 库 & 无头环境装 headless 版本（如 \code{opencv-headless}）或由管理员安装依赖 \\
 \code{No space left on device} & 日志/checkpoint/缓存/临时文件占满磁盘 & \code{du} 定位并清理自己的临时文件；启用日志轮转；检查 inode \\
 \code{tmux/screen} 会话消失或进程被杀 & 依赖终端/连接、SIGHUP、节点重启 & 使用 setsid+nohup 或服务管理器；写 PID 与日志；重启后检查进程与健康接口 \\
-任务未用 GPU（利用率 0） & 设备不可见、算子 CPU fallback、数据加载阻塞 & 检查 \code{CUDA\_VISIBLE\_DEVICES} 与 \code{torch.cuda.is\_available()}；看数据管道与日志；确认输入/模型确实在 CUDA 上 \\
+任务未用 GPU（利用率 0） & 设备不可见、算子 CPU fallback、数据加载阻塞 & 检查 \code{CUDA\_VISIBLE\_DEVICES} 与 \code{is\_available()}；看数据管道与日志；确认输入/模型确实在 CUDA 上 \\
 推理输出乱码/重复 & 权重损坏、量化不匹配、解码参数异常 & 先做 SHA-256 校验；核对 tokenizer/量化格式；调温度/top-p；复现最小样例 \\
 服务健康检查 503 & 模型未加载/warmup 未完成/下游不可达/并发满 & 看服务日志与依赖健康检查；确认 \code{/health/ready} 语义；忙时返回明确错误码并重试 \\
 中文乱码/编码错误 & Windows 终端 GBK 与代码 UTF-8 不一致、写文件未指定编码 & Python 文件读统一 \code{encoding="utf-8"}；脚本设置 \code{PYTHONIOENCODING=utf-8}；路径与输出规范化 \\

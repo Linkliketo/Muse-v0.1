@@ -183,11 +183,15 @@ async def main() -> int:
             problems.append("video timestamps not strictly increasing")
         sizes = [v["bytes"] for v in video_frames] or [0]
         unique_hashes = len({v.get("sha1") for v in video_frames})
+        if n_video and unique_hashes != n_video:
+            problems.append(f"video unique hashes {unique_hashes} != video frames {n_video}")
         stds = [v.get("std", 0) for v in video_frames if v.get("ok")]
         if stds and min(stds) <= 1.0:
             problems.append(f"blank video frame std min={min(stds)}")
         if done_ms is None:
             problems.append("no reply.done")
+        elif n_video and done_ms != n_video * 40:
+            problems.append(f"audio_duration_ms {done_ms} != video_frames*40 ({n_video * 40})")
         result.update(
             {
                 "worker_session_id": wid,

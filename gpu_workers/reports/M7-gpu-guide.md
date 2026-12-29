@@ -5,7 +5,7 @@
   - `docs/guides/cloud-gpu-guide.tex`
   - `docs/guides/cloud-gpu-guide.pdf`
 - 规格：A4，`ctexart` 11pt，`fontset=windows`（中文 SimSun/黑体，拉丁 Times New Roman / Arial / Consolas），页眉（文档名 + 当前章）与页脚页码，封面、摘要、目录、9 章正文、TikZ 示意图 2 幅、booktabs/tabularx 表格与 longtable 速查表、listings 代码块、tcolorbox 提示/警告框。
-- 页数：**30 页**；PDF 大小约 513KB。
+- 页数：**30 页**；PDF 大小约 498KB。
 
 ## 内容覆盖
 
@@ -23,9 +23,9 @@
 
 ## 编译验证
 
-- 环境：MiKTeX 25.12 XeLaTeX 4.16（`C:/Users/lings/AppData/Local/Programs/MiKTeX/miktex/bin/x64/xelatex`）。
+- 环境：MiKTeX 25.12 XeLaTeX 4.16（命令行 `xelatex`）。
 - 命令：在 `docs/guides/` 下连续执行 3 次 `xelatex -interaction=nonstopmode -halt-on-error cloud-gpu-guide.tex` 以解析目录/交叉引用；三次返回码均为 0。
-- 日志检查：`cloud-gpu-guide.log` 无 `!` 错误、无未定义引用、无缺失字符（拉丁字体已设为 Times New Roman / Arial / Consolas，支持 IPA 字符）；仅剩无害的 CJK 字体形状提示与 1 处 12pt 可忽略 overfull hbox。
+- 日志检查：`cloud-gpu-guide.log` 无 `!` 错误、无未定义引用、无缺失字符、无 overfull hbox（已微调断行与表格列宽）、无字体形状回退提示；拉丁字体为 Times New Roman / Arial / Consolas，支持 IPA 字符。
 - PDF 校验：PyMuPDF 读取 30 页；已生成 PNG 预览检查封面、目录、TikZ 图、表格与代码块排版（预览位于临时目录，不纳入仓库）。
 - 仓库仅保留 `.tex` 与 `.pdf`，辅助文件（`.aux/.log/.out/.toc`）未提交。
 
