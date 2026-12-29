@@ -10,6 +10,7 @@ import {
   Square,
 } from 'lucide-react';
 import { Alert } from '../components/ui/Alert';
+import { HelpTip } from '../components/ui/HelpTip';
 import { Spinner } from '../components/ui/Spinner';
 import { AudioWaveform } from '../components/AudioWaveform';
 import { api, USE_MOCK } from '../lib/api/endpoints';
@@ -306,7 +307,10 @@ export function VoiceConsentPage() {
           {/* Challenge sentence */}
           <section className="card-hairline mt-5 rounded-[24px] p-5 md:p-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-medium text-fg">{t('consent.challengeTitle')}</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-medium text-fg">{t('consent.challengeTitle')}</h2>
+                <HelpTip label={t('consent.challengeHelpLabel')} content={t('consent.challengeNote')} />
+              </div>
               <button
                 type="button"
                 onClick={() => void loadChallenge()}
@@ -348,7 +352,6 @@ export function VoiceConsentPage() {
                 <blockquote className="soft-flat mt-3 rounded-2xl px-4 py-5 text-[17px] leading-loose text-fg md:px-6 md:text-xl">
                   <ChallengeSentence text={challenge.challenge_text} />
                 </blockquote>
-                <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('consent.challengeNote')}</p>
                 {isExpired ? (
                   <Alert
                     variant="warning"
@@ -369,7 +372,19 @@ export function VoiceConsentPage() {
 
           {/* Recording */}
           <section className="card-hairline mt-4 rounded-[24px] p-5 md:p-7">
-            <h2 className="text-lg font-medium text-fg">{t('consent.recordTitle')}</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-medium text-fg">{t('consent.recordTitle')}</h2>
+              <HelpTip
+                label={t('consent.consentHelpLabel')}
+                content={
+                  <div className="space-y-1.5">
+                    <p>{t('consent.consentNotice')}</p>
+                    <p>{t('common.referenceVoiceNotice')}</p>
+                    <p>{t('consent.submitHint')}</p>
+                  </div>
+                }
+              />
+            </div>
             <p className="mt-1.5 text-sm leading-relaxed text-fg-secondary">{t('consent.recordDesc')}</p>
 
             {verifyError ? <Alert variant="error" title={t('consent.failTitle')} className="mt-4">{verifyError}</Alert> : null}
@@ -453,12 +468,10 @@ export function VoiceConsentPage() {
                     t('consent.submit')
                   )}
                 </button>
-                <p className="mt-2 text-xs leading-relaxed text-fg-tertiary">{t('consent.submitHint')}</p>
               </div>
             ) : null}
 
             {USE_MOCK ? <p className="mt-4 text-xs leading-relaxed text-fg-tertiary">{t('consent.mockPassHint')}</p> : null}
-            <p className="mt-2 text-xs leading-relaxed text-fg-tertiary">{t('consent.consentNotice')}</p>
           </section>
         </>
       )}

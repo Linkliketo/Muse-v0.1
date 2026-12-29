@@ -133,6 +133,7 @@ class FakeRealtimeServer:
         self.reply_sent = False
         self._ws = None
         self.jpeg = make_jpeg((210, 70, 110))
+        self.jpeg_blue = make_jpeg((70, 120, 210))
         self.pcm = make_pcm_frame()
 
     def handle(self, ws) -> None:
@@ -198,16 +199,20 @@ class FakeRealtimeServer:
         ws.send(json.dumps({"type": "reply.text_delta", "reply_id": "r1", "delta": "你好，", "is_final": False}))
         ws.send(json.dumps({"type": "reply.text_delta", "reply_id": "r1", "delta": "我是 Sentiluna 实时数字人。", "is_final": True}))
 
-    def send_media(self) -> None:
+    def send_cluster(self, start_tick: int, count: int, base_ms: int, jpeg: bytes) -> None:
+        """Send paced-bridge-shaped frames for a tick range; base_ms mimics real bridge session-relative timestamps."""
         ws = self._ws
-        # 150 x 20ms = 3.0s of 16 kHz mono PCM (0x02)
-        for i in range(150):
-            ws.send(ws_frame(0x02, i * 20, self.pcm))
-            self.audio_frames_sent += 1
-        # 75 JPEG frames (0x03); each timestamp = 40ms tick + 30ms offset (backend passes through verbatim)
-        for i in range(75):
-            ws.send(ws_frame(0x03, i * 40 + 30, self.jpeg))
+        for i in range(start_tick, start_tick + count):
+            ts = base_ms + i * 40
+            ws.send(ws_frame(0x02, ts, self.pcm))
+            ws.send(ws_frame(0x02, ts + 20, self.pcm))
+            ws.send(ws_frame(0x03, ts + 30, jpeg))
+            self.audio_frames_sent += 2
             self.video_frames_sent += 1
+
+    def send_media(self) -> None:
+        # Real bridge base timestamps are session-relative (e.g. ~8.6s after 10s generation), not 0.
+        self.send_cluster(0, 75, 8612, self.jpeg)
 
 
 INIT_SCRIPT = """(() => {
@@ -347,6 +352,20 @@ def wait_canvas_painted(page: Page, timeout: int = 8000) -> list[int]:
     return canvas_pixel(page)
 
 
+def wait_canvas_blue(page: Page, timeout: int = 5000) -> list[int]:
+    page.wait_for_function(
+        """() => {
+          const c = document.querySelector('main canvas');
+          if (!c) return false;
+          const ctx = c.getContext('2d');
+          const d = ctx.getImageData(Math.floor(c.width/2), Math.floor(c.height/2), 1, 1).data;
+          return d[2] > 150 && d[0] < 140;
+        }""",
+        timeout=timeout,
+    )
+    return canvas_pixel(page)
+
+
 def wait_canvas_cleared(page: Page, timeout: int = 1000) -> None:
     page.wait_for_function(
         """() => {
@@ -432,7 +451,16 @@ def run_success_flow(browser, *, mobile: bool = False) -> None:
     check(sum(1 for diff in diffs if 0.012 <= diff <= 0.030) >= 4, f"most audio frames should keep ~20ms timestamp spacing, got {diffs}")
     text = page.locator("main").inner_text()
     check("你好，我是 Sentiluna 实时数字人。" in text, "reply.text_delta subtitle/messages rendered")
-    check("AI 生成" in text and "非商业科研预览" in text, "AI label and non-commercial notice visible")
+    check("AI 生成" in text, "AI label visible")
+    check("非商业科研预览 · 语音直通 (voice_direct)" not in text, "fine print must be folded into the '?' help tip, not resident")
+    help_btn = page.get_by_role("button", name="工作台说明")
+    check(help_btn.count() >= 1, "studio exposes the '?' help trigger")
+    help_btn.first.click()
+    page.wait_for_selector('[role="tooltip"]', timeout=3000)
+    tip_text = page.locator('[role="tooltip"]').inner_text()
+    check("非商业科研预览" in tip_text, f"non-commercial notice lives in the help tooltip: {tip_text[:160]}")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
     check("回复中" in text, "speaking status visible")
     pixel = canvas_pixel(page)
     check(pixel[0] > 120 and pixel[1] < 140 and pixel[2] > 40, f"canvas should show decoded JPEG frame, got {pixel}")
@@ -502,6 +530,49 @@ def run_failure_flow(browser, *, ws_close: bool) -> None:
     print(f"  realtime failure flow ({'ws close' if ws_close else 'REST 503'}) PASS", flush=True)
 
 
+def run_bursty_flow(browser) -> None:
+    """Public-network regression: bursty/lagged frames must still update audio clock and draw latest video.
+
+    First cluster is played, then the clock advances past the next cluster's media timestamps (simulating
+    200-720ms delivery clusters / slower-than-realtime tunnel); the second (blue) cluster arrives very late.
+    Old behavior dropped late audio and all stale video -> canvas stayed red/black; fixed playback re-anchors
+    the audio clock and draws the newest stale frame.
+    """
+    context, server = make_context(browser)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.goto(f"{BASE}/studio/muse", wait_until="networkidle")
+    page.wait_for_timeout(700)
+    page.get_by_role("button", name="连接实时流").first.click()
+    page.wait_for_selector("text=已就绪", timeout=10000)
+    page.wait_for_timeout(150)
+    page.locator('button[aria-label="开始说话"]').first.click()
+    deadline = time.monotonic() + 5
+    while len(server.mic_frames) < 3 and time.monotonic() < deadline:
+        page.wait_for_timeout(80)
+    page.locator('button[aria-label="结束并发送"]').first.click()
+    page.wait_for_timeout(300)
+    server.send_reply_start()
+    base = 12000
+    server.send_cluster(0, 8, base, server.jpeg)
+    wait_canvas_painted(page, timeout=5000)
+    page.wait_for_timeout(900)
+    # Second cluster is 320ms..1520ms of media but arrives ~900ms after the first burst: all audio is late
+    # and every video frame is stale relative to the previously anchored clock.
+    server.send_cluster(8, 30, base, server.jpeg_blue)
+    blue = wait_canvas_blue(page, timeout=5000)
+    check(blue[2] > 150 and blue[0] < 140, f"lagged burst must draw the newest video frame (blue), got {blue}")
+    page.wait_for_timeout(250)
+    check(server.audio_frames_sent == 76 and server.video_frames_sent == 38, f"burst frames sent: {server.audio_frames_sent}/{server.video_frames_sent}")
+    shot(page, "m7-bursty-lag-latest-frame.jpg")
+    page.get_by_role("button", name="打断", exact=True).first.click()
+    page.wait_for_timeout(350)
+    check(not errors, f"bursty flow page errors: {errors}")
+    context.close()
+    print("  realtime bursty/lagged flow PASS; audio re-anchored, latest stale video frame drawn", flush=True)
+
+
 def main() -> None:
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -514,6 +585,7 @@ def main() -> None:
         )
         run_success_flow(browser, mobile=False)
         run_success_flow(browser, mobile=True)
+        run_bursty_flow(browser)
         run_failure_flow(browser, ws_close=False)
         run_failure_flow(browser, ws_close=True)
         browser.close()

@@ -8,6 +8,7 @@ import { useI18n } from '../lib/i18n/I18nContext';
 import { localizedModelDescription, localizedModelName, modelsForSeries } from '../lib/models';
 import { MoodOrb } from '../components/MoodOrb';
 import { AccessChip, SeriesChip, StatusChip } from '../components/ModelBadges';
+import { HelpTip } from '../components/ui/HelpTip';
 import { Alert } from '../components/ui/Alert';
 import { ModelAction } from '../components/ModelAction';
 import { Spinner } from '../components/ui/Spinner';
@@ -143,44 +144,39 @@ export function SeriesPage() {
                   <StatusChip status={model.status} />
                   <AccessChip accessType={model.access_type} />
                 </div>
-                <h3 className="mt-3 text-lg font-medium leading-snug text-fg">{localizedModelName(model, locale)}</h3>
-                <p className="mt-1 font-mono text-xs text-fg-tertiary">
-                  {model.model_key}
-                  {model.version_tag ? ` · v${model.version_tag}` : ''}
-                </p>
+                <div className="mt-3 flex items-start justify-between gap-2">
+                  <h3 className="text-lg font-medium leading-snug text-fg">{localizedModelName(model, locale)}</h3>
+                  <HelpTip
+                    label={t('seriesPage.modelHelpLabel')}
+                    content={
+                      <div className="space-y-1.5">
+                        <p className="font-mono">
+                          {model.model_key}
+                          {model.version_tag ? ` · v${model.version_tag}` : ''}
+                        </p>
+                        {model.input_modalities?.length || model.output_modalities?.length ? (
+                          <p>
+                            {model.input_modalities?.length
+                              ? `${t('seriesPage.inputModes')} ${model.input_modalities.map((item) => modalityLabel(item, t)).join(' / ')}`
+                              : ''}
+                            {model.input_modalities?.length && model.output_modalities?.length ? ' · ' : ''}
+                            {model.output_modalities?.length
+                              ? `${t('seriesPage.outputModes')} ${model.output_modalities.map((item) => modalityLabel(item, t)).join(' / ')}`
+                              : ''}
+                          </p>
+                        ) : null}
+                        {model.status === 'maintenance' ? <p>{t('seriesPage.maintenanceNote')}</p> : null}
+                      </div>
+                    }
+                  />
+                </div>
                 {localizedModelDescription(model, locale) ? (
                   <p className="mt-3 text-sm leading-relaxed text-fg-secondary">{localizedModelDescription(model, locale)}</p>
                 ) : null}
 
-                <div className="mt-4 flex flex-wrap gap-x-6 gap-y-3 text-xs text-fg-tertiary">
-                  {model.input_modalities?.length ? (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-medium text-fg-secondary">{t('seriesPage.inputModes')}</span>
-                      {model.input_modalities.map((item) => (
-                        <span key={item} className="chip chip-outline">
-                          {modalityLabel(item, t)}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                  {model.output_modalities?.length ? (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-medium text-fg-secondary">{t('seriesPage.outputModes')}</span>
-                      {model.output_modalities.map((item) => (
-                        <span key={item} className="chip chip-outline">
-                          {modalityLabel(item, t)}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-
                 <div className="mt-auto pt-5">
-                  <div className="space-y-2">
+                  <div>
                     <ModelAction model={model} className="w-full sm:w-auto" />
-                    {model.status === 'maintenance' ? (
-                      <p className="text-xs text-fg-tertiary">{t('seriesPage.maintenanceNote')}</p>
-                    ) : null}
                   </div>
                 </div>
               </article>
@@ -243,7 +239,6 @@ function SubscribeForm({ slug }: { slug: string }) {
           {status === 'submitting' ? t('seriesPage.subscribing') : t('seriesPage.subscribe')}
         </button>
       </div>
-      <p className="field-hint">{t('seriesPage.subscribeDesc')}</p>
       {status === 'invalid' ? <Alert variant="warning">{t('seriesPage.invalidEmail')}</Alert> : null}
       {status === 'error' ? <Alert variant="error">{t('seriesPage.subscribeError')}</Alert> : null}
       {status === 'success' ? <Alert variant="success">{t('seriesPage.subscribed')}</Alert> : null}

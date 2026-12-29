@@ -19,6 +19,15 @@ describe('Realtime media clock (audio master clock)', () => {
     expect(clock.isAnchored).toBe(false);
   });
 
+  it('supports re-anchoring the audio master clock on late/bursty arrivals', () => {
+    const clock = new MediaClock();
+    clock.anchor(1000, 5.0);
+    clock.reanchor(1400, 6.5);
+    expect(clock.ctxTimeFor(1400)).toBeCloseTo(6.5);
+    expect(clock.ctxTimeFor(1420)).toBeCloseTo(6.52);
+    expect(clock.mediaTimeAt(6.5)).toBeCloseTo(1400, 6);
+  });
+
   it('detects late audio frames beyond tolerance', () => {
     expect(isAudioFrameLate(4.90, 5.0)).toBe(true);
     expect(isAudioFrameLate(4.98, 5.0)).toBe(false);
@@ -56,6 +65,23 @@ describe('VideoFrameQueue (audio-clock aligned, stale frames dropped)', () => {
     expect(queue.takeDue(100, 120).item).toBeNull();
     expect(queue.size).toBe(2);
     expect(queue.clear()).toEqual(['future160', 'future200']);
+    expect(queue.size).toBe(0);
+  });
+
+  it('exposes staleNewest and takeLatest so the newest frame can still be drawn under lag', () => {
+    const queue = new VideoFrameQueue<string>();
+    queue.push(0, 'old0');
+    queue.push(40, 'old40');
+    const stale = queue.takeDue(500, 120);
+    expect(stale.item).toBeNull();
+    expect(stale.staleNewest?.frame).toBe('old40');
+    expect(stale.dropped).toEqual(['old0', 'old40']);
+    queue.push(600, 'latest600');
+    queue.push(560, 'older560');
+    queue.push(640, 'latest640');
+    const latest = queue.takeLatest();
+    expect(latest.item?.frame).toBe('latest640');
+    expect(latest.dropped).toEqual(['older560', 'latest600']);
     expect(queue.size).toBe(0);
   });
 

@@ -4,6 +4,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { AuthShell } from '../components/layout/AuthShell';
 import { Alert } from '../components/ui/Alert';
 import { Spinner } from '../components/ui/Spinner';
+import { HelpTip } from '../components/ui/HelpTip';
 import { useAuth } from '../lib/auth/AuthContext';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { errorText } from '../lib/api/errorText';
@@ -143,14 +144,15 @@ export function LoginPage() {
           )}
         </button>
 
-        <p className="text-xs leading-relaxed text-fg-tertiary">{t('auth.loginNote')}</p>
-
-        <p className="text-center text-sm text-fg-secondary">
-          {t('auth.noAccount')}{' '}
-          <Link to={registerHref} className="font-medium text-fg underline underline-offset-4">
-            {t('auth.goRegister')}
-          </Link>
-        </p>
+        <div className="flex items-center justify-center gap-2">
+          <p className="text-center text-sm text-fg-secondary">
+            {t('auth.noAccount')}{' '}
+            <Link to={registerHref} className="font-medium text-fg underline underline-offset-4">
+              {t('auth.goRegister')}
+            </Link>
+          </p>
+          <HelpTip label={t('common.helpLabel')} content={t('auth.loginNote')} />
+        </div>
 
         {USE_MOCK ? (
           <div className="soft-flat rounded-2xl p-4">

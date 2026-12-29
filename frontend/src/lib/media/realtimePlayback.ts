@@ -21,6 +21,12 @@ export class MediaClock {
     this.anchorCtxSeconds = ctxSeconds;
   }
 
+  /** Re-anchor the master clock to a late/bursty frame so playback resumes from the arrival point. */
+  reanchor(mediaTimeMs: number, ctxSeconds: number): void {
+    this.anchorMediaMs = mediaTimeMs;
+    this.anchorCtxSeconds = ctxSeconds;
+  }
+
   /** Context time (seconds) at which a media timestamp should be presented. */
   ctxTimeFor(mediaTimeMs: number): number | null {
     if (this.anchorMediaMs === null) return null;
@@ -63,19 +69,35 @@ export class VideoFrameQueue<T> {
     return dropped;
   }
 
-  takeDue(mediaTimeMs: number, maxStaleMs = 120): { item: QueuedVideoFrame<T> | null; dropped: T[] } {
+  takeDue(
+    mediaTimeMs: number,
+    maxStaleMs = 120,
+  ): { item: QueuedVideoFrame<T> | null; dropped: T[]; staleNewest: QueuedVideoFrame<T> | null } {
     const dropped: T[] = [];
     const cutoff = mediaTimeMs - maxStaleMs;
+    let staleNewest: QueuedVideoFrame<T> | null = null;
     while (this.items.length > 0 && this.items[0].timestampMs < cutoff) {
       const stale = this.items.shift();
-      if (stale) dropped.push(stale.frame);
+      if (stale) {
+        staleNewest = stale;
+        dropped.push(stale.frame);
+      }
     }
     let chosen: QueuedVideoFrame<T> | null = null;
     while (this.items.length > 0 && this.items[0].timestampMs <= mediaTimeMs) {
       if (chosen) dropped.push(chosen.frame);
       chosen = this.items.shift() ?? null;
     }
-    return { item: chosen, dropped };
+    return { item: chosen, dropped, staleNewest };
+  }
+
+  /** Return the newest queued frame immediately (used before clock anchor / while audio is suspended). */
+  takeLatest(): { item: QueuedVideoFrame<T> | null; dropped: T[] } {
+    if (this.items.length === 0) return { item: null, dropped: [] };
+    const item = this.items[this.items.length - 1];
+    const dropped = this.items.slice(0, -1).map((entry) => entry.frame);
+    this.items = [];
+    return { item, dropped };
   }
 
   clear(): T[] {
@@ -123,6 +145,7 @@ export class RealtimePlayback {
   private readonly options: RealtimePlaybackOptions;
   private readonly leadSeconds: number;
   private readonly maxStaleFrameMs: number;
+  private readonly audioLateToleranceSeconds = 0.035;
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private readonly clock = new MediaClock();
@@ -134,11 +157,14 @@ export class RealtimePlayback {
   private muted = false;
   private lastDrawnTimestamp: number | null = null;
   lateAudioFrames = 0;
+  reanchoredAudioFrames = 0;
   droppedVideoFrames = 0;
+  drawnVideoFrames = 0;
 
   constructor(options: RealtimePlaybackOptions) {
     this.options = options;
-    this.leadSeconds = options.leadSeconds ?? 0.08;
+    // Jitter buffer: 160ms lead absorbs normal network batching without adding noticeable latency.
+    this.leadSeconds = options.leadSeconds ?? 0.16;
     this.maxStaleFrameMs = options.maxStaleFrameMs ?? 120;
   }
 
@@ -220,22 +246,25 @@ export class RealtimePlayback {
     const ctx = this.ensureContext();
     if (!ctx) return;
     if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        /* ignore */
-      }
+      // Do not block the clock anchor on autoplay resume; video must keep rendering even while audio resumes.
+      void ctx.resume().catch(() => undefined);
     }
     if (this.disposed || generation !== this.generation) return;
     const now = ctx.currentTime;
     if (!this.clock.isAnchored) {
       this.clock.anchor(timestampMs, now + this.leadSeconds);
     }
-    const scheduled = this.clock.ctxTimeFor(timestampMs);
+    let scheduled = this.clock.ctxTimeFor(timestampMs);
     if (scheduled === null) return;
-    if (isAudioFrameLate(scheduled, now)) {
+    if (isAudioFrameLate(scheduled, now, this.audioLateToleranceSeconds)) {
+      // Bursty/lagged network delivery: re-anchor the master clock to this late frame and schedule it now
+      // instead of dropping audio (which would leave the clock ahead of arrivals and starve video).
       this.lateAudioFrames += 1;
-      return;
+      this.reanchoredAudioFrames += 1;
+      this.stopAllAudio();
+      const reanchorLead = 0.03;
+      this.clock.reanchor(timestampMs, now + reanchorLead);
+      scheduled = now + reanchorLead;
     }
     if (this.muted) this.setGain(1);
     const buffer = ctx.createBuffer(1, samples.length, TARGET_SAMPLE_RATE);
@@ -267,7 +296,12 @@ export class RealtimePlayback {
     let bitmap: FrameBitmap;
     try {
       if (typeof createImageBitmap === 'function') {
-        bitmap = await createImageBitmap(new Blob([payload], { type: 'image/jpeg' }));
+        try {
+          bitmap = await createImageBitmap(new Blob([payload], { type: 'image/jpeg' }));
+        } catch {
+          // Some browsers/JPEG edge cases reject createImageBitmap; fall back to an Image element decode.
+          bitmap = await this.decodeViaImageElement(payload);
+        }
       } else {
         bitmap = await this.decodeViaImageElement(payload);
       }
@@ -325,14 +359,36 @@ export class RealtimePlayback {
   private drawDueFrame(): void {
     if (!this.ctx) return;
     const mediaTime = this.clock.mediaTimeAt(this.ctx.currentTime);
-    if (mediaTime === null) return;
-    const { item, dropped } = this.videoQueue.takeDue(mediaTime, this.maxStaleFrameMs);
+    if (mediaTime === null || this.ctx.state !== 'running') {
+      // Before the audio clock anchors (or while audio is suspended), show the newest arrived frame
+      // immediately so the stage never stays black waiting for audio.
+      const { item, dropped } = this.videoQueue.takeLatest();
+      this.droppedVideoFrames += dropped.length;
+      for (const frame of dropped) closeBitmap(frame);
+      if (item && item.timestampMs !== this.lastDrawnTimestamp) {
+        this.lastDrawnTimestamp = item.timestampMs;
+        this.drawFrame(item.frame);
+      }
+      if (item) closeBitmap(item.frame);
+      return;
+    }
+    const { item, dropped, staleNewest } = this.videoQueue.takeDue(mediaTime, this.maxStaleFrameMs);
     this.droppedVideoFrames += dropped.length;
-    for (const frame of dropped) closeBitmap(frame);
-    if (!item || item.timestampMs === this.lastDrawnTimestamp) return;
-    this.lastDrawnTimestamp = item.timestampMs;
-    this.drawFrame(item.frame);
-    closeBitmap(item.frame);
+    // If everything is stale (lagging/bursty public network), still draw the newest arrived frame
+    // instead of leaving the canvas frozen; queue bloat is still pruned by maxStaleMs.
+    const chosen = item ?? staleNewest;
+    for (const frame of dropped) {
+      if (chosen && frame === chosen.frame) continue;
+      closeBitmap(frame);
+    }
+    if (!chosen) return;
+    if (chosen.timestampMs === this.lastDrawnTimestamp) {
+      closeBitmap(chosen.frame);
+      return;
+    }
+    this.lastDrawnTimestamp = chosen.timestampMs;
+    this.drawFrame(chosen.frame);
+    closeBitmap(chosen.frame);
   }
 
   private drawFrame(frame: FrameBitmap): void {
@@ -348,6 +404,7 @@ export class RealtimePlayback {
     }
     try {
       context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      this.drawnVideoFrames += 1;
     } catch {
       /* ignore draw errors for disposed canvas */
     }

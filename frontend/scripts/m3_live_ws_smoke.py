@@ -2,7 +2,7 @@
 
 Flow: login -> POST /sessions(realtime_stream, model_version_id) -> connect WS with token ->
 session.start -> session.ready -> push 0x01 16k PCM silence frames (640B / 20ms) to trigger a turn ->
-receive reply.start / reply.text_delta / 0x02 PCM / 0x03 JPEG -> session.interrupt -> reply.interrupted.
+send 0x01 16k PCM tone + silence to trigger VAD -> receive reply.start / reply.text_delta / 0x02 PCM / 0x03 JPEG -> session.interrupt -> reply.interrupted.
 
 Credentials are read ONLY from environment variables (never printed, never stored in repo):
   M3_USER_EMAIL / M3_USER_PASSWORD
@@ -78,12 +78,20 @@ async def run_ws(ws_url: str, persona_id: str) -> None:
                 if data.get("type") == "error":
                     raise AssertionError(f"WS error before ready: {data}")
         check(ready is not None and ready.get("session_id"), "session.ready received")
-        print("  session.ready ok; pushing 1.2s of 0x01 16k PCM silence (640B / 20ms)", flush=True)
+        print("  session.ready ok; pushing 1.0s of 0x01 16k PCM tone + 1.0s silence (640B / 20ms) to trigger VAD", flush=True)
 
-        silence = bytes(640)
         sent = 0
-        for i in range(60):
-            await ws.send(frame(0x01, i * 20, silence))
+        # Synthetic speech-like 220 Hz tone (RMS well above bridge VAD threshold 350) followed by >=700ms silence.
+        for i in range(100):
+            ts = i * 20
+            if i < 50:
+                payload = b"".join(
+                    struct.pack("<h", int(7000 * math.sin(2 * math.pi * 220 * (ts + n) / 1000)))
+                    for n in range(320)
+                )
+            else:
+                payload = bytes(640)
+            await ws.send(frame(0x01, ts, payload))
             sent += 1
             await asyncio.sleep(0.02)
         print(f"  sent {sent} client frames (0x01, 640B, timestamp 0..{(sent - 1) * 20}ms); waiting for reply.start (bridge may take ~13s)", flush=True)

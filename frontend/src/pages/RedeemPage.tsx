@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type FormEvent, type ReactNode } from 'r
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ClipboardPaste, RefreshCw, Ticket } from 'lucide-react';
 import { Alert } from '../components/ui/Alert';
+import { HelpTip } from '../components/ui/HelpTip';
 import { Modal } from '../components/ui/Modal';
 import { Spinner } from '../components/ui/Spinner';
 import { api, USE_MOCK } from '../lib/api/endpoints';
@@ -344,7 +345,9 @@ export function RedeemPage() {
               <InfoRow label={t('redeem.duration')}>{formatDuration(preview.duration_hours, t)}</InfoRow>
               <InfoRow label={t('redeem.quota')}>{describeQuota(preview, t)}</InfoRow>
             </dl>
-            <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('redeem.idempotentNote')}</p>
+            <div className="mt-3 flex items-center gap-2">
+              <HelpTip label={t('redeem.idempotentHelpLabel')} content={t('redeem.idempotentNote')} />
+            </div>
           </>
         ) : null}
       </Modal>

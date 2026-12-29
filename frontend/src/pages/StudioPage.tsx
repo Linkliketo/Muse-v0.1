@@ -8,11 +8,9 @@ import {
   Check,
   Download,
   Hand,
-  Lock,
   History,
   Mic,
   Plus,
-  RefreshCw,
   Settings2,
   ShieldAlert,
   Square,
@@ -23,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { Alert } from '../components/ui/Alert';
+import { HelpTip } from '../components/ui/HelpTip';
 import { Spinner } from '../components/ui/Spinner';
 import { MoodOrb } from '../components/MoodOrb';
 import { SeriesChip } from '../components/ModelBadges';
@@ -1094,6 +1093,15 @@ export function StudioPage() {
     );
   }
 
+  const studioHelpContent = (
+    <div className="space-y-1.5">
+      <p>{t('studio.nonCommercialFull')}</p>
+      <p>{t('common.referenceVoiceNotice')}</p>
+      <p>{downloadAllowed ? t('studio.downloadAllowedNote') : t('studio.downloadDisabledNote')}</p>
+      <p>{mode === 'turn_mp4' ? t('studio.turnQueueHint') : t('studio.modeRealtimeDesc')}</p>
+    </div>
+  );
+
   /* ------------------------------- sub-renders ------------------------------ */
 
   const renderSidebar = () => (
@@ -1118,10 +1126,27 @@ export function StudioPage() {
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         <section>
-          <h3 className="flex items-center gap-2 text-sm font-medium text-fg">
-            <UserRound aria-hidden="true" size={16} strokeWidth={1.5} className="text-fg-tertiary" />
-            {t('studio.personaPanelTitle')}
-          </h3>
+          <div className="flex items-center gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-medium text-fg">
+              <UserRound aria-hidden="true" size={16} strokeWidth={1.5} className="text-fg-tertiary" />
+              {t('studio.personaPanelTitle')}
+            </h3>
+            <HelpTip
+              label={t('studio.personaHelpLabel')}
+              content={
+                <div className="space-y-1.5">
+                    <p>
+                      {selectedPersona
+                        ? selectedPersona.is_voice_consent_verified
+                          ? t('personas.verifiedHint')
+                          : t('personas.unverifiedHint')
+                        : t('studio.personaNoneDesc')}
+                    </p>
+                    <p>{t('common.referenceVoiceNotice')}</p>
+                  </div>
+              }
+            />
+          </div>
           {personasLoading ? (
             <div className="mt-3 flex items-center gap-2 text-xs text-fg-tertiary">
               <Spinner />
@@ -1173,9 +1198,6 @@ export function StudioPage() {
                       </span>
                     </div>
                   </div>
-                  <p className="mt-2 text-[11px] leading-relaxed text-fg-tertiary">
-                    {selectedPersona.is_voice_consent_verified ? t('personas.verifiedHint') : t('personas.unverifiedHint')}
-                  </p>
                   {!selectedPersona.is_voice_consent_verified ? (
                     <Link
                       to={`/muse/personas/${encodeURIComponent(selectedPersona.id)}/consent`}
@@ -1197,7 +1219,18 @@ export function StudioPage() {
         <div className="hairline-divider" />
 
         <section>
-          <h3 className="text-sm font-medium text-fg">{t('studio.modeLabel')}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-medium text-fg">{t('studio.modeLabel')}</h3>
+            <HelpTip
+              label={t('studio.modeHelpLabel')}
+              content={
+                <div className="space-y-1.5">
+                  <p>{t('studio.modeRealtimeDesc')}</p>
+                  <p>{t('studio.modeTurnDesc')}</p>
+                </div>
+              }
+            />
+          </div>
           <div className="mt-2 space-y-3">
             <ModeCard
               active={mode === 'realtime_stream'}
@@ -1205,7 +1238,6 @@ export function StudioPage() {
               disabled={recorder.isRecording || realtimeMicActive || generating}
               icon={<AudioLines aria-hidden="true" size={16} strokeWidth={1.5} />}
               title={t('studio.modeRealtime')}
-              description={t('studio.modeRealtimeDesc')}
             />
             <ModeCard
               active={mode === 'turn_mp4'}
@@ -1213,7 +1245,6 @@ export function StudioPage() {
               disabled={recorder.isRecording || realtimeMicActive || generating}
               icon={<Video aria-hidden="true" size={16} strokeWidth={1.5} />}
               title={t('studio.modeTurn')}
-              description={t('studio.modeTurnDesc')}
             />
           </div>
         </section>
@@ -1224,7 +1255,6 @@ export function StudioPage() {
           <span className="text-fg-tertiary">{t('studio.quotaLabel')}</span>
           <span className="font-mono text-fg-secondary">{quotaText}</span>
         </div>
-        <p className="text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
       </div>
     </div>
   );
@@ -1422,17 +1452,13 @@ export function StudioPage() {
                   )}
                   <span className="hidden sm:inline">{t('studio.subtitleToggle')}</span>
                 </button>
+                <HelpTip label={t('studio.helpLabel')} content={studioHelpContent} />
               </div>
               {realtimeUnavailable ? (
                 <p className="mt-1.5 text-[11px] leading-relaxed text-fg-secondary" role="status">
                   {t('studio.realtimeDevelopingSentence')}
                 </p>
               ) : null}
-
-              <p className="mt-2 text-center text-[11px] leading-relaxed text-fg-tertiary">
-                {t('studio.nonCommercialFull')}
-                {!downloadAllowed ? ` · ${t('studio.downloadDisabledNote')}` : ''}
-              </p>
 
               {/* Notice strip */}
               {(consentBlocked || personaBlocked || workspaceError || dockNotice || realtimeUnavailable || (!USE_MOCK && modelServiceFailed && mode === 'turn_mp4')) && (
@@ -1522,11 +1548,22 @@ export function StudioPage() {
               {mode === 'turn_mp4' ? (
                 <section className="card-hairline rounded-[20px] p-4 md:p-5">
                   <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-medium text-fg md:text-lg">{t('studio.turnTitle')}</h2>
-                      <p className="mt-1 text-xs leading-relaxed text-fg-secondary md:text-sm">{t('studio.turnDesc')}</p>
+                    <h2 className="text-base font-medium text-fg md:text-lg">{t('studio.turnTitle')}</h2>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className="chip chip-neutral">{t('studio.modeTurnShort')}</span>
+                      <HelpTip
+                        label={t('studio.turnHelpLabel')}
+                        content={
+                          <div className="space-y-1.5">
+                            <p>{t('studio.turnDesc')}</p>
+                            <p>{t('studio.turnQueueHint')}</p>
+                            <p>{t('studio.nonCommercialFull')}</p>
+                            <p>{t('common.referenceVoiceNotice')}</p>
+                            <p>{downloadAllowed ? t('studio.downloadAllowedNote') : t('studio.downloadDisabledNote')}</p>
+                          </div>
+                        }
+                      />
                     </div>
-                    <span className="chip chip-neutral shrink-0">{t('studio.modeTurnShort')}</span>
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -1583,11 +1620,13 @@ export function StudioPage() {
                           <Spinner />
                           {t('studio.turnGenerating')}
                         </div>
-                        <button type="button" onClick={handleTurnCancel} className="btn btn-secondary btn-sm">
-                          {t('studio.turnCancel')}
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <HelpTip label={t('studio.turnHelpLabel')} content={t('studio.turnAbortNote')} />
+                          <button type="button" onClick={handleTurnCancel} className="btn btn-secondary btn-sm">
+                            {t('studio.turnCancel')}
+                          </button>
+                        </div>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-fg-tertiary">{t('studio.turnAbortNote')}</p>
                     </div>
                   ) : (
                     <button
@@ -1616,34 +1655,31 @@ export function StudioPage() {
                   ) : null}
 
                   {turnResult ? (
-                    <div className="mt-3 space-y-3">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <span className="chip chip-neutral">{t('common.aiGenerated')}</span>
-                        <span className="text-xs leading-relaxed text-fg-tertiary">
-                          {turnResult.non_commercial_notice || t('studio.nonCommercialFull')}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3">
-                        {downloadAllowed && !turnResult.video_mp4_url.startsWith('mock://') ? (
-                          <a
-                            href={withMediaToken(turnResult.video_mp4_url)}
-                            download
-                            className="btn btn-secondary btn-sm"
-                          >
-                            <Download aria-hidden="true" size={14} strokeWidth={1.5} />
-                            {t('studio.downloadVideo')}
-                          </a>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs text-fg-tertiary">
-                            <Lock aria-hidden="true" size={13} strokeWidth={1.5} />
-                            {t('studio.downloadDisabledNote')}
-                          </span>
-                        )}
-                      </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <span className="chip chip-neutral">{t('common.aiGenerated')}</span>
+                      <HelpTip
+                        label={t('studio.resultHelpLabel')}
+                        content={
+                          <div className="space-y-1.5">
+                            <p>{turnResult.non_commercial_notice || t('studio.nonCommercialFull')}</p>
+                            {!downloadAllowed || turnResult.video_mp4_url.startsWith('mock://') ? (
+                              <p>{t('studio.downloadDisabledNote')}</p>
+                            ) : null}
+                          </div>
+                        }
+                      />
+                      {downloadAllowed && !turnResult.video_mp4_url.startsWith('mock://') ? (
+                        <a
+                          href={withMediaToken(turnResult.video_mp4_url)}
+                          download
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <Download aria-hidden="true" size={14} strokeWidth={1.5} />
+                          {t('studio.downloadVideo')}
+                        </a>
+                      ) : null}
                     </div>
                   ) : null}
-
-                  <p className="mt-3 text-xs leading-relaxed text-fg-tertiary">{t('studio.turnQueueHint')}</p>
                 </section>
               ) : null}
 
@@ -1656,18 +1692,19 @@ export function StudioPage() {
                   <div className="mx-auto flex justify-center">
                     <MoodOrb colorStart={SERIES.muse.colorStart} colorEnd={SERIES.muse.colorEnd} size={64} interactive={false} />
                   </div>
-                  <h2 className="mt-3 text-base font-medium text-fg">{t('studio.chatEmptyTitle')}</h2>
-                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-fg-secondary">{t('studio.chatEmptyDesc')}</p>
-                  <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-fg-tertiary">{t('studio.chatWelcome')}</p>
-                  {USE_MOCK ? (
-                    <p className="mx-auto mt-3 max-w-md rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
-                      {t('studio.mockRealtimeHint')}
-                    </p>
-                  ) : (
-                    <p className="mx-auto mt-3 max-w-md rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
-                      {modelServiceFailed ? t('studio.realtimeFallbackHint') : t('studio.realtimeReadyHint')}
-                    </p>
-                  )}
+                  <div className="mt-3 flex items-center justify-center gap-2">
+                    <h2 className="text-base font-medium text-fg">{t('studio.chatEmptyTitle')}</h2>
+                    <HelpTip
+                      label={t('studio.chatHelpLabel')}
+                      content={
+                        <div className="space-y-1.5">
+                          <p>{t('studio.chatEmptyDesc')}</p>
+                          <p>{t('studio.chatWelcome')}</p>
+                          <p>{USE_MOCK ? t('studio.mockRealtimeHint') : modelServiceFailed ? t('studio.realtimeFallbackHint') : t('studio.realtimeReadyHint')}</p>
+                        </div>
+                      }
+                    />
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -1752,13 +1789,20 @@ export function StudioPage() {
                   </div>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-3 text-[11px] leading-relaxed text-fg-tertiary">
-                  <span className="flex items-center gap-2">
-                    <span className={cn('chip !py-0.5', statusChip)}>{t(STATUS_KEY[status])}</span>
-                    <span className="hidden sm:inline">{realtimeCapturing ? t('studio.micRecording') : t('studio.micHint')}</span>
-                    {realtimeCapturing ? <span className="sm:hidden">{t('studio.micRecording')}</span> : null}
-                  </span>
-                  <span className="hidden md:inline">{USE_MOCK ? t('studio.mockChatHint') : t('studio.modeRealtimeDesc')}</span>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <span className={cn('chip !py-0.5', statusChip)}>{t(STATUS_KEY[status])}</span>
+                  {realtimeCapturing ? (
+                    <span className="text-[11px] leading-relaxed text-fg-tertiary">{t('studio.micRecording')}</span>
+                  ) : null}
+                  <HelpTip
+                    label={t('studio.dockHelpLabel')}
+                    content={
+                      <div className="space-y-1.5">
+                        <p>{t('studio.micHint')}</p>
+                        <p>{USE_MOCK ? t('studio.mockChatHint') : t('studio.modeRealtimeDesc')}</p>
+                      </div>
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -1785,7 +1829,10 @@ export function StudioPage() {
             className="soft-float safe-bottom animate-sheet-up fixed inset-x-0 bottom-0 z-50 max-h-[70dvh] overflow-y-auto rounded-t-[24px] p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[340px] md:max-h-none md:rounded-none md:p-6 md:animate-fade-in"
           >
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-lg font-medium text-fg">{t('studio.settingsTitle')}</h2>
+              <div className="flex items-center gap-3">
+                <h2 className="text-lg font-medium text-fg">{t('studio.settingsTitle')}</h2>
+                <HelpTip label={t('studio.helpLabel')} content={studioHelpContent} />
+              </div>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(false)}
@@ -1825,14 +1872,12 @@ export function StudioPage() {
 
               <StudioToggleRow
                 label={t('studio.subtitleToggle')}
-                description={t('studio.subtitleLabel')}
                 checked={subtitlesOn}
                 onChange={setSubtitlesOn}
               />
               <div className="hairline-divider" />
               <StudioToggleRow
                 label={t('studio.autoScrollLabel')}
-                description={t('studio.chatEmptyDesc')}
                 checked={autoScroll}
                 onChange={setAutoScroll}
               />
@@ -1850,20 +1895,6 @@ export function StudioPage() {
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="text-fg-tertiary">{t('studio.downloadPermissionLabel')}</span>
-                <span className="text-fg-secondary">
-                  {downloadAllowed ? t('studio.downloadAllowedNote') : t('studio.downloadDisabledNote')}
-                </span>
-              </div>
-
-              <p className="text-[11px] leading-relaxed text-fg-tertiary">{t('studio.nonCommercialFull')}</p>
-              {USE_MOCK ? (
-                <p className="flex items-start gap-2 rounded-xl bg-subtle px-3 py-2 text-[11px] leading-relaxed text-fg-tertiary">
-                  <RefreshCw aria-hidden="true" size={13} strokeWidth={1.5} className="mt-0.5 shrink-0" />
-                  {t('studio.mockRealtimeHint')}
-                </p>
-              ) : null}
             </div>
           </aside>
         </>
@@ -1923,14 +1954,12 @@ function ModeCard({
   disabled,
   icon,
   title,
-  description,
 }: {
   active: boolean;
   onClick: () => void;
   disabled?: boolean;
   icon: ReactNode;
   title: string;
-  description: string;
 }) {
   return (
     <button
@@ -1945,7 +1974,6 @@ function ModeCard({
       <span className={cn('mt-0.5 shrink-0', active ? 'text-fg' : 'text-fg-tertiary')}>{icon}</span>
       <span className="min-w-0">
         <span className="block text-sm font-medium text-fg">{title}</span>
-        <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-secondary">{description}</span>
       </span>
     </button>
   );
@@ -1980,20 +2008,17 @@ function MessageBubble({ message }: { message: ChatMessage }) {
 
 function StudioToggleRow({
   label,
-  description,
   checked,
   onChange,
 }: {
   label: string;
-  description: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4">
+    <div className="flex items-center justify-between gap-4">
       <div className="min-w-0">
         <p className="text-sm font-medium text-fg">{label}</p>
-        <p className="mt-0.5 text-xs leading-relaxed text-fg-secondary">{description}</p>
       </div>
       <button
         type="button"

@@ -41,8 +41,8 @@ export const SERIES: Record<SeriesSlug, SeriesDefinition> = {
     positionEn: 'Emotional companionship',
     colorStart: '#F2AFCB',
     colorEnd: '#FCE5EF',
-    visualZh: '2D 肖像与克隆音色语音直通，让角色鲜活地回应你。',
-    visualEn: 'A 2D portrait with a cloned voice, speaking directly with you.',
+    visualZh: '2D 肖像与授权参考录音语音直通，让角色鲜活地回应你。',
+    visualEn: 'A 2D portrait speaking directly with you from an authorised reference recording.',
   },
   mind: {
     slug: 'mind',

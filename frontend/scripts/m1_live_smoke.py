@@ -311,7 +311,7 @@ def main() -> None:
         print("  POST /voice-consent/verify ->", verify_resp.status, flush=True)
         page.wait_for_timeout(600)
         if verify_resp.status == 200:
-            page.wait_for_selector("h2:has-text('已授权音色克隆')", timeout=8000)
+            page.wait_for_selector("h2:has-text('参考录音已授权')", timeout=8000)
             shot(page, "m1-live-05-consent-success.jpg", full_page=True)
             print("  consent verification PASSED live", flush=True)
         else:

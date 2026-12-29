@@ -303,7 +303,6 @@ export function ApplyPassPage() {
                 </>
               )}
             </button>
-            <span className="text-xs text-fg-tertiary">{t('apply.pendingNotice')}</span>
           </div>
         </form>
       </section>

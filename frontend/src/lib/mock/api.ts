@@ -654,8 +654,8 @@ export const mockApi = {
       const challengeId = uid();
       consentChallenges.set(challengeId, { personaId: id, ownerId: user.id });
       const challengeText = isZh()
-        ? `我确认授权 Sentiluna 使用我的声音进行音色克隆，本次随机校验数字为 ${digits}。授权仅用于本人账号下的角色底档与非商业科研预览。`
-        : `I confirm that I authorise Sentiluna to clone my voice. My random verification code is ${digits}. This consent is limited to my own persona and non-commercial research preview.`;
+        ? `我确认授权 Sentiluna 使用我的参考录音进行授权核验与多模态理解，本次随机校验数字为 ${digits}。授权仅用于本人账号下的角色底档与非商业科研预览。`
+        : `I confirm that I authorise Sentiluna to use my reference recording for consent verification and multimodal understanding. My random verification code is ${digits}. This consent is limited to my own persona and non-commercial research preview.`;
       return {
         challenge_id: challengeId,
         challenge_text: challengeText,

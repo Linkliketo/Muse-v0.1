@@ -3,6 +3,7 @@ import { GitBranch, Mail, Phone } from 'lucide-react';
 import { useI18n } from '../../lib/i18n/I18nContext';
 import { useTheme } from '../../lib/theme/ThemeContext';
 import { LanguageButton, ThemeButton } from '../AppearanceControls';
+import { HelpTip } from '../ui/HelpTip';
 import { FOOTER_CONTACTS } from '../../lib/constants/contacts';
 
 export function SiteFooter() {
@@ -64,9 +65,12 @@ export function SiteFooter() {
         </nav>
 
         <div className="space-y-4">
-          <p className="text-xs font-medium uppercase tracking-[0.14em] text-fg-tertiary">
-            {locale === 'zh-CN' ? '外观与语言' : 'Appearance & language'}
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-medium uppercase tracking-[0.14em] text-fg-tertiary">
+              {locale === 'zh-CN' ? '外观与语言' : 'Appearance & language'}
+            </p>
+            <HelpTip label={t('home.footerHelpLabel')} content={t('home.footerDisclaimer')} />
+          </div>
           <div className="flex items-center gap-3" data-testid="footer-appearance">
             <LanguageButton />
             <div data-testid="footer-theme-group" className="flex items-center gap-3">
@@ -74,7 +78,6 @@ export function SiteFooter() {
               <ThemeName />
             </div>
           </div>
-          <p className="text-xs leading-relaxed text-fg-tertiary">{t('home.footerDisclaimer')}</p>
         </div>
       </div>
       <div className="border-t border-hairline">

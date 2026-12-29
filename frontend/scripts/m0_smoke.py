@@ -156,7 +156,7 @@ def main() -> None:
         assert_true(page.locator("button[aria-label='开始说话']").is_disabled(), "mic disabled for unverified persona")
         assert_true(page.get_by_role("button", name="连接实时流").is_disabled(), "connect disabled for unverified persona")
         assert_true(page.get_by_role("link", name="开始授权朗读").first.is_visible(), "consent CTA visible")
-        dock_select.select_option(label="望月 · 已授权音色克隆")
+        dock_select.select_option(label="望月 · 参考录音已授权")
         page.wait_for_timeout(350)
         assert_true(not page.locator("button[aria-label='开始说话']").is_disabled(), "mic enabled after choosing verified persona")
 
@@ -251,7 +251,7 @@ def main() -> None:
         page.wait_for_selector("button:has-text('提交校验')", timeout=5000)
         page.wait_for_timeout(300)
         page.get_by_role("button", name="提交校验").click()
-        page.wait_for_selector("h2:has-text('已授权音色克隆')", timeout=6000)
+        page.wait_for_selector("h2:has-text('参考录音已授权')", timeout=6000)
         shot(page, "10-consent-success.png", full_page=True)
 
         # ------------------------------------------------------------------- Redeem

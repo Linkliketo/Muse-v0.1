@@ -14,6 +14,7 @@ import { useI18n } from '../lib/i18n/I18nContext';
 import { localizedModelDescription, localizedModelName, modelsForSeries, pickFeaturedModel } from '../lib/models';
 import { cn } from '../lib/cn';
 import { MoodOrb } from '../components/MoodOrb';
+import { HelpTip } from '../components/ui/HelpTip';
 import { AccessChip, SeriesChip, StatusChip } from '../components/ModelBadges';
 import { Spinner } from '../components/ui/Spinner';
 import { Alert } from '../components/ui/Alert';
@@ -407,11 +408,13 @@ export function HomePage() {
             <div className="relative grid items-center gap-8 md:grid-cols-[1.2fr_0.8fr]">
               <div>
                 <p className="text-xs font-medium uppercase tracking-[0.16em] text-fg-tertiary">{t('home.demoEyebrow')}</p>
-                <h2 className="mt-2 max-w-xl text-[26px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">
-                  {t('home.demoTitle')}
-                </h2>
+                <div className="mt-2 flex items-start gap-2">
+                  <h2 className="max-w-xl text-[26px] font-medium leading-tight tracking-[-0.02em] text-fg md:text-[36px]">
+                    {t('home.demoTitle')}
+                  </h2>
+                  <HelpTip label={t('home.demoHelpLabel')} content={t('home.demoNote')} className="mt-1" />
+                </div>
                 <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-fg-secondary">{t('home.demoDesc')}</p>
-                <p className="mt-3 max-w-xl text-sm leading-relaxed text-fg-tertiary">{t('home.demoNote')}</p>
                 <div className="mt-6 flex flex-wrap gap-3">
                   <Link to="/studio/muse" className="btn btn-primary min-h-12 px-6 text-[15px]">
                     {t('home.demoCta')}

@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { Alert } from '../components/ui/Alert';
+import { HelpTip } from '../components/ui/HelpTip';
 import { Modal } from '../components/ui/Modal';
 import { Spinner } from '../components/ui/Spinner';
 import { AudioWaveform } from '../components/AudioWaveform';
@@ -484,7 +485,10 @@ function PersonaForm({
         <div className="grid gap-6 md:grid-cols-2">
           {/* Portrait */}
           <div>
-            <p className="field-label">{t('personas.portraitLabel')}</p>
+            <div className="flex items-center gap-2">
+              <p className="field-label">{t('personas.portraitLabel')}</p>
+              <HelpTip label={t('personas.portraitHelpLabel')} content={t('personas.portraitHint')} />
+            </div>
             <div className="flex items-start gap-4">
               <div className="soft-flat relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl">
                 {portraitPreviewUrl ? (
@@ -515,14 +519,16 @@ function PersonaForm({
                 {portraitFile ? (
                   <p className="truncate text-xs text-fg-secondary">{portraitFile.name}</p>
                 ) : null}
-                <p className="text-xs leading-relaxed text-fg-tertiary">{t('personas.portraitHint')}</p>
               </div>
             </div>
           </div>
 
           {/* Reference audio */}
           <div>
-            <p className="field-label">{t('personas.audioLabel')}</p>
+            <div className="flex items-center gap-2">
+              <p className="field-label">{t('personas.audioLabel')}</p>
+              <HelpTip label={t('personas.audioHelpLabel')} content={t('personas.audioHint')} />
+            </div>
             <div className="mb-2 inline-flex items-center gap-3">
               <button
                 type="button"
@@ -621,7 +627,6 @@ function PersonaForm({
                 <p className="text-xs leading-relaxed text-fg-tertiary">{t('personas.waveformPlaceholder')}</p>
               )}
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-fg-tertiary">{t('personas.audioHint')}</p>
           </div>
         </div>
 
