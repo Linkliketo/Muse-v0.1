@@ -8,7 +8,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlparse
 
 GPU_WORKERS_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = GPU_WORKERS_DIR.parent
@@ -59,16 +58,6 @@ class AsrSettings:
         return self.max_audio_mb * 1024 * 1024
 
 
-def _parse_port_from_base_url(url: str) -> int | None:
-    if not url:
-        return None
-    try:
-        parsed = urlparse(url if "://" in url else f"http://{url}")
-        return parsed.port
-    except ValueError:
-        return None
-
-
 def load_settings(env_file: Path | None = DEFAULT_ENV_FILE) -> AsrSettings:
     values = load_env_file(env_file or DEFAULT_ENV_FILE)
 
@@ -82,21 +71,13 @@ def load_settings(env_file: Path | None = DEFAULT_ENV_FILE) -> AsrSettings:
         models_root = Path(models_root_env) if models_root_env else DEFAULT_MODELS_ROOT
         model_dir = models_root / f"faster-whisper-{model_name}"
 
+    # ASR port/host must not be derived from the GPU bridge variables: on the local
+    # Windows host the ASR service stays on 18091 while MODEL_BRIDGE_BASE_URL may
+    # point at the tunnel on 18092. Only CONSENT_ASR_PORT/HOST apply here.
     port_env = _get(values, "CONSENT_ASR_PORT", "").strip()
-    if port_env.isdigit():
-        port = int(port_env)
-    else:
-        bridge_port = _get(values, "BRIDGE_PORT", "").strip()
-        if bridge_port.isdigit():
-            port = int(bridge_port)
-        else:
-            port = (
-                _parse_port_from_base_url(bridge_port)
-                or _parse_port_from_base_url(_get(values, "MODEL_BRIDGE_BASE_URL", ""))
-                or 18091
-            )
+    port = int(port_env) if port_env.isdigit() else 18091
 
-    host = _get(values, "CONSENT_ASR_HOST", "").strip() or _get(values, "BRIDGE_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    host = _get(values, "CONSENT_ASR_HOST", "").strip() or "127.0.0.1"
 
     def _int(key: str, default: int) -> int:
         raw = _get(values, key, "").strip()
