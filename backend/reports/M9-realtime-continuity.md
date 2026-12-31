@@ -75,3 +75,37 @@
 | 并行 turn / 重复 reply.start | bridge 已拒绝并行；后端新增 activity 丢上行 + 重复 reply.start 忽略 + 日志 + 测试 | 后端已提交 |
 | 自动连续多轮 | bridge VAD + 前端播放期/完成后仍上行回声导致；后端 activity 屏蔽已加 | 前端播放 drain 前停发 0x01；bridge 加 VAD cooldown 与触发原因日志 |
 | 长回复连续性 e2e | 公网 62.4s 音频/3120 帧仅 1 次 reply.start、时间戳逐帧 +20ms、usage 正确、打断 0 后续帧 | PASS（node-3 bridge 重启期间失败 2 次，恢复后 PASS） |
+
+---
+
+## 7. M9 稳定版（bridge 33a5d04 / front 35ee11c / back 03f85b6）最终复测
+
+三方部署后按 captain 要求做公网长回复连续性 + 两轮连续多轮/cooldown 复测。
+
+### 7.1 服务器直连长回复（PASS）
+
+- 会话 `3629ef45-f519-4636-9a9d-db974340095f`，真实长语音问题：
+  - create 0.304s；ws_connect 0.003s；start→ready 0.104s；`reply_start_count=1`（`d155b4b6…`）；`reply_start_after_send=0.000s`；
+  - 首帧 audio after reply.start **1.736s**（video 1.746s）；总时长 after reply.start 116.936s；
+  - 音频 **115.20s**（5760 audio / 2880 video），audio_rms 2432.4，时间戳逐帧 +20ms 连续，`duration_ms==frames*20`，JPEG 512×512 异常 0，text_deltas 38；
+  - 到达分簇（>60ms）：45 slices，帧间隔 median 3.6 / p95 **39.6ms** / max **324.5ms**（较改造前 deep 542.6ms 改善）；
+  - 打断 57.0ms（0 后续帧/无 done）；usage 正确 +1 轮 / ceil(115.2)=116s。
+
+### 7.2 公网两轮正常对话 + cooldown（PASS）
+
+- 会话 `1f3a1998-374c-4345-9fa3-a4601e5099bf`，短语音「你好。」，`M8_SCENARIO=two_turn_cooldown`：
+  - create 1.018s；ws_connect 2.899s；start→ready 0.484s；ping RTT med 378.2ms；
+  - **Turn 1**：reply_start_count=1，首帧 after reply.start 1.761s，总时长 21.512s，音频 19.2s（960 audio / 480 video），timestamps +20ms 连续、RMS 2538.4、duration 匹配、JPEG 异常 0；到达 88 簇，p95 82.9ms / max 851.2ms；
+  - **Cooldown 检查**：reply.done 后立即发送 20 帧（0.62s）大声回声样 PCM（模拟残留回声），期间收到 `unexpected_events=[]`（无 `reply.start`/binary/error）；**cooldown 生效**；
+  - **Turn 2**：cool 后正常触发，reply_start_count=1（`1713e6…`），首帧 1.727s，总时长 12.920s，音频 10.56s（528 / 264），timestamps +20ms 连续、RMS 2247.3；到达 46 簇，p95 70.8ms / max 611.1ms；
+  - Turn 2 done 后静默等待 1.0s：`post_turn2_quiet_events=[]`（无自动额外轮次）；usage 由 5 轮→6 轮（+2 轮正确），video_seconds +ceil(19.2)+ceil(10.56)=20+11=31 正确；close 0.377s（后台清理）。
+
+### 7.3 公网长回复连续性（当前 FAIL：bridge 公网抖动下时间戳重锚；已报 Muse-model 修复中）
+
+- 会话 `605b031a-00a5-4c0f-ba92-ce02cc9188e1`，真实长语音问题：
+  - create 1.027s；ws_connect 2.188s；start→ready 0.484s；**仅 1 次 `reply.start`**（`70b8adbb…`），`reply_start_after_send=0.000s`；首帧 after reply.start 1.495s（video 1.710s）；总时长 after reply.start 108.093s；
+  - 音频 106.56s（**5328 audio / 2664 video**），audio_rms 2421.3，`duration_ms==frames*20`，JPEG 512×512 异常 0，text_deltas 31，帧到达 501 簇，p95 79.4ms / max 1310.1ms；
+  - **`audio_timestamp_step_ok=false`**：存在相邻 `0x02` 帧 `timestamp_ms` 差值不是 +20ms（脚本严格断言失败，未进入 Turn 2 打断）。
+- 根因（bridge 代码 `gpu_workers/services/session_bridge/app.py` sender L957-962）：当 `tick > wall_next + 0.025` 时执行 `ts_next = max(ts_next, now_ms)`，即公网到达抖动触发 late resync 时把后续音频时间戳向前跳（重锚），破坏音频媒体时间戳连续（前端按 timestamp 播放会插空隙 → 断续）。服务器直连/无抖动场景 late_resyncs=0 不触发，公网抖动可触发；与 bridge `underruns=late_resyncs` 日志对应（reply_id `70b8adbb79e840fe`）。
+- 已通过 herdr 通知 Muse-model 查日志并修复（建议保持 `ts_next += 40` 媒体时间戳连续，reanchor 不改音频时间戳，改用缓冲/丢整 tick 并记录），并同步 captain。修复后需重跑本节公网长回复；脚本已补充输出 `audio_step_min_ms/max_ms/audio_step_anomalies`（最多前 20 个异常位置）便于回归。
+- 说明：公网长回复在 33a5d04 之前的旧版曾完整跑通（`652a55fe…`，62.4s 音频/3120 帧，timestamps +20ms 连续，仅 1 次 reply.start，打断 708.8ms；见 §M8/M9 历史记录），本次问题由 M9 sender reanchor 逻辑在公网抖动下触发，非后端转发/缓冲；后端转发无缓冲、0x02/0x03 到达即发，已确认。

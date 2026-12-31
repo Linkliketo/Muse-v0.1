@@ -133,6 +133,7 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
     frame_times: list[float] = []
     frame_timestamps: list[int] = []
     audio_timestamps: list[int] = []
+    audio_step_anomalies: list[dict[str, Any]] = []
     audio_energy: list[float] = []
     deltas: list[dict[str, Any]] = []
     while True:
@@ -155,6 +156,17 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
                     first_video = now - t0
             if ftype == 0x02:
                 audio_frames += 1
+                if audio_timestamps:
+                    step = ts - audio_timestamps[-1]
+                    if step != 20 and len(audio_step_anomalies) < 20:
+                        audio_step_anomalies.append(
+                            {
+                                "frame_index": audio_frames - 1,
+                                "prev_ts": audio_timestamps[-1],
+                                "ts": ts,
+                                "step_ms": step,
+                            }
+                        )
                 audio_timestamps.append(ts)
                 if len(payload) != 640:
                     bad_audio += 1
@@ -192,6 +204,8 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
     gaps = [(b - a) * 1000 for a, b in zip(frame_times, frame_times[1:])]
     audio_steps = [b - a for a, b in zip(audio_timestamps, audio_timestamps[1:])]
     audio_rms = round(math.sqrt(sum(audio_energy) / len(audio_energy)), 1) if audio_energy else 0.0
+    max_audio_step = max(audio_steps) if audio_steps else None
+    min_audio_step = min(audio_steps) if audio_steps else None
     # Slice bursts: pauses > 60ms in frame arrival delimit streamed slices (normal tick is 40ms).
     slices: list[dict[str, Any]] = []
     slice_pauses: list[float] = []
@@ -239,6 +253,9 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
         "video_frames": video_frames,
         "audio_rms": audio_rms,
         "audio_timestamp_step_ok": bool(audio_steps) and all(step == 20 for step in audio_steps),
+        "audio_step_min_ms": min_audio_step,
+        "audio_step_max_ms": max_audio_step,
+        "audio_step_anomalies": audio_step_anomalies,
         "audio_duration_matches_frames": bool(
             done and done.get("audio_duration_ms") == audio_frames * 20
         ),
@@ -329,6 +346,17 @@ async def _collect_interrupt(ws, t0: float, timeout_s: float = 180.0) -> dict[st
     }
 
 
+LAST_SUMMARY: dict[str, Any] = {}
+
+
+def _compact_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in summary.items() if k not in ("slices",)}
+    for key in ("turn1", "turn2"):
+        if isinstance(out.get(key), dict):
+            out[key] = {k: v for k, v in out[key].items() if k not in ("slices",)}
+    return out
+
+
 async def main() -> int:
     api_base = os.environ.get("M8_API_BASE", "https://sentiluna.linkling.cn/api/v1").rstrip("/")
     ws_base = _ws_base(api_base)
@@ -337,6 +365,7 @@ async def main() -> int:
     persona_id = os.environ.get("M8_PERSONA_ID", "")
     model_id = os.environ.get("M8_MODEL_ID", MODEL_ID_DEFAULT)
     skip_interrupt = os.environ.get("M8_SKIP_INTERRUPT", "") == "1"
+    scenario = os.environ.get("M8_SCENARIO", "default").strip() or "default"
     speech_wav = os.environ.get("M8_SPEECH_WAV", "").strip()
     speech_frames = _load_speech_frames(speech_wav) if speech_wav else None
     if not ((email and password) or os.environ.get("M8_ACCESS_TOKEN", "").strip()) or not persona_id:
@@ -420,13 +449,14 @@ async def main() -> int:
         summary["send_turn_s"] = round(time.perf_counter() - t0, 3)
         normal = await _collect_normal(ws, t0, time.perf_counter() - t0)
         summary["turn1"] = normal
+        LAST_SUMMARY.clear(); LAST_SUMMARY.update(summary)
         assert normal["reply_start_s"] is not None
         assert normal["reply_start_count"] == 1, f"duplicate reply.start: {normal['reply_start_ids']}"
-        assert normal["audio_frames"] > 0 and normal["video_frames"] > 0
-        assert normal["bad_audio_frames"] == 0 and normal["bad_jpeg_frames"] == 0
+        assert normal["audio_frames"] > 0 and normal["video_frames"] > 0, f"frames audio={normal['audio_frames']} video={normal['video_frames']}"
+        assert normal["bad_audio_frames"] == 0 and normal["bad_jpeg_frames"] == 0, f"bad frames audio={normal['bad_audio_frames']} jpeg={normal['bad_jpeg_frames']}"
         assert normal["jpeg_dims"] == [[512, 512]], f"jpeg_dims={normal['jpeg_dims']} audio={normal['audio_frames']} video={normal['video_frames']}"
-        assert normal["text_final"] is True
-        assert normal["done"] and normal["done"]["audio_duration_ms"] > 0
+        assert normal["text_final"] is True, f"text_final false deltas={normal.get('text_deltas')}"
+        assert normal["done"] and normal["done"]["audio_duration_ms"] > 0, f"done={normal.get('done')}"
         # Content/order regression guards (M8-01 P1-1 class bugs):
         assert normal["audio_rms"] > 50.0, f"reply audio appears silent: rms={normal['audio_rms']}"
         assert normal["audio_timestamp_step_ok"], "audio timestamps must advance by 20ms per frame"
@@ -444,19 +474,83 @@ async def main() -> int:
                     break
                 await asyncio.sleep(0.1)
             summary["usage_after_turn1"] = usage_mid
-            assert usage_mid["turns_used"] == usage_before["turns_used"] + 1
+            assert usage_mid["turns_used"] == usage_before["turns_used"] + 1, f"usage_before={usage_before} usage_mid={usage_mid}"
             expected_secs = (normal["done"]["audio_duration_ms"] + 999) // 1000
-            assert usage_mid["video_seconds_used"] == usage_before["video_seconds_used"] + expected_secs
+            assert usage_mid["video_seconds_used"] == usage_before["video_seconds_used"] + expected_secs, f"usage_before={usage_before} usage_mid={usage_mid} expected={expected_secs}"
 
-            if not skip_interrupt:
+            if scenario == "two_turn_cooldown":
+                # Bridge cooldown: immediately after reply.done, echo-like loud
+                # frames for 400ms must NOT trigger a new reply.start.
+                echo_started = time.perf_counter()
+                echo_ts = next_ts
+                for i in range(20):
+                    await ws.send(HDR.pack(0x01, echo_ts) + _pcm_tone_frame(i))
+                    echo_ts += 20
+                    await asyncio.sleep(0.02)
+                echo_sent = time.perf_counter() - echo_started
+                unexpected: list[dict[str, Any]] = []
+                wait_until = time.perf_counter() + 0.9
+                while time.perf_counter() < wait_until:
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.1)
+                    except asyncio.TimeoutError:
+                        continue
+                    if isinstance(raw, str):
+                        obj = json.loads(raw)
+                        if obj.get("type") in ("reply.start", "reply.done", "error"):
+                            unexpected.append(obj)
+                    else:
+                        unexpected.append({"type": "binary"})
+                summary["cooldown_check"] = {
+                    "echo_frames": 20,
+                    "echo_send_s": round(echo_sent, 3),
+                    "unexpected_events": unexpected,
+                    "passed": len(unexpected) == 0,
+                }
+                assert not unexpected, f"cooldown failed: {unexpected}"
+
+                t0 = time.perf_counter()
+                await _send_turn(ws, echo_ts, speech_frames)
+                summary["send_turn2_s"] = round(time.perf_counter() - t0, 3)
+                normal2 = await _collect_normal(ws, t0, time.perf_counter() - t0)
+                summary["turn2"] = normal2
+                LAST_SUMMARY.clear(); LAST_SUMMARY.update(summary)
+                assert normal2["reply_start_count"] == 1, f"turn2 reply.start count={normal2['reply_start_count']}"
+                assert normal2["audio_frames"] > 0 and normal2["video_frames"] > 0
+                assert normal2["bad_audio_frames"] == 0 and normal2["bad_jpeg_frames"] == 0
+                assert normal2["text_final"] is True
+                assert normal2["audio_timestamp_step_ok"] and normal2["audio_duration_matches_frames"]
+                # Wait after turn2 done: no auto-triggered extra reply.
+                quiet_events: list[dict[str, Any]] = []
+                quiet_until = time.perf_counter() + 1.0
+                while time.perf_counter() < quiet_until:
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.1)
+                    except asyncio.TimeoutError:
+                        continue
+                    if isinstance(raw, str):
+                        obj = json.loads(raw)
+                        if obj.get("type") in ("reply.start", "reply.done", "error"):
+                            quiet_events.append(obj)
+                summary["post_turn2_quiet_events"] = quiet_events
+                assert not quiet_events, f"unexpected post-turn2 events: {quiet_events}"
+                r = await c.get("account/summary", headers=headers)
+                usage_after = r.json()["data"]["usage_today"]
+                summary["usage_after_turn2"] = usage_after
+                assert usage_after["turns_used"] == usage_before["turns_used"] + 2, (
+                    usage_before,
+                    usage_after,
+                )
+            elif not skip_interrupt:
                 t0 = time.perf_counter()
                 await _send_turn(ws, next_ts, speech_frames)
                 summary["send_turn2_s"] = round(time.perf_counter() - t0, 3)
                 interrupt = await _collect_interrupt(ws, t0)
                 summary["turn2"] = interrupt
+                LAST_SUMMARY.clear(); LAST_SUMMARY.update(summary)
                 assert interrupt["interrupted"] is not None
-                assert interrupt["interrupt_latency_ms"] <= 1000
-                assert interrupt["frames_after"] == 0 and interrupt["done_after"] is False
+                assert interrupt["interrupt_latency_ms"] <= 1000, f"interrupt_latency_ms={interrupt['interrupt_latency_ms']}"
+                assert interrupt["frames_after"] == 0 and interrupt["done_after"] is False, f"interrupt={interrupt}"
                 await asyncio.sleep(0.5)
                 r = await c.get("account/summary", headers=headers)
                 usage_after = r.json()["data"]["usage_today"]
@@ -475,5 +569,14 @@ if __name__ == "__main__":
     try:
         raise SystemExit(asyncio.run(main()))
     except Exception as exc:  # noqa: BLE001
-        print(json.dumps({"status": "FAIL", "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "status": "FAIL",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "summary": _compact_summary(LAST_SUMMARY),
+                },
+                ensure_ascii=False,
+            )
+        )
         raise SystemExit(1)
