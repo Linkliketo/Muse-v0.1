@@ -235,13 +235,21 @@ class FlashHeadEngine:
             audio = audio[:slice_samples]
         self._stream_audio_dq.extend(audio.tolist())
         audio_array = np.array(self._stream_audio_dq, dtype=np.float32)
+        t_emb = time.perf_counter()
         emb = self.fhi.get_audio_embedding(
             self.pipeline, audio_array, self._stream_audio_start_idx, self._stream_audio_end_idx
         )
+        embedding_ms = (time.perf_counter() - t_emb) * 1000.0
+        t_pipe = time.perf_counter()
         video = self.fhi.run_pipeline(self.pipeline, emb)
+        pipeline_ms = (time.perf_counter() - t_pipe) * 1000.0
         frames = video[self.motion_frames_num :].cpu().numpy().astype(np.uint8)
         self._stream_slices += 1
-        return frames, {"slice_ms": int((time.perf_counter() - started) * 1000)}
+        return frames, {
+            "slice_ms": int((time.perf_counter() - started) * 1000),
+            "embedding_ms": round(embedding_ms, 1),
+            "pipeline_ms": round(pipeline_ms, 1),
+        }
 
     def generate_frames(self, worker_session_id: str, audio_s16_16k: np.ndarray) -> tuple[np.ndarray, dict]:
         """Generate 512x512 frames aligned at 25fps (640 samples/frame) from 16kHz s16 audio."""

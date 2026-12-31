@@ -649,6 +649,10 @@ def create_app(
                     text_state = {"pending": ""}
                     text_lock = threading.Lock()
                     slice_gen_ms: list[float] = []
+                    slice_embedding_ms: list[float] = []
+                    slice_pipeline_ms: list[float] = []
+                    token_times_ms: list[float] = []
+                    decode_meta: dict = {"start": None, "end": None}
                     first_wav_t = None
                     first_slice_t = None
                     omni_locked = False
@@ -703,6 +707,7 @@ def create_app(
                         encoder_thread.start()
 
                         def on_text(chunk: str) -> None:
+                            token_times_ms.append(round((time.perf_counter() - t_prod) * 1000.0, 1))
                             with text_lock:
                                 prev = text_state["pending"]
                                 text_state["pending"] = chunk
@@ -710,11 +715,13 @@ def create_app(
                                 emit(("text", prev, False))
 
                         def decode_run() -> None:
+                            decode_meta["start"] = time.perf_counter()
                             try:
                                 omni_client.decode_stream(debug_dir, on_text)
                             except BaseException as exc:  # noqa: BLE001
                                 decode_err.append(exc)
                             finally:
+                                decode_meta["end"] = time.perf_counter()
                                 with text_lock:
                                     pending = text_state["pending"]
                                 if pending:
@@ -755,6 +762,8 @@ def create_app(
                                     frames, _st = fh_engine.generate_slice(slice_audio)
                                     gen_ms = (time.perf_counter() - t0) * 1000.0
                                     slice_gen_ms.append(round(gen_ms, 1))
+                                    slice_embedding_ms.append(_st.get("embedding_ms", 0.0))
+                                    slice_pipeline_ms.append(_st.get("pipeline_ms", 0.0))
                                     if first_slice_t is None:
                                         first_slice_t = time.perf_counter()
                                         profile["first_slice_gen_done_ms"] = int((first_slice_t - t_prod) * 1000)
@@ -814,6 +823,8 @@ def create_app(
                                 t0 = time.perf_counter()
                                 frames, _st = fh_engine.generate_slice(slice_audio)
                                 slice_gen_ms.append(round((time.perf_counter() - t0) * 1000.0, 1))
+                                slice_embedding_ms.append(_st.get("embedding_ms", 0.0))
+                                slice_pipeline_ms.append(_st.get("pipeline_ms", 0.0))
                                 enc_in.put((slice_audio.astype("<i2").tobytes(), frames))
                             omni_client.finish_turn()
                             if omni_locked:
@@ -835,6 +846,17 @@ def create_app(
                             "frames": enc_stats["frames"],
                             "slice_ms": slice_gen_ms,
                             "slice_ms_summary": _summarize_ms(slice_gen_ms),
+                            "slice_embedding_ms": slice_embedding_ms,
+                            "slice_embedding_summary": _summarize_ms(slice_embedding_ms),
+                            "slice_pipeline_ms": slice_pipeline_ms,
+                            "slice_pipeline_summary": _summarize_ms(slice_pipeline_ms),
+                            "decode_start_ms": (round((decode_meta["start"] - t_prod) * 1000.0, 1) if decode_meta.get("start") else None),
+                            "decode_end_ms": (round((decode_meta["end"] - t_prod) * 1000.0, 1) if decode_meta.get("end") else None),
+                            "decode_total_ms": (round((decode_meta["end"] - decode_meta["start"]) * 1000.0, 1) if decode_meta.get("start") and decode_meta.get("end") else None),
+                            "decode_first_token_ms": (token_times_ms[0] if token_times_ms else None),
+                            "text_token_count": len(token_times_ms),
+                            "text_token_times_ms": token_times_ms,
+                            "text_token_intervals_ms": [round(token_times_ms[i] - token_times_ms[i - 1], 1) for i in range(1, len(token_times_ms))],
                             "tts_wav_arrivals_ms": wav_arrivals_ms,
                             "tts_wav_intervals_ms": [round(wav_arrivals_ms[i] - wav_arrivals_ms[i - 1], 1) for i in range(1, len(wav_arrivals_ms))],
                             "watermark_ms": enc_stats["wm_ms"],
@@ -874,6 +896,8 @@ def create_app(
                 ts_next: int | None = None
                 wall_next: float | None = None
                 late_resyncs = 0
+                late_wake_max_ms = 0.0
+                send_ms_list: list[float] = []
                 underrun_waits = 0
                 slice_wait_total_ms = 0.0
                 tick_intervals: list[float] = []
@@ -954,22 +978,27 @@ def create_app(
                             if prev_tick is not None:
                                 tick_intervals.append(round((tick - prev_tick) * 1000.0, 1))
                             prev_tick = tick
-                            if wall_next is not None and tick > wall_next + 0.025:
-                                # Metric only: NEVER shift the media timestamp. Audio timestamps must
-                                # stay continuous (+20ms per 0x02, +40ms per tick) for the client
-                                # audio clock. If a tick wakes late, the fixed wall_next schedule
-                                # naturally catches up by sending the next tick immediately.
-                                late_resyncs += 1
+                            if wall_next is not None:
+                                late_ms = (tick - wall_next) * 1000.0
+                                if late_ms > 0:
+                                    late_wake_max_ms = max(late_wake_max_ms, late_ms)
+                                if late_ms > 25.0:
+                                    # Metric only: NEVER shift the media timestamp. Audio timestamps
+                                    # stay continuous (+20ms per 0x02, +40ms per tick); the fixed
+                                    # wall_next schedule catches up on subsequent ticks.
+                                    late_resyncs += 1
                             ts_audio = int(ts_next)
                             off = j * 1280
                             a1 = audio_bytes_slice[off : off + 640]
                             a2 = audio_bytes_slice[off + 640 : off + 1280]
+                            t_send0 = time.perf_counter()
                             async with send_lock:
                                 if t_cancel.is_set() or stream.get("reply_id") != reply_id:
                                     break
                                 await ws.send_bytes(HEADER_PACK(0x02, ts_audio) + a1)
                                 await ws.send_bytes(HEADER_PACK(0x02, ts_audio + 20) + a2)
                                 await ws.send_bytes(HEADER_PACK(0x03, ts_audio + 30) + jpegs[j])
+                            send_ms_list.append(round((time.perf_counter() - t_send0) * 1000.0, 2))
                             stream["last_ts"] = ts_audio + 40
                             ts_next = int(ts_next) + 40
                             wall_next = (wall_next if wall_next is not None else tick) + 0.04
@@ -1009,6 +1038,11 @@ def create_app(
                         tick_count=len(tick_intervals),
                         tick_interval=tick_summary,
                         tick_jitter_ms=jitter_summary,
+                        tick_fast_lt30=sum(1 for x in tick_intervals if x < 30.0),
+                        tick_normal_30_50=sum(1 for x in tick_intervals if 30.0 <= x <= 50.0),
+                        tick_late_gt50=sum(1 for x in tick_intervals if x > 50.0),
+                        late_wake_max_ms=round(late_wake_max_ms, 1),
+                        send_ms=_summarize_ms(send_ms_list),
                     )
                 elif got_done and had_error:
                     stream["last_done_mono"] = time.monotonic()
