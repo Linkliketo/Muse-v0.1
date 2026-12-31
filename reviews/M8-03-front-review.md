@@ -26,3 +26,13 @@
 
 - **M8-03（Muse-front）APPROVE**：公网实测与修复逻辑吻合，打断后不再被在途帧重排程/重绘，350ms lead 覆盖公网 p95 突发。
 - **M8 最终结论仍为 REQUEST_CHANGES**：M8-01 的 2 项 P1 未关闭（`fresh_wavs` 字典序排序导致 ≥10 个 wav 音频顺序错乱；WS 断线清理/`op_lock` 释放与 §5 契约及 `rmtree` 竞态）；M8-02 后端已 APPROVE（P2：tombstone 在 DB close 失败时保留、报告脱敏、e2e 增加音频内容顺序校验）。待 M8-01 修复后复审并（如需要）补真实 e2e，再输出最终 `reviews/M8-review.md`。
+
+## 4. P2 跟进（commit `f472b2b`，2026-12-31）
+
+- 结论：**§2 P2-1（ignoreIncoming 离线单测）已关闭；M8-03 APPROVE 维持。**
+- 核对：`frontend/src/lib/media/realtimePlayback.test.ts` 新增 `RealtimePlayback barge-in gate (ignoreIncoming)`：
+  - fake AudioContext/canvas/rAF/createImageBitmap 环境下，先 `startReply()` + 音频帧（排程 1 次）→ `interrupt()`（source.stop 调用）→ 迟到音频/视频帧被忽略（无新增排程）、rAF 后无绘制；
+  - 再 `startReply()` 后新音频正常排程、视频帧正常绘制；断言覆盖同步早退与异步解码后 gate 检查路径，测试有效非空转。
+- 独立复核：`npx tsc --noEmit` 零报错；`npx vitest run` **15 files / 61 tests passed**；`npm run build` 通过；报告已更新基线条数；范围仅 `frontend/` 2 文件（测试 + 报告）。
+- 未变化：约定 `reply.start` 先于媒体帧到达（当前契约；若未来改为帧早于 reply.start 需另行调整）；公网继续采样 `late/reanchor/dropped` 与 lead/UI 调优待部署 `07a5e43` 后结合线上数据评估。
+- **M8 最终结论仍为 REQUEST_CHANGES**：仅剩 M8-01 的 2 项 P1（`fresh_wavs` 字典序排序、WS 断线清理/`op_lock` 与 §5 契约及 `rmtree` 竞态）待 Muse-model 修复复审；M8-02/M8-03 已 APPROVE。
