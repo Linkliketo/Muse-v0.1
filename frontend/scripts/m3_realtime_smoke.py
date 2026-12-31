@@ -164,6 +164,12 @@ class FakeRealtimeServer:
                     self._send_json({"type": "session.ready", "session_id": SESSION_ID})
                 elif parsed.get("type") == "session.interrupt":
                     self.interrupt_payload = parsed
+                    # In-flight media may already be on the wire before reply.interrupted; client must ignore it.
+                    try:
+                        ws.send(ws_frame(0x02, 0, self.pcm))
+                        ws.send(ws_frame(0x03, 0, self.jpeg))
+                    except Exception:
+                        pass
                     self._send_json({"type": "reply.interrupted", "reply_id": "r1"})
                     self._send_json({"type": "reply.done", "reply_id": "r1", "audio_duration_ms": 1200})
                 elif parsed.get("type") == "session.ping":
@@ -474,6 +480,7 @@ def run_success_flow(browser, *, mobile: bool = False) -> None:
     # Interrupt: sends session.interrupt, stops audio + clears canvas immediately (<1s).
     interrupt_btn = page.get_by_role("button", name="打断", exact=True)
     check(interrupt_btn.count() >= 1 and interrupt_btn.first.is_enabled(), "interrupt button enabled while speaking")
+    starts_before_interrupt = page.evaluate("() => window.__rtAudioStarts.length")
     t0 = time.monotonic()
     interrupt_btn.first.click()
     page.wait_for_function("() => window.__rtAudioStops > 0", timeout=1000)
@@ -487,6 +494,10 @@ def run_success_flow(browser, *, mobile: bool = False) -> None:
     check("已打断当前回复" in page.locator("main").inner_text(), "interrupted notice visible after barge-in")
     pixel_after = canvas_pixel(page)
     check(pixel_after[0] <= 20 and pixel_after[1] <= 25 and pixel_after[2] <= 35, f"canvas cleared after interrupt: {pixel_after}")
+    page.wait_for_timeout(350)
+    check(page.evaluate("() => window.__rtAudioStarts.length") == starts_before_interrupt, "late audio after interrupt must not be scheduled")
+    pixel_after2 = canvas_pixel(page)
+    check(pixel_after2[0] <= 20 and pixel_after2[1] <= 25 and pixel_after2[2] <= 35, f"late video after interrupt must not redraw canvas: {pixel_after2}")
     if not mobile:
         shot(page, "m3-realtime-interrupted.jpg")
 

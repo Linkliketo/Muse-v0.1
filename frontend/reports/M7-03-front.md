@@ -12,7 +12,7 @@
 - 线上演示底档肖像为 1504B 纯粉色占位 PNG，即使绘制也呈粉色渐变+水印（非渲染 bug）；真实人像底档输出清晰人脸。
 
 ### 1.2 修复（`src/lib/media/realtimePlayback.ts`）
-- **jitter buffer**：默认 `leadSeconds` 由 80ms 提升至 160ms。
+- **jitter buffer**：默认 `leadSeconds` 由 80ms 提升至 160ms（后续 M8-03 按公网突发统计再上调至 350ms）。
 - **音频重锚定**：`MediaClock.reanchor()`；迟到音频不再丢弃——停止重叠旧音频源、将主时钟重锚定到当前帧（`now + 30ms`）并立即排程；统计 `lateAudioFrames`/`reanchoredAudioFrames`。
 - **视频最新帧必绘**：
   - `VideoFrameQueue.takeDue()` 额外返回 `staleNewest`；队列全部 stale 时仍选最新 stale 帧绘制，保持过期清理但画布不停留黑/旧帧。

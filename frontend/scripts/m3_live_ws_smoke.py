@@ -94,9 +94,15 @@ async def run_ws(ws_url: str, persona_id: str) -> None:
             await ws.send(frame(0x01, ts, payload))
             sent += 1
             await asyncio.sleep(0.02)
-        print(f"  sent {sent} client frames (0x01, 640B, timestamp 0..{(sent - 1) * 20}ms); waiting for reply.start (bridge may take ~13s)", flush=True)
+        trigger_done = time.monotonic()
+        print(f"  sent {sent} client frames (0x01, 640B, timestamp 0..{(sent - 1) * 20}ms); VAD silence complete, waiting for reply", flush=True)
 
         reply_start_time = time.monotonic()
+        reply_start_at: float | None = None
+        first_audio_at: float | None = None
+        first_video_at: float | None = None
+        audio_timestamps: list[int] = []
+        video_timestamps: list[int] = []
         reply_started = False
         audio_frames = 0
         video_frames = 0
@@ -122,7 +128,8 @@ async def run_ws(ws_url: str, persona_id: str) -> None:
                     raise AssertionError(f"WS error event: {data}")
                 if mtype == "reply.start":
                     reply_started = True
-                    print(f"  reply.start after {time.monotonic() - reply_start_time:.1f}s", flush=True)
+                    reply_start_at = time.monotonic()
+                    print(f"  reply.start after {time.monotonic() - reply_start_time:.2f}s", flush=True)
                 elif mtype == "reply.text_delta":
                     text_deltas.append(str(data.get("delta", "")))
                 elif mtype == "reply.done":
@@ -141,8 +148,16 @@ async def run_ws(ws_url: str, persona_id: str) -> None:
                 if ftype == 0x02:
                     check(len(payload) == 640, f"server 0x02 payload should be 640 bytes, got {len(payload)}")
                     audio_frames += 1
+                    audio_timestamps.append(ts)
+                    if first_audio_at is None:
+                        first_audio_at = time.monotonic()
+                        print(f"  first 0x02 audio received {(first_audio_at - trigger_done) * 1000:.0f}ms after trigger_done (ts={ts})", flush=True)
                 elif ftype == 0x03:
                     video_frames += 1
+                    video_timestamps.append(ts)
+                    if first_video_at is None:
+                        first_video_at = time.monotonic()
+                        print(f"  first 0x03 video received {(first_video_at - trigger_done) * 1000:.0f}ms after trigger_done (ts={ts})", flush=True)
                     if first_jpeg_size is None and len(payload) > 100:
                         img = Image.open(io.BytesIO(payload))
                         first_jpeg_size = img.size
@@ -154,6 +169,8 @@ async def run_ws(ws_url: str, persona_id: str) -> None:
                     print(f"  sent session.interrupt after {audio_frames} audio + {video_frames} video frames", flush=True)
 
         check(reply_started, "reply.start received from real bridge")
+        if reply_start_at is not None:
+            print(f"  timings: reply.start={(reply_start_at - trigger_done) * 1000:.0f}ms first_audio={(first_audio_at - trigger_done) * 1000 if first_audio_at else -1:.0f}ms first_video={(first_video_at - trigger_done) * 1000 if first_video_at else -1:.0f}ms", flush=True)
         check(audio_frames > 0, f"received 0x02 audio frames: {audio_frames}")
         check(video_frames > 0, f"received 0x03 JPEG frames: {video_frames}")
         check(bool(text_deltas), "received reply.text_delta frames")

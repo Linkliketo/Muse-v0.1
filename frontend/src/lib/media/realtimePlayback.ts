@@ -155,6 +155,8 @@ export class RealtimePlayback {
   private disposed = false;
   private generation = 0;
   private muted = false;
+  /** After local barge-in, ignore in-flight audio/video frames until the next reply.start. */
+  private ignoreIncoming = false;
   private lastDrawnTimestamp: number | null = null;
   lateAudioFrames = 0;
   reanchoredAudioFrames = 0;
@@ -163,8 +165,8 @@ export class RealtimePlayback {
 
   constructor(options: RealtimePlaybackOptions) {
     this.options = options;
-    // Jitter buffer: 160ms lead absorbs normal network batching without adding noticeable latency.
-    this.leadSeconds = options.leadSeconds ?? 0.16;
+    // Jitter buffer: 350ms lead absorbs public-network bursts (p95 ~140ms, max ~420ms) without starving video/audio.
+    this.leadSeconds = options.leadSeconds ?? 0.35;
     this.maxStaleFrameMs = options.maxStaleFrameMs ?? 120;
   }
 
@@ -239,7 +241,7 @@ export class RealtimePlayback {
   }
 
   async handleAudioFrame(payload: ArrayBuffer, timestampMs: number): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || this.ignoreIncoming) return;
     const generation = this.generation;
     const samples = pcm16BytesToFloat32(payload);
     if (samples.length === 0) return;
@@ -291,7 +293,7 @@ export class RealtimePlayback {
   }
 
   async handleVideoFrame(payload: ArrayBuffer, timestampMs: number): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || this.ignoreIncoming) return;
     const generation = this.generation;
     let bitmap: FrameBitmap;
     try {
@@ -309,7 +311,7 @@ export class RealtimePlayback {
       this.options.onError?.('WS_BAD_FRAME', 'Invalid JPEG video frame');
       return;
     }
-    if (this.disposed || generation !== this.generation) {
+    if (this.disposed || generation !== this.generation || this.ignoreIncoming) {
       closeBitmap(bitmap);
       return;
     }
@@ -429,6 +431,7 @@ export class RealtimePlayback {
   startReply(): void {
     if (this.disposed) return;
     this.generation += 1;
+    this.ignoreIncoming = false;
     this.stopAllAudio();
     this.clock.reset();
     this.clearVideoQueue();
@@ -441,6 +444,7 @@ export class RealtimePlayback {
   interrupt(): void {
     if (this.disposed) return;
     this.generation += 1;
+    this.ignoreIncoming = true;
     this.stopAllAudio();
     this.clock.reset();
     this.clearVideoQueue();
