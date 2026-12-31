@@ -160,3 +160,33 @@
   - `python tests/ws_smoke.py`（突发流 + 打断）
   - `grep "m8.profile" $DATA/Muse/logs/bridge.log`
 - node-3 bridge 已重启为上述代码并保持运行；`turn-mp4`、WS 契约、打断与临时目录清理均保持。
+
+## 6. PR P1/P2 修复与复测（commit 见提交）
+
+针对 `reviews/M8-01-model-review.md` 的 REQUEST_CHANGES：
+
+### 6.1 P1(1)：WAV 数字序号/当前 round/完整性
+
+- 新增 `gpu_workers/services/session_bridge/wav_stream.py`：
+  - `wav_index()` 按 `_` 后缀解析整数序号；`WavStreamReader` 选定当前活跃 round 目录（最新 mtime 的 `round_*/tts_wav`），按数字序号从小到大、从 `expected_idx` 只返回**连续且已 flush** 的 WAV；跳过 `wav_10` 字典序陷阱与缺号乱序。
+  - `wav_file_ready()` 要求 canonical 44 字节头（`RIFF/WAVE/fmt /data`）、`data_size > 0`、非 `0xFFFFFFFF`、偶数对齐且文件大小 >= `44 + data_size`；拒绝空 data_size/流式占位头/半文件。
+- 离线单测 `gpu_workers/tests/test_wav_stream.py`（5 项）覆盖：序号解析、`data_size=0/0xFFFFFFFF/截断` 拒绝、`wav_0..wav_12` 数字顺序、缺号等待（wav_0/2 后补 wav_1）、活跃 round 选择；`gpu_workers/tests` 合计 **23 passed**。
+- `m8_stream_bench.py` 增加音频内容校验：收到 `reply.done` 后按数字序读取当前 round 的全部 WAV、重采样 16k 并拼接，与下行 `0x02` 全部字节逐字节比对；同时要求 `text_final=true` 且回复文本非空。
+- **≥10 分片长回复复测**（paced 2 turns，rc=0）：
+  - turn0：360 帧 / 14,400ms 音频，WAV 文件 **14 个**（indices `[0..13]`），`audio_order_match=true`；`first_audio after reply.start=1316.6ms`，after speech=2117.4ms；underruns=0。
+  - turn1：336 帧 / 13,440ms 音频，WAV **13 个**（indices `[0..12]`），`audio_order_match=true`；`first_audio after reply.start=686.9ms`，after speech=1488.2ms；`text_final=true`；`rc=0`。
+  - 结论：数字序号/当前 round/内容逐字节顺序均验证通过。
+
+### 6.2 P1(2)：WS 断线先停 producer 再释放锁/清理
+
+- `run_reply.finally`：断线/取消时先 `t_cancel.set()`，循环 `producer.join`（每 0.5s，最长 30s）直到 **producer 线程真正结束** 后才清理 stream 状态并释放 `op_lock`；producer 取消路径的 drain 等待缩短为 decode ≤5s + flag ≤5s + encoder ≤5s。
+- `stream_ws.finally`：先取消并等待 `run_reply` 任务完成（最长 25s，任务完成时 op_lock 已释放、producer 已停），之后才 `shutil.rmtree` 临时目录；若极端情况下任务超时，则改为对该任务完成后在后台清理（绝不在 producer 仍写文件时 rmtree），不阻塞 WS 关闭。
+- 实测（node-3，直接运行断线脚本）：发送一轮并在 `reply.start` 后直接关闭 WS → 临时目录 `ws-<reply_id>` 于 **1311ms 后消失**（`temp_dir_removed=true`）；随后同 session 重连并立即触发新 turn，**12.3ms** 收到 `reply.start`（无 `QUEUE_BUSY`），随后 `session.interrupt` 正常收到 `reply.interrupted`。
+- 保持冻结 §5 语义，不新增字段、不改清理契约。
+
+### 6.3 P2 处理
+
+- `encode_run` 增加异常捕获写入 `enc_err`，producer 在 watcher/join 检查到后走 error 事件（不再静默丢帧/误发 done）。
+- `reply.start` 改为 **VAD 触发即发**：run_reply 先拿 `op_lock` 并发送 `reply.start`，再异步等待后台 omni init（每 50ms 检查取消）；paced 复测 `reply.start_ms` 约 6821ms（= 说话结束/静默触发点），不再在 init 前等待 2.8–5s。
+- `flashhead_engine` 肖像缓存改为 `OrderedDict`，上限 16（LRU 淘汰）；`jpeg_pool` 在 FastAPI lifespan 结束时 shutdown；`SERVICE_VERSION="0.4.0"`。
+- `m8_stream_bench.py` ok 条件加入 `text_final=true`、回复文本非空、音频顺序校验；`--omni-output-dir` 可配置（默认 `$HOME/data/Muse/runtime/omni_out`）。

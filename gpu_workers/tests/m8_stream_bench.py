@@ -21,7 +21,12 @@ import wave
 from pathlib import Path
 
 import httpx
+import numpy as np
 import websockets
+
+GPU_WORKERS_DIR = Path(__file__).resolve().parents[1]
+if str(GPU_WORKERS_DIR) not in sys.path:
+    sys.path.insert(0, str(GPU_WORKERS_DIR))
 
 HEADER = struct.Struct(">B3xQ")
 DATA_TEST = Path.home() / "data" / "Muse" / "testdata"
@@ -67,6 +72,8 @@ async def main() -> int:
     ap.add_argument("--turns", type=int, default=1)
     ap.add_argument("--second-session", action="store_true")
     ap.add_argument("--json-out", default="")
+    ap.add_argument("--omni-output-dir", default=str(Path.home() / "data" / "Muse" / "runtime" / "omni_out"))
+    ap.add_argument("--no-audio-order-check", action="store_true")
     args = ap.parse_args()
 
     base = args.base_url.rstrip("/")
@@ -120,6 +127,7 @@ async def main() -> int:
                         "text": "", "text_final": False, "done": False, "done_ms": None,
                         "audio_duration_ms": None, "timestamps_monotonic": True, "last_ts": -1,
                         "first_ts": None, "jpeg_ok": 0, "jpeg_bad": 0, "gaps_gt_40": 0}
+                audio_chunks = bytearray()
                 deadline = time.monotonic() + 180
                 while time.monotonic() < deadline:
                     msg = await asyncio.wait_for(ws.recv(), timeout=180)
@@ -137,6 +145,7 @@ async def main() -> int:
                         if ftype == 0x02:
                             turn["audio_frames"] += 1
                             turn["audio_bytes"] += len(payload)
+                            audio_chunks.extend(payload)
                             if turn["first_audio_ms"] is None:
                                 turn["first_audio_ms"] = now_ms
                         elif ftype == 0x03:
@@ -175,9 +184,37 @@ async def main() -> int:
                     turn["first_audio_after_reply_start_ms"] = round(turn["first_audio_ms"] - turn["reply_start_ms"], 1)
                 if turn["speech_sent_ms"] is not None and turn["first_audio_ms"] is not None:
                     turn["first_audio_after_speech_ms"] = round(turn["first_audio_ms"] - turn["speech_sent_ms"], 1)
+                if not args.no_audio_order_check:
+                    try:
+                        from services.session_bridge.audio_utils import pad_or_trim, read_wav_s16, resample_pcm16
+                        from services.session_bridge.wav_stream import wav_index
+
+                        omni_root = Path(args.omni_output_dir)
+                        dirs = [d for d in omni_root.glob("round_*/tts_wav") if any(d.glob("wav_*.wav"))]
+                        if dirs:
+                            active = max(dirs, key=lambda d: max(p.stat().st_mtime for p in d.glob("wav_*.wav")))
+                            files = sorted(active.glob("wav_*.wav"), key=wav_index)
+                            parts = []
+                            for wp in files:
+                                r, pcm = read_wav_s16(wp)
+                                if r != 16000:
+                                    pcm = resample_pcm16(pcm, r, 16000)
+                                parts.append(pcm)
+                            expected_pcm = pad_or_trim(np.concatenate(parts), turn["video_frames"] * 640)
+                            expected = expected_pcm.astype("<i2").tobytes()
+                            turn["audio_order_match"] = bytes(audio_chunks) == expected
+                            turn["audio_wav_files"] = len(files)
+                            turn["audio_wav_indices"] = [wav_index(p) for p in files]
+                        else:
+                            turn["audio_order_match"] = None
+                    except Exception as exc:  # noqa: BLE001
+                        turn["audio_order_match"] = False
+                        turn["audio_order_error"] = f"{type(exc).__name__}: {exc}"
+                else:
+                    turn["audio_order_match"] = None
                 turn["text_preview"] = turn["text"][:60]
                 out["turns"].append(turn)
-                print(f"turn {turn_i}: {json.dumps({k: turn.get(k) for k in ['reply_start_ms','first_audio_ms','first_audio_after_reply_start_ms','first_audio_after_speech_ms','audio_frames','video_frames','audio_bytes','video_bytes','audio_duration_ms','done_ms','text_final','timestamps_monotonic','gaps_gt_40','jpeg_ok','jpeg_bad']}, ensure_ascii=False)}", flush=True)
+                print(f"turn {turn_i}: {json.dumps({k: turn.get(k) for k in ['reply_start_ms','first_audio_ms','first_audio_after_reply_start_ms','first_audio_after_speech_ms','audio_frames','video_frames','audio_bytes','video_bytes','audio_duration_ms','done_ms','text_final','timestamps_monotonic','gaps_gt_40','jpeg_ok','jpeg_bad','audio_order_match','audio_wav_files','audio_wav_indices']}, ensure_ascii=False)}", flush=True)
             await ws.close()
         try:
             client.delete(f"/v1/sessions/{wid}")
@@ -190,6 +227,8 @@ async def main() -> int:
             and t.get("audio_bytes") == t.get("video_frames", 0) * 1280
             and t.get("audio_duration_ms") == t.get("video_frames", 0) * 40
             and t.get("timestamps_monotonic") and t.get("jpeg_bad") == 0 and not t.get("error")
+            and t.get("text_final") is True and len(t.get("text", "")) > 0
+            and (args.no_audio_order_check or t.get("audio_order_match") is True)
             for t in out["turns"]
         )
         out["ok"] = bool(ok)

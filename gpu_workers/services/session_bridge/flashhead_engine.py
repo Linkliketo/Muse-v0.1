@@ -6,7 +6,7 @@ import os
 import sys
 import time
 import types
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +46,7 @@ class FlashHeadEngine:
         self.sample_rate = 16000
         self.cached_audio_duration = 8
         self._device = "cuda"
-        self._portrait_cache: dict[str, dict] = {}
+        self._portrait_cache: "OrderedDict[str, dict]" = OrderedDict()
         self._wm_cache: dict[tuple[int, int], tuple] = {}
         self._stream_audio_dq = None
         self._stream_audio_start_idx = 0
@@ -171,6 +171,7 @@ class FlashHeadEngine:
             raise RuntimeError("FlashHead engine is not ready")
         started = time.perf_counter()
         if cache_key and cache_key in self._portrait_cache:
+            self._portrait_cache.move_to_end(cache_key)
             cached = self._portrait_cache[cache_key]
             self.pipeline.cond_image_dict = dict(cached["cond_image_dict"])
             self.pipeline.cond_image_tensor_dict = dict(cached["cond_image_tensor_dict"])
@@ -195,6 +196,8 @@ class FlashHeadEngine:
                 "ref_img_latent_dict": dict(self.pipeline.ref_img_latent_dict),
                 "person_name": self.pipeline.person_name,
             }
+            while len(self._portrait_cache) > 16:
+                self._portrait_cache.popitem(last=False)
         logger.info(
             "portrait latent cached for session %s in %.2fs (person_name=%s, cache_key=%s)",
             worker_session_id,
