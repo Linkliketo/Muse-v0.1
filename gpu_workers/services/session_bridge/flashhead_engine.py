@@ -46,6 +46,12 @@ class FlashHeadEngine:
         self.sample_rate = 16000
         self.cached_audio_duration = 8
         self._device = "cuda"
+        self._portrait_cache: dict[str, dict] = {}
+        self._wm_cache: dict[tuple[int, int], tuple] = {}
+        self._stream_audio_dq = None
+        self._stream_audio_start_idx = 0
+        self._stream_audio_end_idx = 0
+        self._stream_slices = 0
 
     # ------------------------------------------------------------------ setup
     def _install_mediapipe_stub_if_missing(self) -> None:
@@ -160,21 +166,80 @@ class FlashHeadEngine:
         self.warmup_ms = int((time.perf_counter() - started) * 1000)
         logger.info("FlashHead warmup finished in %d ms", self.warmup_ms)
 
-    def prepare_session(self, worker_session_id: str, portrait_path: Path) -> None:
+    def prepare_session(self, worker_session_id: str, portrait_path: Path, cache_key: str | None = None) -> None:
         if not self.ready or self.pipeline is None:
             raise RuntimeError("FlashHead engine is not ready")
         started = time.perf_counter()
+        if cache_key and cache_key in self._portrait_cache:
+            cached = self._portrait_cache[cache_key]
+            self.pipeline.cond_image_dict = dict(cached["cond_image_dict"])
+            self.pipeline.cond_image_tensor_dict = dict(cached["cond_image_tensor_dict"])
+            self.pipeline.ref_img_latent_dict = dict(cached["ref_img_latent_dict"])
+            self.pipeline.reset_person_name(cached["person_name"])
+            self.current_person_name = self.pipeline.person_name
+            self.current_session_id = worker_session_id
+            logger.info(
+                "portrait latent cache hit for session %s in %.4fs (cache_key=%s)",
+                worker_session_id,
+                time.perf_counter() - started,
+                cache_key[:24],
+            )
+            return
         self._prepare_with_image(portrait_path)
         self.current_session_id = worker_session_id
         self.current_person_name = self.pipeline.person_name
+        if cache_key:
+            self._portrait_cache[cache_key] = {
+                "cond_image_dict": dict(self.pipeline.cond_image_dict),
+                "cond_image_tensor_dict": dict(self.pipeline.cond_image_tensor_dict),
+                "ref_img_latent_dict": dict(self.pipeline.ref_img_latent_dict),
+                "person_name": self.pipeline.person_name,
+            }
         logger.info(
-            "portrait latent cached for session %s in %.2fs (person_name=%s)",
+            "portrait latent cached for session %s in %.2fs (person_name=%s, cache_key=%s)",
             worker_session_id,
             time.perf_counter() - started,
             self.current_person_name,
+            (cache_key or "")[:24],
         )
 
     # --------------------------------------------------------------- inference
+    def start_generation(self, worker_session_id: str) -> int:
+        """Reset stream state for a new turn; returns slice_samples (640 * slice_len)."""
+        if not self.ready or self.pipeline is None or self.fhi is None:
+            raise RuntimeError("FlashHead engine is not ready")
+        if worker_session_id != self.current_session_id:
+            raise RuntimeError("portrait cache mismatch: session was not prepared")
+        self.pipeline.reset_person_name(self.current_person_name)
+        self.pipeline.generator.manual_seed(self.settings.seed)
+        cached_len = self.sample_rate * self.cached_audio_duration
+        self._stream_audio_dq = deque([0.0] * cached_len, maxlen=cached_len)
+        self._stream_audio_end_idx = self.cached_audio_duration * self.fps
+        self._stream_audio_start_idx = self._stream_audio_end_idx - self.frame_num
+        self._stream_slices = 0
+        return self.slice_len * self.sample_rate // self.fps
+
+    def generate_slice(self, audio_slice_s16: np.ndarray) -> tuple[np.ndarray, dict]:
+        """Generate exactly one slice (slice_len frames) from slice_len*640 audio samples."""
+        if not self.ready or self.pipeline is None or self.fhi is None or self._stream_audio_dq is None:
+            raise RuntimeError("FlashHead streaming generation was not started")
+        started = time.perf_counter()
+        slice_samples = self.slice_len * self.sample_rate // self.fps
+        audio = np.asarray(audio_slice_s16, dtype=np.float32) / 32768.0
+        if len(audio) < slice_samples:
+            audio = np.concatenate([audio, np.zeros(slice_samples - len(audio), dtype=np.float32)])
+        elif len(audio) > slice_samples:
+            audio = audio[:slice_samples]
+        self._stream_audio_dq.extend(audio.tolist())
+        audio_array = np.array(self._stream_audio_dq, dtype=np.float32)
+        emb = self.fhi.get_audio_embedding(
+            self.pipeline, audio_array, self._stream_audio_start_idx, self._stream_audio_end_idx
+        )
+        video = self.fhi.run_pipeline(self.pipeline, emb)
+        frames = video[self.motion_frames_num :].cpu().numpy().astype(np.uint8)
+        self._stream_slices += 1
+        return frames, {"slice_ms": int((time.perf_counter() - started) * 1000)}
+
     def generate_frames(self, worker_session_id: str, audio_s16_16k: np.ndarray) -> tuple[np.ndarray, dict]:
         """Generate 512x512 frames aligned at 25fps (640 samples/frame) from 16kHz s16 audio."""
         if not self.ready or self.pipeline is None or self.fhi is None:
@@ -184,7 +249,7 @@ class FlashHeadEngine:
         import torch
 
         started = time.perf_counter()
-        slice_samples = self.slice_len * self.sample_rate // self.fps
+        slice_samples = self.start_generation(worker_session_id)
         audio = np.asarray(audio_s16_16k, dtype=np.float32) / 32768.0
         remainder = len(audio) % slice_samples
         if remainder:
@@ -193,25 +258,12 @@ class FlashHeadEngine:
             audio = np.zeros(slice_samples, dtype=np.float32)
         slices = audio.reshape(-1, slice_samples)
 
-        self.pipeline.reset_person_name(self.current_person_name)
-        self.pipeline.generator.manual_seed(self.settings.seed)
-
-        cached_len = self.sample_rate * self.cached_audio_duration
-        audio_dq = deque([0.0] * cached_len, maxlen=cached_len)
-        audio_end_idx = self.cached_audio_duration * self.fps
-        audio_start_idx = audio_end_idx - self.frame_num
-
         chunks: list[np.ndarray] = []
         chunk_times_ms: list[int] = []
-        for idx, chunk in enumerate(slices):
-            t0 = time.perf_counter()
-            audio_dq.extend(chunk.tolist())
-            audio_array = np.array(audio_dq, dtype=np.float32)
-            embedding = self.fhi.get_audio_embedding(self.pipeline, audio_array, audio_start_idx, audio_end_idx)
-            video = self.fhi.run_pipeline(self.pipeline, embedding)
-            new_frames = video[self.motion_frames_num :].cpu().numpy().astype(np.uint8)
+        for chunk in slices:
+            new_frames, st = self.generate_slice((chunk * 32768.0).astype(np.int16))
             chunks.append(new_frames)
-            chunk_times_ms.append(int((time.perf_counter() - t0) * 1000))
+            chunk_times_ms.append(int(st["slice_ms"]))
         frames = np.concatenate(chunks, axis=0)
         torch.cuda.synchronize()
         stats = {
@@ -226,33 +278,50 @@ class FlashHeadEngine:
         if not self.settings.add_watermark:
             return frames
         try:
-            from PIL import Image, ImageDraw
+            h, w = int(frames.shape[1]), int(frames.shape[2])
+            key = (h, w)
+            cached = self._wm_cache.get(key)
+            if cached is None:
+                from PIL import Image, ImageDraw
 
-            font_path = None
-            for cand in (
-                "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
-            ):
-                if Path(cand).is_file():
-                    font_path = cand
-                    break
-            font = ImageFont_load(font_path, 18) if font_path else None
-            out = frames.copy()
-            text = "AI GENERATED"
-            for i in range(out.shape[0]):
-                img = Image.fromarray(out[i])
-                draw = ImageDraw.Draw(img)
+                font_path = None
+                for cand in (
+                    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+                ):
+                    if Path(cand).is_file():
+                        font_path = cand
+                        break
+                font = ImageFont_load(font_path, 18) if font_path else None
+                text = "AI GENERATED"
+                canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                draw = ImageDraw.Draw(canvas)
                 if font is not None:
                     bbox = draw.textbbox((0, 0), text, font=font)
                     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
                 else:
                     tw, th = 96, 12
-                x = out.shape[2] - tw - 14
-                y = out.shape[1] - th - 14
-                draw.rectangle([x - 6, y - 4, x + tw + 6, y + th + 4], fill=(0, 0, 0))
-                draw.text((x, y), text, fill=(255, 255, 255), font=font)
-                out[i] = np.asarray(img, dtype=np.uint8)
+                x = w - tw - 14
+                y = h - th - 14
+                draw.rectangle([x - 6, y - 4, x + tw + 6, y + th + 4], fill=(0, 0, 0, 255))
+                draw.text((x, y), text, fill=(255, 255, 255, 255), font=font)
+                arr = np.asarray(canvas)
+                alpha = arr[..., 3]
+                ys, xs = np.where(alpha > 0)
+                if len(ys) == 0:
+                    return frames
+                y0, y1 = int(ys.min()), int(ys.max()) + 1
+                x0, x1 = int(xs.min()), int(xs.max()) + 1
+                rgb = arr[y0:y1, x0:x1, :3].astype(np.float32)
+                a = (arr[y0:y1, x0:x1, 3:4].astype(np.float32) / 255.0)
+                cached = (y0, y1, x0, x1, rgb, a)
+                self._wm_cache[key] = cached
+            y0, y1, x0, x1, rgb, a = cached
+            out = frames.copy()
+            for i in range(out.shape[0]):
+                patch = out[i, y0:y1, x0:x1].astype(np.float32)
+                out[i, y0:y1, x0:x1] = np.clip(patch * (1.0 - a) + rgb * a, 0, 255).astype(np.uint8)
             return out
         except Exception as exc:
             logger.warning("watermark overlay skipped: %s", exc)

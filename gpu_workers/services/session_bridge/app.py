@@ -3,17 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import logging
+import queue
 import shutil
 import struct
 import threading
 import time
 import uuid
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +58,34 @@ class SessionState:
     ref_audio_path: Path
     work_dir: Path
     created_at: float
+    portrait_key: str = ""
+    persona_key: str = ""
+    omni_ready_event: threading.Event | None = None
+    omni_error: str | None = None
+
+
+def _log_profile(stage: str, **data) -> None:
+    try:
+        payload = {"stage": stage, **data}
+        logger.info("m8.profile " + json.dumps(payload, ensure_ascii=False, default=str))
+    except Exception:
+        logger.info("m8.profile stage=%s", stage)
+
+
+def _wav_file_ready(path: Path) -> bool:
+    """Canonical 44-byte PCM WAV: only read after full data payload has been flushed."""
+    try:
+        size = path.stat().st_size
+        if size < 44:
+            return False
+        with path.open("rb") as f:
+            hdr = f.read(44)
+        if len(hdr) < 44 or hdr[:4] != b"RIFF" or hdr[8:12] != b"WAVE":
+            return False
+        data_size = struct.unpack_from("<I", hdr, 40)[0]
+        return size >= 44 + data_size
+    except OSError:
+        return False
 
 
 def _err(status: int, code: str, message: str) -> JSONResponse:
@@ -85,6 +116,7 @@ def create_app(
     session_by_backend_id: dict[str, str] = {}
     sessions_lock = threading.Lock()
     op_lock = threading.Lock()
+    omni_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -194,6 +226,8 @@ def create_app(
         if not portrait_bytes or not ref_bytes:
             return _err(400, "VALIDATION_ERROR", "portrait_file and ref_audio_file must not be empty")
 
+        t_create = time.perf_counter()
+        ref_convert_ms = 0
         if not op_lock.acquire(blocking=False):
             return _err(503, "QUEUE_BUSY", "worker is busy with another request")
         try:
@@ -205,6 +239,7 @@ def create_app(
             ref_raw = work_dir / "ref_audio.raw"
             ref_raw.write_bytes(ref_bytes)
             ref_wav = work_dir / "ref_audio_16k.wav"
+            t_ref = time.perf_counter()
             try:
                 await run_in_threadpool(convert_to_wav16k, ref_raw, ref_wav)
             except Exception as exc:
@@ -223,18 +258,19 @@ def create_app(
                 await run_in_threadpool(write_wav_s16, ref_wav, ref_pcm, 16000)
             except Exception as exc:
                 return _err(400, "VALIDATION_ERROR", f"invalid ref_audio_file: {exc}")
+            ref_convert_ms = int((time.perf_counter() - t_ref) * 1000)
+            portrait_key = f"{persona_profile_id}:{hashlib.sha256(portrait_bytes).hexdigest()[:12]}"
+            persona_key = f"{persona_profile_id}:{hashlib.sha256(ref_pcm.astype('<i2').tobytes()).hexdigest()[:12]}"
 
-            def _prepare() -> None:
-                fh_engine.prepare_session(worker_id, portrait_path)
-                omni_client.init_context(ref_wav)
-                omni_client.active_session_id = worker_id  # type: ignore[attr-defined]
-
+            t_fh = time.perf_counter()
             try:
-                await run_in_threadpool(_prepare)
+                await run_in_threadpool(fh_engine.prepare_session, worker_id, portrait_path, portrait_key)
             except Exception as exc:
-                logger.exception("session prepare failed")
+                logger.exception("session FlashHead prepare failed")
                 return _err(503, "MODEL_UNAVAILABLE", f"failed to prepare session: {exc}")
+            fh_prepare_ms = int((time.perf_counter() - t_fh) * 1000)
 
+            ready_event = threading.Event()
             state = SessionState(
                 worker_session_id=worker_id,
                 session_id=session_id,
@@ -244,21 +280,64 @@ def create_app(
                 ref_audio_path=ref_wav,
                 work_dir=work_dir,
                 created_at=time.time(),
+                portrait_key=portrait_key,
+                persona_key=persona_key,
+                omni_ready_event=ready_event,
             )
             with sessions_lock:
                 sessions[worker_id] = state
                 session_by_backend_id[session_id] = worker_id
+
+            def _omni_prepare_bg() -> None:
+                # Serialize omni context switches with active turns/other inits, but do NOT
+                # hold op_lock, so new session creations stay fast.
+                t_bg = time.perf_counter()
+                omni_lock.acquire()
+                reused = False
+                try:
+                    if omni_client.omni_ready and getattr(omni_client, "active_context_key", None) == persona_key:
+                        reused = True
+                        omni_client.active_session_id = worker_id  # type: ignore[attr-defined]
+                    else:
+                        omni_client.init_context(ref_wav)
+                        omni_client.active_session_id = worker_id  # type: ignore[attr-defined]
+                        omni_client.active_context_key = persona_key
+                    state.omni_error = None
+                    _log_profile("omni_init_bg", worker_session_id=worker_id, persona_key=persona_key,
+                                 reused_context=reused, omni_init_ms=int((time.perf_counter() - t_bg) * 1000))
+                except Exception as exc:
+                    state.omni_error = f"{type(exc).__name__}: {exc}"
+                    logger.exception("background omni init failed for worker=%s", worker_id)
+                finally:
+                    omni_lock.release()
+                    ready_event.set()
+
+            threading.Thread(target=_omni_prepare_bg, name=f"omni-init-{worker_id[:6]}", daemon=True).start()
             logger.info("session created: backend=%s worker=%s persona=%s", session_id, worker_id, persona_profile_id)
+            _log_profile("create", worker_session_id=worker_id, create_ms=int((time.perf_counter() - t_create) * 1000),
+                         fh_prepare_ms=fh_prepare_ms, ref_convert_ms=ref_convert_ms,
+                         portrait_key=portrait_key[:24], bg_omni_started=True)
             return JSONResponse(status_code=200, content={"session_id": session_id, "worker_session_id": worker_id, "status": "ready"})
         finally:
             op_lock.release()
 
+    def _wait_omni_ready(state: SessionState, timeout: float = 90.0) -> None:
+        ev = state.omni_ready_event
+        if ev is not None and not ev.wait(timeout):
+            raise OmniError("omni context initialization timed out")
+        if state.omni_error:
+            raise OmniError(f"omni context initialization failed: {state.omni_error}")
+
     def _ensure_active(state: SessionState) -> None:
-        if getattr(omni_client, "active_session_id", None) != state.worker_session_id or not omni_client.omni_ready:
+        if not omni_client.omni_ready or getattr(omni_client, "active_context_key", None) != state.persona_key:
+            t0 = time.perf_counter()
             omni_client.init_context(state.ref_audio_path)
-            omni_client.active_session_id = state.worker_session_id  # type: ignore[attr-defined]
+            omni_client.active_context_key = state.persona_key
+            _log_profile("omni_reinit", worker_session_id=state.worker_session_id,
+                         omni_init_ms=int((time.perf_counter() - t0) * 1000))
+        omni_client.active_session_id = state.worker_session_id  # type: ignore[attr-defined]
         if fh_engine.current_session_id != state.worker_session_id:
-            fh_engine.prepare_session(state.worker_session_id, state.portrait_path)
+            fh_engine.prepare_session(state.worker_session_id, state.portrait_path, state.portrait_key)
 
     def _generate_core(
         state: SessionState,
@@ -271,7 +350,6 @@ def create_app(
         started = time.perf_counter()
         if user_pcm is None or len(user_pcm) == 0:
             raise ValueError("empty user audio")
-        _ensure_active(state)
         chunk_dir = work_dir / "chunks"
         chunk_dir.mkdir(parents=True, exist_ok=True)
         chunk_len = 16000
@@ -279,26 +357,43 @@ def create_app(
         chunks = [padded[i : i + chunk_len] for i in range(0, len(padded), chunk_len)]
         if not chunks:
             raise ValueError("empty user audio")
-        for idx, chunk in enumerate(chunks):
-            p = chunk_dir / f"chunk_{idx:03d}.wav"
-            write_wav_s16(p, chunk, 16000)
-            omni_client.prefill_audio(p)
+        omni_lock.acquire()
+        try:
+            _ensure_active(state)
+            t0 = time.perf_counter()
+            for idx, chunk in enumerate(chunks):
+                p = chunk_dir / f"chunk_{idx:03d}.wav"
+                write_wav_s16(p, chunk, 16000)
+                omni_client.prefill_audio(p)
+            prefill_ms = int((time.perf_counter() - t0) * 1000)
 
-        # Always finish the omni turn even if cancelled so the shared context stays consistent.
-        debug_dir = work_dir / "omni_debug"
-        reply_text = omni_client.decode(debug_dir)
-        wavs = omni_client.wait_for_tts(timeout=180.0)
-        omni_client.finish_turn()
+            # Always finish the omni turn even if cancelled so the shared context stays consistent.
+            debug_dir = work_dir / "omni_debug"
+            t0 = time.perf_counter()
+            reply_text = omni_client.decode(debug_dir)
+            decode_ms = int((time.perf_counter() - t0) * 1000)
+            t0 = time.perf_counter()
+            wavs = omni_client.wait_for_tts(timeout=180.0)
+            wait_tts_ms = int((time.perf_counter() - t0) * 1000)
+            omni_client.finish_turn()
+        finally:
+            omni_lock.release()
         if cancel_event is not None and cancel_event.is_set():
             raise TurnCancelled()
 
+        t0 = time.perf_counter()
         tts_rate, tts_pcm = concat_wavs_same_rate(wavs)
         reply_16k = resample_pcm16(tts_pcm, tts_rate, 16000)
         if len(reply_16k) == 0:
             raise OmniError("empty reply audio from omni")
+        resample_ms = int((time.perf_counter() - t0) * 1000)
 
+        t0 = time.perf_counter()
         frames, gen_stats = fh_engine.generate_frames(state.worker_session_id, reply_16k)
+        generate_ms = int((time.perf_counter() - t0) * 1000)
+        t0 = time.perf_counter()
         frames = fh_engine.apply_watermark(frames)
+        watermark_ms = int((time.perf_counter() - t0) * 1000)
         target_samples = frames.shape[0] * 640  # 25fps -> 640 samples/frame @16k
         reply_padded = pad_or_trim(reply_16k, target_samples)
         if cancel_event is not None and cancel_event.is_set():
@@ -312,6 +407,10 @@ def create_app(
             gen_stats["generate_ms"],
             latency_ms,
         )
+        _log_profile("turn_batch", turn_id=turn_id, frames=int(frames.shape[0]), chunks=int(gen_stats["chunks"]),
+                     prefill_ms=prefill_ms, decode_ms=decode_ms, wait_tts_ms=wait_tts_ms,
+                     resample_ms=resample_ms, generate_ms=generate_ms, watermark_ms=watermark_ms,
+                     slice_ms=gen_stats.get("chunk_times_ms"), total_ms=latency_ms)
         return {
             "reply_text": reply_text,
             "frames": frames,
@@ -320,9 +419,20 @@ def create_app(
             "latency_ms": latency_ms,
         }
 
-    def _encode_jpegs(frames: np.ndarray, quality: int = 85) -> list[bytes]:
+    jpeg_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="m8-jpeg")
+
+    def _encode_one_jpeg(frame, quality: int = 85) -> bytes:
         from PIL import Image
 
+        buf = io.BytesIO()
+        Image.fromarray(frame).save(buf, format="JPEG", quality=quality)
+        return buf.getvalue()
+
+    def _encode_jpegs(frames: np.ndarray, quality: int = 85, concurrent: bool = False) -> list[bytes]:
+        from PIL import Image
+
+        if concurrent and frames.shape[0] > 1:
+            return list(jpeg_pool.map(lambda fr: _encode_one_jpeg(fr, quality), [frames[i] for i in range(frames.shape[0])]))
         out: list[bytes] = []
         for i in range(frames.shape[0]):
             buf = io.BytesIO()
@@ -377,6 +487,10 @@ def create_app(
         if not audio_bytes:
             return _err(400, "VALIDATION_ERROR", "audio_file must not be empty")
 
+        try:
+            await run_in_threadpool(_wait_omni_ready, state)
+        except OmniError as exc:
+            return _err(503, "MODEL_UNAVAILABLE", str(exc))
         if not op_lock.acquire(blocking=False):
             return _err(503, "QUEUE_BUSY", "worker is busy with another request")
         try:
@@ -466,69 +580,344 @@ def create_app(
             stream["task"] = asyncio.create_task(run_reply(pcm_bytes, work_dir, reply_id, cancel))
 
         async def run_reply(pcm_bytes: bytes, work_dir: Path, reply_id: str, t_cancel: threading.Event) -> None:
+            t_reply_start = time.perf_counter()
+            try:
+                await asyncio.to_thread(_wait_omni_ready, state)
+            except Exception as exc:
+                if stream.get("reply_id") == reply_id:
+                    stream["reply_id"] = None
+                    stream["thread_cancel"] = None
+                    stream["task"] = None
+                await send_json({"type": "error", "code": "MODEL_UNAVAILABLE", "message": f"{type(exc).__name__}: {exc}"[:300]})
+                return
+            if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                return
             if not op_lock.acquire(blocking=False):
                 if stream.get("reply_id") == reply_id:
                     stream["reply_id"] = None
                     stream["thread_cancel"] = None
                 await send_json({"type": "error", "code": "QUEUE_BUSY", "message": "worker is busy with another request"})
                 return
+            producer: threading.Thread | None = None
             try:
                 await send_json({"type": "reply.start", "reply_id": reply_id})
+                if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                    return
+                loop = asyncio.get_running_loop()
+                events: asyncio.Queue = asyncio.Queue()
+
+                def emit(item) -> None:
+                    try:
+                        loop.call_soon_threadsafe(events.put_nowait, item)
+                    except RuntimeError:
+                        pass
+
                 user_pcm = np.frombuffer(pcm_bytes, dtype="<i2").copy()
-                try:
-                    core = await run_in_threadpool(_generate_core, state, user_pcm, reply_id, work_dir, t_cancel)
-                except TurnCancelled:
-                    return
-                except Exception as exc:
-                    logger.exception("ws turn failed")
-                    if stream.get("reply_id") == reply_id and not t_cancel.is_set():
-                        code = "MODEL_UNAVAILABLE" if isinstance(exc, OmniError) else "INTERNAL_ERROR"
-                        await send_json({"type": "error", "code": code, "message": f"{type(exc).__name__}: {exc}"[:300]})
-                    return
-                if t_cancel.is_set() or stream.get("reply_id") != reply_id:
-                    return
 
-                reply_text = (core["reply_text"] or "").strip()
-                pieces = [reply_text[i : i + 16] for i in range(0, len(reply_text), 16)] or [""]
-                for idx, piece in enumerate(pieces):
-                    if t_cancel.is_set() or stream.get("reply_id") != reply_id:
-                        return
-                    await send_json({"type": "reply.text_delta", "reply_id": reply_id, "delta": piece, "is_final": idx == len(pieces) - 1})
+                def producer_main() -> None:
+                    t_prod = time.perf_counter()
+                    profile: dict = {"reply_id": reply_id}
+                    enc_in: queue.Queue = queue.Queue()
+                    enc_stats = {"frames": 0, "slices": 0, "wm_ms": [], "jpeg_ms": []}
+                    encoder_thread: threading.Thread | None = None
+                    decode_thread: threading.Thread | None = None
+                    decode_done = threading.Event()
+                    decode_err: list[BaseException] = []
+                    text_state = {"pending": ""}
+                    text_lock = threading.Lock()
+                    slice_gen_ms: list[float] = []
+                    first_wav_t = None
+                    first_slice_t = None
+                    omni_locked = False
+                    try:
+                        omni_lock.acquire()
+                        omni_locked = True
+                        _ensure_active(state)
+                        slice_samples = fh_engine.start_generation(state.worker_session_id)
+                        chunk_dir = work_dir / "chunks"
+                        chunk_dir.mkdir(parents=True, exist_ok=True)
+                        padded = pad_or_trim(user_pcm, ((len(user_pcm) + 16000 - 1) // 16000) * 16000)
+                        chunks = [padded[i : i + 16000] for i in range(0, len(padded), 16000)]
+                        if not chunks:
+                            raise ValueError("empty user audio")
+                        t0 = time.perf_counter()
+                        for idx, chunk in enumerate(chunks):
+                            p = chunk_dir / f"chunk_{idx:03d}.wav"
+                            write_wav_s16(p, chunk, 16000)
+                            omni_client.prefill_audio(p)
+                        profile["prefill_ms"] = int((time.perf_counter() - t0) * 1000)
 
-                frames = core["frames"]
-                jpegs = await run_in_threadpool(_encode_jpegs, frames)
-                now_ms = int((time.monotonic() - session_start_mono) * 1000)
-                base_ms = max(now_ms, int(stream["last_ts"]) + 40)
-                audio_bytes = core["reply_padded"].astype("<i2").tobytes()
-                n_frames = int(frames.shape[0])
-                for i in range(n_frames):
-                    if t_cancel.is_set() or stream.get("reply_id") != reply_id:
-                        return
-                    tick = time.monotonic()
-                    ts_audio = base_ms + i * 40
-                    # Hold send_lock for the whole 40ms tick so session.interrupt's
-                    # reply.interrupted can never interleave between audio/video frames of a tick.
-                    async with send_lock:
+                        debug_dir = work_dir / "omni_debug"
+                        omni_client._clean_turn_outputs()
+
+                        def encode_run() -> None:
+                            while True:
+                                item = enc_in.get()
+                                if item is None:
+                                    break
+                                audio_b, frames = item
+                                if t_cancel.is_set():
+                                    continue
+                                t0 = time.perf_counter()
+                                wm = fh_engine.apply_watermark(frames)
+                                wm_ms = (time.perf_counter() - t0) * 1000.0
+                                t0 = time.perf_counter()
+                                jpegs = _encode_jpegs(wm, quality=85, concurrent=True)
+                                je_ms = (time.perf_counter() - t0) * 1000.0
+                                nf = int(frames.shape[0])
+                                enc_stats["wm_ms"].append(round(wm_ms, 1))
+                                enc_stats["jpeg_ms"].append(round(je_ms, 1))
+                                enc_stats["frames"] += nf
+                                enc_stats["slices"] += 1
+                                if not t_cancel.is_set():
+                                    emit(("slice", audio_b, jpegs, nf))
+
+                        encoder_thread = threading.Thread(target=encode_run, name=f"ws-encode-{reply_id[:6]}", daemon=True)
+                        encoder_thread.start()
+
+                        def on_text(chunk: str) -> None:
+                            with text_lock:
+                                prev = text_state["pending"]
+                                text_state["pending"] = chunk
+                            if prev:
+                                emit(("text", prev, False))
+
+                        def decode_run() -> None:
+                            try:
+                                omni_client.decode_stream(debug_dir, on_text)
+                            except BaseException as exc:  # noqa: BLE001
+                                decode_err.append(exc)
+                            finally:
+                                with text_lock:
+                                    pending = text_state["pending"]
+                                if pending:
+                                    emit(("text", pending, True))
+                                else:
+                                    emit(("text", "", True))
+                                decode_done.set()
+
+                        decode_thread = threading.Thread(target=decode_run, name=f"ws-decode-{reply_id[:6]}", daemon=True)
+                        decode_thread.start()
+
+                        seen: set[Path] = set()
+                        audio_buf = np.zeros(0, dtype=np.int16)
+                        flag_seen = False
+                        deadline = time.time() + 180.0
+
+                        def fresh_wavs():
+                            out = []
+                            for p in sorted(omni_client.output_dir.glob("round_*/tts_wav/wav_*.wav")):
+                                if p in seen or not _wav_file_ready(p):
+                                    continue
+                                try:
+                                    r, x = read_wav_s16(p)
+                                except Exception:
+                                    continue
+                                out.append((p, r, x))
+                            return out
+
+                        while time.time() < deadline:
+                            if t_cancel.is_set():
+                                if decode_done.is_set() and list(omni_client.output_dir.glob("round_*/tts_wav/generation_done.flag")):
+                                    flag_seen = True
+                                    break
+                                if decode_err:
+                                    break
+                                time.sleep(0.03)
+                                continue
+                            items = fresh_wavs()
+                            for p, wav_rate, wav_pcm in items:
+                                seen.add(p)
+                                if wav_rate != 16000:
+                                    wav_pcm = resample_pcm16(wav_pcm, wav_rate, 16000)
+                                if first_wav_t is None:
+                                    first_wav_t = time.perf_counter()
+                                    profile["first_wav_ms"] = int((first_wav_t - t_prod) * 1000)
+                                audio_buf = np.concatenate([audio_buf, wav_pcm])
+                                while len(audio_buf) >= slice_samples:
+                                    if t_cancel.is_set():
+                                        break
+                                    slice_audio = audio_buf[:slice_samples].copy()
+                                    audio_buf = audio_buf[slice_samples:]
+                                    t0 = time.perf_counter()
+                                    frames, _st = fh_engine.generate_slice(slice_audio)
+                                    gen_ms = (time.perf_counter() - t0) * 1000.0
+                                    slice_gen_ms.append(round(gen_ms, 1))
+                                    if first_slice_t is None:
+                                        first_slice_t = time.perf_counter()
+                                        profile["first_slice_gen_done_ms"] = int((first_slice_t - t_prod) * 1000)
+                                    enc_in.put((slice_audio.astype("<i2").tobytes(), frames))
+                            flags = list(omni_client.output_dir.glob("round_*/tts_wav/generation_done.flag"))
+                            if flags:
+                                flag_seen = True
+                            if decode_done.is_set() and flag_seen and not fresh_wavs():
+                                break
+                            if decode_err and not flag_seen:
+                                break
+                            time.sleep(0.015)
+
+                        if decode_err and not flag_seen:
+                            raise decode_err[0]
+                        if t_cancel.is_set():
+                            decode_done.wait(timeout=15.0)
+                            t_wait = time.time()
+                            while time.time() - t_wait < 15.0 and not list(omni_client.output_dir.glob("round_*/tts_wav/generation_done.flag")):
+                                time.sleep(0.05)
+                            try:
+                                omni_client.finish_turn()
+                            except Exception:
+                                pass
+                            if omni_locked:
+                                omni_lock.release()
+                                omni_locked = False
+                            profile["cancelled"] = True
+                        else:
+                            if not seen:
+                                raise OmniError("no TTS wav files produced")
+                            if not flag_seen:
+                                raise OmniError("timed out waiting for TTS output")
+                            if len(audio_buf) > 0:
+                                slice_audio = pad_or_trim(audio_buf, slice_samples)
+                                t0 = time.perf_counter()
+                                frames, _st = fh_engine.generate_slice(slice_audio)
+                                slice_gen_ms.append(round((time.perf_counter() - t0) * 1000.0, 1))
+                                enc_in.put((slice_audio.astype("<i2").tobytes(), frames))
+                            omni_client.finish_turn()
+                            if omni_locked:
+                                omni_lock.release()
+                                omni_locked = False
+                            profile["done_ms"] = int((time.perf_counter() - t_prod) * 1000)
+                        enc_in.put(None)
+                        if encoder_thread is not None:
+                            encoder_thread.join(timeout=15.0)
+                        if decode_thread is not None and not t_cancel.is_set():
+                            decode_thread.join(timeout=5.0)
+                        profile.update({
+                            "prefill_ms": profile.get("prefill_ms"),
+                            "first_wav_ms": profile.get("first_wav_ms"),
+                            "first_slice_gen_done_ms": profile.get("first_slice_gen_done_ms"),
+                            "slices": enc_stats["slices"],
+                            "frames": enc_stats["frames"],
+                            "slice_ms": slice_gen_ms,
+                            "watermark_ms": enc_stats["wm_ms"],
+                            "jpeg_ms": enc_stats["jpeg_ms"],
+                            "enc_total_ms": int((time.perf_counter() - t_prod) * 1000),
+                        })
+                        _log_profile("ws_turn_producer", **profile)
+                        if not t_cancel.is_set():
+                            emit(("done", enc_stats["frames"]))
+                    except BaseException as exc:  # noqa: BLE001
+                        logger.exception("ws streaming producer failed")
+                        if decode_thread is not None and decode_thread.is_alive():
+                            decode_thread.join(timeout=10.0)
+                        if omni_locked:
+                            try:
+                                omni_lock.release()
+                            except RuntimeError:
+                                pass
+                            omni_locked = False
+                        try:
+                            enc_in.put(None)
+                        except Exception:
+                            pass
+                        if encoder_thread is not None:
+                            encoder_thread.join(timeout=5.0)
+                        if not t_cancel.is_set():
+                            code = "MODEL_UNAVAILABLE" if isinstance(exc, OmniError) else "INTERNAL_ERROR"
+                            emit(("error", code, f"{type(exc).__name__}: {exc}"[:300]))
+
+                producer = threading.Thread(target=producer_main, name=f"ws-producer-{reply_id[:6]}", daemon=True)
+                producer.start()
+
+                total_frames = 0
+                ts_next: int | None = None
+                wall_next: float | None = None
+                underruns = 0
+                first_tick_ms: int | None = None
+                slices_sent = 0
+                got_done = False
+                had_error = False
+                while True:
+                    try:
+                        item = await asyncio.wait_for(events.get(), timeout=0.2)
+                    except asyncio.TimeoutError:
                         if t_cancel.is_set() or stream.get("reply_id") != reply_id:
-                            return
-                        await ws.send_bytes(HEADER_PACK(0x02, ts_audio) + audio_bytes[i * 640 : (i + 1) * 640])
-                        await ws.send_bytes(HEADER_PACK(0x02, ts_audio + 20) + audio_bytes[(i + 1) * 640 : (i + 2) * 640])
-                        # video frame +30ms so the global frame sequence stays strictly increasing
-                        # (audio ts, ts+20; video ts+30; next tick ts+40).
-                        await ws.send_bytes(HEADER_PACK(0x03, ts_audio + 30) + jpegs[i])
-                    stream["last_ts"] = ts_audio + 40
-                    remain = 0.04 - (time.monotonic() - tick)
-                    if remain > 0:
-                        await asyncio.sleep(remain)
+                            break
+                        continue
+                    kind = item[0]
+                    if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                        break
+                    if kind == "text":
+                        _, delta, is_final = item
+                        await send_json({"type": "reply.text_delta", "reply_id": reply_id, "delta": delta, "is_final": is_final})
+                    elif kind == "slice":
+                        _, audio_bytes_slice, jpegs, nf = item
+                        if ts_next is None:
+                            now_mono = time.monotonic()
+                            now_ms = int((now_mono - session_start_mono) * 1000)
+                            ts_next = max(now_ms, int(stream.get("last_ts", 0)) + 40)
+                            wall_next = now_mono
+                            first_tick_ms = now_ms
+                        for j in range(nf):
+                            if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                                break
+                            tick = time.monotonic()
+                            if wall_next is not None and tick > wall_next + 0.06:
+                                now_ms = int((tick - session_start_mono) * 1000)
+                                ts_next = max(int(ts_next), now_ms)
+                                wall_next = tick
+                                underruns += 1
+                            ts_audio = int(ts_next)
+                            off = j * 1280
+                            a1 = audio_bytes_slice[off : off + 640]
+                            a2 = audio_bytes_slice[off + 640 : off + 1280]
+                            async with send_lock:
+                                if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                                    break
+                                await ws.send_bytes(HEADER_PACK(0x02, ts_audio) + a1)
+                                await ws.send_bytes(HEADER_PACK(0x02, ts_audio + 20) + a2)
+                                await ws.send_bytes(HEADER_PACK(0x03, ts_audio + 30) + jpegs[j])
+                            stream["last_ts"] = ts_audio + 40
+                            ts_next = int(ts_next) + 40
+                            wall_next = (wall_next if wall_next is not None else tick) + 0.04
+                            total_frames += 1
+                            remain = wall_next - time.monotonic()
+                            if remain > 0:
+                                await asyncio.sleep(remain)
+                        slices_sent += 1
+                    elif kind == "done":
+                        got_done = True
+                        break
+                    elif kind == "error":
+                        _, code, msg = item
+                        had_error = True
+                        if not t_cancel.is_set() and stream.get("reply_id") == reply_id:
+                            await send_json({"type": "error", "code": code, "message": msg})
+                        got_done = True
+                        break
                 if t_cancel.is_set() or stream.get("reply_id") != reply_id:
                     return
-                await send_json({"type": "reply.done", "reply_id": reply_id, "audio_duration_ms": n_frames * 40})
+                if got_done and not had_error:
+                    await send_json({"type": "reply.done", "reply_id": reply_id, "audio_duration_ms": total_frames * 40})
+                    _log_profile(
+                        "ws_turn_sender",
+                        reply_id=reply_id,
+                        first_tick_ms=first_tick_ms,
+                        total_ms=int((time.perf_counter() - t_reply_start) * 1000),
+                        frames=total_frames,
+                        slices=slices_sent,
+                        underruns=underruns,
+                    )
             except Exception:
                 logger.exception("ws reply task error")
             finally:
+                if producer is not None and producer.is_alive():
+                    t_cancel.set()
+                    await asyncio.to_thread(producer.join, 18.0)
                 if stream.get("reply_id") == reply_id:
                     stream["reply_id"] = None
                     stream["thread_cancel"] = None
+                if stream.get("task") is asyncio.current_task():
                     stream["task"] = None
                 op_lock.release()
 

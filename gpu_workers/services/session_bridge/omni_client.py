@@ -28,6 +28,7 @@ class OmniClient:
         self.round_idx = 0
         self.omni_ready = False
         self.active_session_id: str | None = None
+        self.active_context_key: str | None = None
 
     def close(self) -> None:
         try:
@@ -89,6 +90,10 @@ class OmniClient:
 
     def decode(self, debug_dir: Path) -> str:
         """Run stream_decode SSE, return concatenated read-only text; wavs are written to output_dir/round_XXX."""
+        return self.decode_stream(debug_dir)
+
+    def decode_stream(self, debug_dir: Path, on_text=None) -> str:
+        """Run stream_decode SSE; call on_text(content) as tokens arrive (for streaming WS text deltas)."""
         debug_dir.mkdir(parents=True, exist_ok=True)
         self._clean_turn_outputs()
         text_parts: list[str] = []
@@ -112,6 +117,11 @@ class OmniClient:
                 content = ev.get("content") or ""
                 if content:
                     text_parts.append(content)
+                    if on_text is not None:
+                        try:
+                            on_text(content)
+                        except Exception:
+                            pass
                 if ev.get("stop"):
                     break
         return "".join(text_parts)
