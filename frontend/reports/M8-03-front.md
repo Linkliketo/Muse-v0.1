@@ -31,6 +31,7 @@
   - 新增 `ignoreIncoming` 门闸：`interrupt()` 置 true，`handleAudioFrame`/`handleVideoFrame`（含异步解码完成后）直接忽略帧；`startReply()` 置 false。
   - 这样从本地打断到下一轮 `reply.start` 前，画布保持清空、音频不再起播。
 - 测试：`scripts/m3_realtime_smoke.py` 假 WS 在收到 `session.interrupt` 后先发送在途 0x02/0x03 帧再回 `reply.interrupted`，断言打断后无新增音频排程、350ms 后画布仍为深色清空态。已 PASS。
+- 离线单测：`src/lib/media/realtimePlayback.test.ts` 新增 `RealtimePlayback barge-in gate`，用 fake AudioContext/canvas/rAF 验证 interrupt 后迟到音视频被忽略（无新排程/绘制）、下一次 `startReply()` 解除门闸并恢复音频排程与视频绘制。
 
 ### 2.2 播放缓冲（jitter lead）按公网突发统计上调
 - Muse-back 报告：公网到达呈 16 个簇，帧间隔 p95≈138.5ms、max≈417ms；原 160ms lead 对最大突发仍偏小。
@@ -40,7 +41,7 @@
 ## 3. 验证
 
 - `npx tsc --noEmit`：零报错
-- `npm test`：15 文件 / 60 条通过
+- `npm test`：15 文件 / 61 条通过
 - `npm run build`：通过
 - `m3_realtime_smoke.py`：PASS（桌面/390×844 成功链路、成簇滞后场景、打断在途帧忽略、REST 503 / WS close 回退）
 - 公网真实后端/WS + 真实人像底档 Playwright 实测：连接/首帧/连续画面/打断/清理全部通过（见上表）

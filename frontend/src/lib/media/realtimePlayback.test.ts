@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { MediaClock, VideoFrameQueue, isAudioFrameLate } from './realtimePlayback';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MediaClock, RealtimePlayback, VideoFrameQueue, isAudioFrameLate } from './realtimePlayback';
 
 describe('Realtime media clock (audio master clock)', () => {
   it('aligns media timestamps to AudioContext time with a scheduling lead', () => {
@@ -91,5 +91,106 @@ describe('VideoFrameQueue (audio-clock aligned, stale frames dropped)', () => {
     for (let i = 0; i < 5; i += 1) dropped.push(...queue.push(i * 40, i, 3));
     expect(dropped).toEqual([0, 1]);
     expect(queue.size).toBe(3);
+  });
+});
+
+
+describe('RealtimePlayback barge-in gate (ignoreIncoming)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function makeHarness() {
+    const starts: number[] = [];
+    const stops: number[] = [];
+    const draws: unknown[] = [];
+    let rafCallback: (() => void) | null = null;
+    const source = {
+      buffer: null as unknown,
+      onended: null as (() => void) | null,
+      connect() {},
+      disconnect() {},
+      start(when: number) {
+        starts.push(when);
+      },
+      stop() {
+        stops.push(1);
+      },
+    };
+    const gain = {
+      value: 1,
+      cancelScheduledValues() {},
+      setValueAtTime() {},
+    };
+    const ctx = {
+      state: 'running',
+      currentTime: 1,
+      destination: {},
+      createGain: () => ({ gain, connect() {} }),
+      createBuffer: (_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) }),
+      createBufferSource: () => source,
+      resume: () => Promise.resolve(),
+      close: () => Promise.resolve(),
+    };
+    const canvas = {
+      width: 512,
+      height: 512,
+      getContext: () => ({
+        drawImage: (frame: unknown) => draws.push(frame),
+        fillStyle: '',
+        fillRect() {},
+        save() {},
+        restore() {},
+      }),
+    };
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 512, height: 512 }));
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+      rafCallback = cb;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const playback = new RealtimePlayback({
+      getCanvas: () => canvas as unknown as HTMLCanvasElement,
+      createAudioContext: () => ctx as unknown as AudioContext,
+      leadSeconds: 0.1,
+    });
+    return {
+      playback,
+      ctx,
+      starts,
+      stops,
+      draws,
+      runRaf: () => {
+        const cb = rafCallback;
+        rafCallback = null;
+        cb?.();
+      },
+    };
+  }
+
+  it('ignores late audio/video frames after interrupt until the next reply.start', async () => {
+    const h = makeHarness();
+    h.playback.startReply();
+    await h.playback.handleAudioFrame(new ArrayBuffer(640), 1000);
+    expect(h.starts).toHaveLength(1);
+
+    h.playback.interrupt();
+    expect(h.stops.length).toBeGreaterThanOrEqual(1);
+    const startsAfterInterrupt = h.starts.length;
+    await h.playback.handleAudioFrame(new ArrayBuffer(640), 1000);
+    await h.playback.handleVideoFrame(new ArrayBuffer(8), 1030);
+    h.runRaf();
+    expect(h.starts).toHaveLength(startsAfterInterrupt);
+    expect(h.draws).toHaveLength(0);
+
+    // The next reply.start clears the gate and accepts media again.
+    h.playback.startReply();
+    await h.playback.handleAudioFrame(new ArrayBuffer(640), 2000);
+    expect(h.starts.length).toBe(startsAfterInterrupt + 1);
+    h.ctx.currentTime = 1.5;
+    await h.playback.handleVideoFrame(new ArrayBuffer(8), 2030);
+    h.runRaf();
+    expect(h.draws.length).toBeGreaterThanOrEqual(1);
+    h.playback.dispose();
   });
 });
