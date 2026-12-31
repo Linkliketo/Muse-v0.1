@@ -40,3 +40,10 @@
 
 - 短语音/点击噪声最小连续语音 160ms 才置 `clientSpeechSeenRef`（<160ms blip 不关门不进入生成中，与模型 MIN_SPEECH_MS 对齐）；m3 smoke 增加短 blip 回归断言；`waitForDrained` 定时器清理。
 - 线上已部署 `assets/index-HgEO0MF3.js` + `index-CeDIjVkv.css`（commit f8d27a1 构建产物）；tsc 0、Vitest 65、build、m3 smoke 全通过。
+
+## 追加：公网长回复时间戳连续性最终修复（457fcc5）
+
+- 发现：公网抖动下 bridge sender 旧 `ts_next=max(ts_next, now_ms)` 会跳媒体时间戳，导致 `audio_timestamp_step_ok=false`（106.56s 长回复）。
+- 修复（Muse-model 457fcc5，node-3 PID 25304 部署）：彻底移除媒体时间戳重锚，`ts_next` 严格 +40/tick（0x02 每帧 +20、0x03=+30）；`late_resyncs` 仅计数不跳 ts；`m8_stream_bench` 增加 `audio_ts_step_bad` 断言。
+- 最终公网复测（Muse-back 0baa3d3）：session cba86deb…，80.64s 音频 4032 audio/2016 video、仅 1 次 `reply.start`、首帧 after reply.start 2.028s、`audio_step_min/max=20/20ms anomalies=[] audio_timestamp_step_ok=true`、duration==frames*20、JPEG 全 512×512 异常 0、339 簇 p95 74.4ms/max 837.3ms、打断 874.2ms≤1s/0 后续帧/无 done、usage 正确、close 0.636s。
+- 叠加验证：服务器直连 115.2s 长回复 PASS（仅 1 次 reply.start、p95 39.6ms、打断 57ms）；公网两轮正常对话 + cooldown PASS（回声 20 帧 0.62s 无自动 `reply.start`；两轮各 1 次；usage +2）。
