@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import multiprocessing
 import queue
 import shutil
 import struct
@@ -35,6 +36,7 @@ from .audio_utils import (
 from .config import BridgeSettings
 from .flashhead_engine import FlashHeadEngine, FlashHeadSettings
 from .omni_client import OmniClient, OmniError
+from .slice_encoder import encode_slice
 from .wav_stream import WavStreamReader
 
 SERVICE_VERSION = "0.4.0"
@@ -114,6 +116,10 @@ def create_app(
         runtime_dir=cfg.runtime_dir,
         enable_compile=cfg.flashhead_enable_compile,
         add_watermark=cfg.add_watermark,
+        sampling_steps=cfg.flashhead_sampling_steps,
+        embed_bf16=cfg.flashhead_embed_bf16,
+        fast_path=cfg.flashhead_fast_path,
+        cudnn_benchmark=cfg.flashhead_cudnn_benchmark,
     )
     fh_engine = engine or FlashHeadEngine(fh_settings)
     omni_client = omni or OmniClient(cfg.omni_base_url, cfg.resolved_omni_output_dir, timeout=cfg.max_turn_timeout)
@@ -137,6 +143,10 @@ def create_app(
         yield
         try:
             jpeg_pool.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        try:
+            encode_pool.shutdown(wait=False, cancel_futures=True)
         except Exception:
             pass
         omni_client.close()
@@ -428,7 +438,25 @@ def create_app(
             "latency_ms": latency_ms,
         }
 
-    jpeg_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="m8-jpeg")
+    jpeg_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="m8-jpeg")
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+
+        encode_pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+        # warm worker so first real slice doesn't pay process spawn/import cost
+        import numpy as _np
+
+        def _warm_encode_worker() -> None:
+            try:
+                encode_pool.submit(encode_slice, _np.zeros((2, 64, 64, 3), dtype=_np.uint8), 85, False).result(timeout=60)
+                logger.info("slice encoder worker warmed up")
+            except Exception:
+                logger.exception("slice encoder worker warmup failed; will fallback in-process")
+
+        threading.Thread(target=_warm_encode_worker, name="m10-encode-warm", daemon=True).start()
+    except Exception:
+        logger.exception("failed to create encode_pool; fallback to in-process encoding")
+        encode_pool = None
 
     def _encode_one_jpeg(frame, quality: int = 85) -> bytes:
         from PIL import Image
@@ -651,6 +679,11 @@ def create_app(
                     slice_gen_ms: list[float] = []
                     slice_embedding_ms: list[float] = []
                     slice_pipeline_ms: list[float] = []
+                    slice_dit_ms: list[float] = []
+                    slice_vae_ms: list[float] = []
+                    slice_color_ms: list[float] = []
+                    slice_motion_ms: list[float] = []
+                    slice_convert_ms: list[float] = []
                     token_times_ms: list[float] = []
                     decode_meta: dict = {"start": None, "end": None}
                     first_wav_t = None
@@ -687,11 +720,24 @@ def create_app(
                                     if t_cancel.is_set():
                                         continue
                                     t0 = time.perf_counter()
-                                    wm = fh_engine.apply_watermark(frames)
-                                    wm_ms = (time.perf_counter() - t0) * 1000.0
-                                    t0 = time.perf_counter()
-                                    jpegs = _encode_jpegs(wm, quality=85, concurrent=True)
-                                    je_ms = (time.perf_counter() - t0) * 1000.0
+                                    if encode_pool is not None:
+                                        try:
+                                            jpegs, wm_ms, je_ms = encode_pool.submit(
+                                                encode_slice, frames, 85, cfg.add_watermark
+                                            ).result(timeout=20.0)
+                                        except Exception:
+                                            logger.exception("encode_pool failed; fallback in-process")
+                                            wm = fh_engine.apply_watermark(frames)
+                                            wm_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                                            t1 = time.perf_counter()
+                                            jpegs = _encode_jpegs(wm, quality=85, concurrent=False)
+                                            je_ms = round((time.perf_counter() - t1) * 1000.0, 1)
+                                    else:
+                                        wm = fh_engine.apply_watermark(frames)
+                                        wm_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                                        t1 = time.perf_counter()
+                                        jpegs = _encode_jpegs(wm, quality=85, concurrent=False)
+                                        je_ms = round((time.perf_counter() - t1) * 1000.0, 1)
                                     nf = int(frames.shape[0])
                                     enc_stats["wm_ms"].append(round(wm_ms, 1))
                                     enc_stats["jpeg_ms"].append(round(je_ms, 1))
@@ -764,6 +810,11 @@ def create_app(
                                     slice_gen_ms.append(round(gen_ms, 1))
                                     slice_embedding_ms.append(_st.get("embedding_ms", 0.0))
                                     slice_pipeline_ms.append(_st.get("pipeline_ms", 0.0))
+                                    slice_dit_ms.append(_st.get("dit_ms", 0.0))
+                                    slice_vae_ms.append(_st.get("vae_decode_ms", 0.0))
+                                    slice_color_ms.append(_st.get("color_ms", 0.0))
+                                    slice_motion_ms.append(_st.get("motion_encode_ms", 0.0))
+                                    slice_convert_ms.append(_st.get("convert_ms", 0.0))
                                     if first_slice_t is None:
                                         first_slice_t = time.perf_counter()
                                         profile["first_slice_gen_done_ms"] = int((first_slice_t - t_prod) * 1000)
@@ -825,6 +876,11 @@ def create_app(
                                 slice_gen_ms.append(round((time.perf_counter() - t0) * 1000.0, 1))
                                 slice_embedding_ms.append(_st.get("embedding_ms", 0.0))
                                 slice_pipeline_ms.append(_st.get("pipeline_ms", 0.0))
+                                slice_dit_ms.append(_st.get("dit_ms", 0.0))
+                                slice_vae_ms.append(_st.get("vae_decode_ms", 0.0))
+                                slice_color_ms.append(_st.get("color_ms", 0.0))
+                                slice_motion_ms.append(_st.get("motion_encode_ms", 0.0))
+                                slice_convert_ms.append(_st.get("convert_ms", 0.0))
                                 enc_in.put((slice_audio.astype("<i2").tobytes(), frames))
                             omni_client.finish_turn()
                             if omni_locked:
@@ -850,6 +906,13 @@ def create_app(
                             "slice_embedding_summary": _summarize_ms(slice_embedding_ms),
                             "slice_pipeline_ms": slice_pipeline_ms,
                             "slice_pipeline_summary": _summarize_ms(slice_pipeline_ms),
+                            "slice_dit_ms": slice_dit_ms,
+                            "slice_dit_summary": _summarize_ms(slice_dit_ms),
+                            "slice_vae_ms": slice_vae_ms,
+                            "slice_vae_summary": _summarize_ms(slice_vae_ms),
+                            "slice_color_ms": slice_color_ms,
+                            "slice_motion_ms": slice_motion_ms,
+                            "slice_convert_ms": slice_convert_ms,
                             "decode_start_ms": (round((decode_meta["start"] - t_prod) * 1000.0, 1) if decode_meta.get("start") else None),
                             "decode_end_ms": (round((decode_meta["end"] - t_prod) * 1000.0, 1) if decode_meta.get("end") else None),
                             "decode_total_ms": (round((decode_meta["end"] - decode_meta["start"]) * 1000.0, 1) if decode_meta.get("start") and decode_meta.get("end") else None),

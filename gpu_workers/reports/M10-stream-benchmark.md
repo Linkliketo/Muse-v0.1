@@ -152,3 +152,73 @@ python scripts/m10_bench.py \
 ```
 
 脚本逐轮输出：client 到达间隔/ts step/停顿统计 + bridge `m8.profile`（vad_trigger、ws_turn_producer、ws_turn_sender）+ `[generate]` 内部 DiT/VAE/后处理分段。测试期间为避免影响现网仅运行单会话；因另一测试会话占用 bridge，create 重试等待 83.8s（bridge 自身 create_ms=209）。
+
+## 7. M10-05 slice 生成优化（实施 + 实测对比）
+
+目标：slice p50 ≤650ms（相对 0.96s 槽余量 ≥310ms），保持画质/正确性、不破坏 WS 契约与 turn-mp4。
+
+### 7.1 已实施低风险优化（默认开启，保留可关闭开关）
+
+| 项 | 改动 | 效果（见 7.2） |
+| --- | --- | --- |
+| 推理路径 | `FlashHeadEngine._run_pipeline_fast()`：`torch.inference_mode` 复制 `FlashHeadPipeline.generate` 的相同数学流程，去掉每步 `torch.cuda.synchronize()`/time/print 调试开销 | 减少同步与日志开销 |
+| 输出转换 | 只对输出的 24 帧做 GPU 侧 uint8 转换（原 `run_pipeline` 把 33 帧转 float32 完整拷到 CPU 再 astype），与原始截断语义一致；原地 in-place 运算 | 转换/传输 67–72ms → **~7–9ms** |
+| 音频窗口 | streaming 音频用 numpy 环形 buffer 直接移位覆盖，去掉 deque→tolist→np.array 每 slice 转换 | 减少 Python/CPU 开销 |
+| 音频 embedding | 直接做零均值/单位方差归一化（与 HF `Wav2Vec2FeatureExtractor` 实测 max diff=0），保留 wav2vec2 原始 fp32；`torch.inference_mode` | bridge 中 `embedding_ms` p50 **101.3→18.6ms**（原受 encoder 线程 GIL 竞争放大） |
+| color correction | 仅对实际输出的 24 帧（`videos[:,:,motion_frames_num:]`）做 Lab 颜色迁移，跳过被丢弃的 9 帧；与原逐帧公式一致 | color 21.1→**15.9ms**（省 ~5–6ms，输出保持） |
+| 水印/JPEG | 新增 `slice_encoder.py` 独立 **spawn 进程**（`ProcessPoolExecutor(max_workers=1)`）做水印+JPEG（PIL）；向量化水印一次处理整个 slice；避免 PIL/NumPy 与 producer/event-loop 的 GIL/CPU 竞争；失败自动回退进程内 | watermark p50 **15.8→6.3ms**，JPEG p50 **83.6→33.2ms**；producer slice 残差竞争降低 |
+| 配置 | 新增 env：`FLASHHEAD_FAST_PATH`(默认1)、`FLASHHEAD_SAMPLING_STEPS`(默认4)、`FLASHHEAD_EMBED_BF16`(默认0)、`FLASHHEAD_CUDNN_BENCHMARK`(默认0，保画质) | 4 步默认；可实验 3 步 |
+
+### 7.2 优化前后 M10 bench 对比（node-3，paced，同一 m10_bench.py）
+
+优化前为 §3 数据（长回复 153.6s/160 slices）；优化后本次实测 turn0 33.6s/35 slices（同 m10_long_16k.wav，模型本次生成较短）+ turn1 3.84s/4 slices（共 39 slices；另短回复验证 8 slices），数据来自 `m10_bench.py` + engine profile（`slice_dit_ms/slice_vae_ms/slice_color_ms/slice_motion_ms/slice_convert_ms`）。
+
+| 指标（p50 / p95 / max，ms） | 优化前（M10 §3 turn0, 160 slices） | 优化后（M10-05 turn0, 35 slices） | 变化 |
+| --- | ---: | ---: | ---: |
+| **slice 总耗时** | **781.5 / 793.2 / 802.4** | **617.2 / 637.1 / 662.2** | **−164.3ms（−21%）** |
+| ├ embedding（wav2vec+准备） | 101.3 / 105.1 / 108.1 | **18.6 / 20.6 / 62.3** | −82.7ms |
+| ├ DiT denoise（4 步合计） | 390.6 / 404.7 / 477.7 | 379.6 / 382.4 / 384.9 | −11.0ms（无步数变化，稳定性提升） |
+| ├ VAE decode | 150.2 / 150.7 / 159.4 | 147.2 / 148.4 / 148.5 | −3.0ms |
+| ├ 后处理（color+motion encode） | 69.1 / 69.7 / 71.8 | 62.5 / 63.0 / 63.1（color 15.9 + motion 46.7） | −6.6ms |
+| └ 其他/转换残差 | 70.1 / 82.5 / 171.5 | **7.5 / 12.9 / 13.4** | −62.6ms |
+| watermark（off critical path） | 15.8 / 21.1 / 29.4 | 6.3 / 6.6 / 6.9 | −9.5ms |
+| JPEG（独立进程/off critical path） | 83.6 / 85.7 / 92.9 | 33.2 / 33.9 / 34.0 | −50.4ms |
+| **slice 余量（960−slice）** | **178.5 / 166.8 / 157.6** | **342.8 / 322.9 / 297.8** | **+164.3ms（达 ≥310ms 目标）** |
+| 首帧 after reply.start | 1841.8ms | **1526.0ms** | −315.8ms |
+| 整轮 after reply.start | 155442ms（153.6s 音频） | 35126ms（33.6s 音频，≈音频+1.5s） | — |
+| 短回复 turn1 | 首帧 1675.6ms（6.72s 音频） | 首帧 **1216.9ms**（3.84s 音频，4 slices；slice p50 627.5 / p95 652.2） | −458.7ms |
+| TTS wav 间隔 p50 / p95 / max | 788.3 / 915.3 / 1594.9ms | **661.3 / 685.1 / 1325.4ms** | 仍偶发 >1s，p95 改善 |
+| sender tick p50 / p95 / max | 40.2 / 43.6 / 77.2ms | 40.2 / **40.9** / 79.7ms | p95 −2.7ms |
+| underrun_waits / slice_wait | 0 / 0 | 0 / 0 | 持平 |
+| 到达间隔 >80 / >120ms | 0 / 0 音频 | **1（80.2ms，刚过80）/ 0**；短回复 >80=0 | 基本持平 |
+| 媒体 ts step bad | 0 | 0（0x02 全 +20，0x03 全 +40） | 保持 |
+| 音频顺序/时长/duration | 通过 | 通过（ts_bad=0；duration=frames*40） | 保持 |
+
+- **目标达成**：slice p50 **617.2ms ≤650ms**，p50 余量 **342.8ms ≥310ms**；p95 637.1ms（余量 322.9ms）也达标；max 662.2ms（余量 297.8ms）。
+- 短回复 8 slices 验证（`m10_opt_short4`）：slice p50 614.7 / p95 653.0ms；首帧 2906ms（首轮含后台 omni init 等待的测试条件；同轮对比短回复 turn1 为 1216.9ms）；watermark 6.4ms、JPEG 33.9ms。
+- `turn-mp4` 实测 200（6.72s 输出），响应字段与 WS 契约未变；`gpu_workers/tests` 23 passed。
+
+### 7.3 DiT 4→3 步质量对比（可选配置，默认不启用）
+
+用同一肖像/同一 TTS 音频切片、同随机种子在独立对比脚本 `scripts/flashhead_opt_compare.py` 中测试（3 slices，GPU1）：
+
+| 变体 | slice 中位耗时 | vs 4-step baseline 像素差异（slice0/1/2） |
+| --- | ---: | --- |
+| baseline 原 pipeline 4 步 | 677.7ms | — |
+| fast 4 步（cudnn/TF32 关） | 619.9ms | mean_abs 0.0 / 0.53 / 0.54；max 0/16/17；>8 像素 0% |
+| fast 4 步（cudnn/TF32 开） | 618.2ms | mean_abs 0.64–0.81；max 43–46；>8 像素 0.13–0.31%（速度仅差 ~1.7ms，故默认关闭 cudnn benchmark/TF32 保画质） |
+| fast 4 步 + embed bf16 | 623.2ms | 无速度收益（首 slice autocast 预热更慢）；默认关闭 |
+| **fast 3 步** | **526.2ms**（省 ~92ms） | **mean_abs 5.12 / 6.13 / 7.82；max 192/193/193；>8 像素 13.4% / 17.1% / 21.7%** |
+
+结论：3 步虽可再省 ~92ms（slice ~526ms，余量 ~434ms），但口型/画面像素差显著（13–22% 像素 >8，最大 190+ 级），**画质不可接受，默认保持 4 步**（`FLASHHEAD_SAMPLING_STEPS=4`），仅在后续有蒸馏/质量验收时再评估。fast 4 步（cudnn/TF32 关）相对原 pipeline 首 slice 像素**完全一致**，后续 slice 平均差 <0.6/255、>8 像素 0%，画质保持。
+
+### 7.4 TTS wav 偶发 1.5s 间隔排查与预缓冲
+
+- 优化后长回复 TTS wav 间隔：p50 661.3ms、p95 685.1ms、max **1325.4ms**（33.6s 音频/33 个间隔；旧 M10 153.6s 曾出现 6 次 ~1.55–1.59s 间隔）。decode token 间隔 p50 568.7 / p95 593.9 / max 659.5ms，且 `omni.log` 中 T2W 单 wav 推理仅 ~70–150ms、`queue_wait=0`，说明长间隔来自 **omni LLM/TTS 文本 chunk 产出节拍**（token 间隔偶发变长/TTS 等待下一文本 chunk），不是 T2W 推理或 bridge 轮询（watcher 15ms，WavStreamReader 即时读）。
+- 预缓冲：保持 1 slice（`prebuffer_wait` 639–675ms），优化后 slice 余量 343ms、`underrun_waits=0`、首帧反降至 1.22–1.53s；未启用动态 2-slice（会额外 +0.96s 首帧且无必要）。如未来公网/引擎长间隔增多，可在检测到连续 TTS gap>1.2s 时自适应提升下一轮预缓冲（预留配置点，未默认开启）。
+
+### 7.5 结论
+
+- 达到 M10-05 目标：slice p50 **617.2ms**（≤650ms），余量 **342.8ms**（≥310ms）；首帧 1.53s（长）/1.22s（短），优于优化前；全程 ts 连续、underrun_waits=0、turn-mp4 正常。
+- 最大收益来源：消除 bridge 中 encoder 线程 GIL 竞争（embedding 101→18.6ms，残差 70→7.5ms，合计 ~130ms）+ GPU 输出转换/水印/JPEG 优化；DiT/VAE 步数与结构未改，保持画质。
+- 后续可选：DiT 降步需质量验收/蒸馏；TTS LLM 节拍需引擎侧优化；公网抖动/前端 jitter buffer 独立处理。

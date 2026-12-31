@@ -25,6 +25,10 @@ class FlashHeadSettings:
     enable_compile: bool = False
     add_watermark: bool = True
     mock: bool = False
+    sampling_steps: int = 4
+    embed_bf16: bool = False
+    fast_path: bool = True
+    cudnn_benchmark: bool = False
 
 
 class FlashHeadEngine:
@@ -94,12 +98,20 @@ class FlashHeadEngine:
 
             self.fhi = fhi
             started = time.perf_counter()
+            if self.settings.cudnn_benchmark:
+                torch.backends.cudnn.benchmark = True
+                try:
+                    torch.backends.cuda.matmul.allow_tf32 = True
+                except Exception:
+                    pass
             self.pipeline = fhi.get_pipeline(
                 world_size=1,
                 ckpt_dir=str(self.settings.ckpt_dir),
                 model_type="lite",
                 wav2vec_dir=str(self.settings.wav2vec_dir),
             )
+            if int(self.settings.sampling_steps) > 0:
+                fhi.infer_params["sample_steps"] = int(self.settings.sampling_steps)
             self.infer_params = fhi.get_infer_params()
             self.frame_num = int(self.infer_params["frame_num"])
             self.motion_frames_num = int(self.infer_params["motion_frames_num"])
@@ -207,6 +219,121 @@ class FlashHeadEngine:
         )
 
     # --------------------------------------------------------------- inference
+    def _get_audio_embedding_fast(self, audio_array: np.ndarray):
+        import torch
+        from einops import rearrange
+
+        p = self.pipeline
+        # Equivalent to Wav2Vec2FeatureExtractor(do_normalize=True, return_attention_mask=False)
+        # without Python/transformers preprocessing overhead (verified max diff 0 vs extractor).
+        x = np.asarray(audio_array, dtype=np.float32)
+        audio_feature = (x - x.mean()) / np.sqrt(x.var() + 1e-7)
+        audio_feature = torch.from_numpy(audio_feature).to(device=p.device, dtype=torch.float32).unsqueeze(0)
+        video_length = len(audio_array) * 25 / 16000
+        with torch.inference_mode():
+            if self.settings.embed_bf16:
+                with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                    embeddings = p.audio_encoder(audio_feature, seq_len=int(video_length), output_hidden_states=True)
+            else:
+                embeddings = p.audio_encoder(audio_feature, seq_len=int(video_length), output_hidden_states=True)
+        audio_emb = torch.stack(embeddings.hidden_states[1:], dim=1).squeeze(0)
+        audio_emb = rearrange(audio_emb, "b s d -> s b d")
+        end_idx = self._stream_audio_end_idx
+        start_idx = self._stream_audio_start_idx
+        indices = (torch.arange(2 * 2 + 1) - 2) * 1
+        center_indices = torch.arange(start_idx, end_idx, 1).unsqueeze(1) + indices.unsqueeze(0)
+        center_indices = torch.clamp(center_indices, min=0, max=end_idx - 1)
+        audio_emb = audio_emb[center_indices][None, ...].contiguous()
+        return audio_emb
+
+    def _run_pipeline_fast(self, audio_embedding):
+        """Streamlined copy of FlashHeadPipeline.generate without per-step sync/prints;
+        returns (uint8 new frames, stage timing dict)."""
+        import torch
+        from flash_head.utils.utils import match_and_blend_colors_torch
+
+        p = self.pipeline
+        dev = p.device
+        ev = lambda: torch.cuda.Event(enable_timing=True)
+        s_dit, e_dit = ev(), ev()
+        s_vae, e_vae = ev(), ev()
+        s_color, e_color = ev(), ev()
+        s_motion, e_motion = ev(), ev()
+        t_fast0 = time.perf_counter()
+        with torch.inference_mode():
+            noise = torch.randn(
+                p.config.out_dim,
+                (p.frame_num - 1) // p.config.vae_stride[0] + 1,
+                p.lat_h,
+                p.lat_w,
+                dtype=p.param_dtype,
+                device=dev,
+                generator=p.generator,
+            )
+            s_dit.record()
+            for i in range(len(p.timesteps) - 1):
+                noise[:, : p.latent_motion_frames.shape[1]] = p.latent_motion_frames
+                flow_pred = p.model(
+                    x=noise.unsqueeze(0),
+                    timestep=p.timesteps[i],
+                    context=audio_embedding,
+                    y=p.ref_img_latent.unsqueeze(0),
+                )[0]
+                if p.model_type == "pretrained":
+                    flow_pred_drop_audio = p.model(
+                        x=noise.unsqueeze(0),
+                        timestep=p.timesteps[i],
+                        context=torch.zeros_like(audio_embedding),
+                        y=p.ref_img_latent.unsqueeze(0),
+                    )[0]
+                    flow_pred = flow_pred_drop_audio + p.audio_guide_scale * (flow_pred - flow_pred_drop_audio)
+                    dt = p.timesteps[i] - p.timesteps[i + 1]
+                    dt = (dt / p.num_timesteps).to(p.param_dtype)
+                    noise = noise - flow_pred * dt[:, None, None, None]
+                else:
+                    t_i = (p.timesteps[i][:, None, None, None] / p.num_timesteps).to(p.param_dtype)
+                    t_i_1 = (p.timesteps[i + 1][:, None, None, None] / p.num_timesteps).to(p.param_dtype)
+                    x_0 = noise - flow_pred * t_i
+                    noise = (1 - t_i_1) * x_0 + t_i_1 * torch.randn(
+                        x_0.size(), dtype=x_0.dtype, device=dev, generator=p.generator
+                    )
+            noise[:, : p.latent_motion_frames.shape[1]] = p.latent_motion_frames
+            e_dit.record()
+            s_vae.record()
+            videos = p.vae.decode(noise)
+            e_vae.record()
+            s_color.record()
+            # Only frames motion_frames_num..end are emitted/used for next motion latent;
+            # color-correcting only those 24 frames matches the original per-frame math.
+            new_videos = videos[:, :, self.motion_frames_num :]
+            if p.color_correction_strength > 0.0:
+                new_videos = match_and_blend_colors_torch(new_videos, p.original_color_reference, p.color_correction_strength)
+            e_color.record()
+            cond_frame = new_videos[:, :, -self.motion_frames_num :].to(dev)
+            s_motion.record()
+            p.latent_motion_frames = p.vae.encode(cond_frame)
+            e_motion.record()
+            new = new_videos[0].to(torch.float32)
+            # Match original run_pipeline + CPU astype(uint8) truncation semantics (in-place).
+            new.add_(1.0).div_(2.0).clamp_(0.0, 1.0).mul_(255.0).clamp_(0.0, 255.0)
+            new = new.to(torch.uint8)
+            frames = new.permute(1, 2, 3, 0).contiguous().cpu().numpy()
+        # .cpu() above synchronizes the copy; all timing events are complete here.
+        t_fast_ms = (time.perf_counter() - t_fast0) * 1000.0
+        dit_ms = s_dit.elapsed_time(e_dit)
+        vae_ms = s_vae.elapsed_time(e_vae)
+        color_ms = s_color.elapsed_time(e_color)
+        motion_ms = s_motion.elapsed_time(e_motion)
+        timing = {
+            "dit_ms": round(dit_ms, 1),
+            "vae_decode_ms": round(vae_ms, 1),
+            "color_ms": round(color_ms, 1),
+            "motion_encode_ms": round(motion_ms, 1),
+            "pipeline_ms": round(t_fast_ms, 1),
+            "convert_ms": round(max(0.0, t_fast_ms - (dit_ms + vae_ms + color_ms + motion_ms)), 1),
+        }
+        return frames, timing
+
     def start_generation(self, worker_session_id: str) -> int:
         """Reset stream state for a new turn; returns slice_samples (640 * slice_len)."""
         if not self.ready or self.pipeline is None or self.fhi is None:
@@ -216,7 +343,7 @@ class FlashHeadEngine:
         self.pipeline.reset_person_name(self.current_person_name)
         self.pipeline.generator.manual_seed(self.settings.seed)
         cached_len = self.sample_rate * self.cached_audio_duration
-        self._stream_audio_dq = deque([0.0] * cached_len, maxlen=cached_len)
+        self._stream_audio_buf = np.zeros(cached_len, dtype=np.float32)
         self._stream_audio_end_idx = self.cached_audio_duration * self.fps
         self._stream_audio_start_idx = self._stream_audio_end_idx - self.frame_num
         self._stream_slices = 0
@@ -224,7 +351,7 @@ class FlashHeadEngine:
 
     def generate_slice(self, audio_slice_s16: np.ndarray) -> tuple[np.ndarray, dict]:
         """Generate exactly one slice (slice_len frames) from slice_len*640 audio samples."""
-        if not self.ready or self.pipeline is None or self.fhi is None or self._stream_audio_dq is None:
+        if not self.ready or self.pipeline is None or self.fhi is None or getattr(self, "_stream_audio_buf", None) is None:
             raise RuntimeError("FlashHead streaming generation was not started")
         started = time.perf_counter()
         slice_samples = self.slice_len * self.sample_rate // self.fps
@@ -233,8 +360,28 @@ class FlashHeadEngine:
             audio = np.concatenate([audio, np.zeros(slice_samples - len(audio), dtype=np.float32)])
         elif len(audio) > slice_samples:
             audio = audio[:slice_samples]
-        self._stream_audio_dq.extend(audio.tolist())
-        audio_array = np.array(self._stream_audio_dq, dtype=np.float32)
+        buf = self._stream_audio_buf
+        n = slice_samples
+        if n < len(buf):
+            buf[:-n] = buf[n:]
+        buf[-n:] = audio
+        audio_array = buf
+        import torch
+
+        if self.settings.fast_path:
+            ev0 = torch.cuda.Event(enable_timing=True)
+            ev1 = torch.cuda.Event(enable_timing=True)
+            ev0.record()
+            emb = self._get_audio_embedding_fast(audio_array)
+            ev1.record()
+            t_pipe = time.perf_counter()
+            frames, timing = self._run_pipeline_fast(emb)
+            pipeline_ms = (time.perf_counter() - t_pipe) * 1000.0
+            embedding_ms = ev0.elapsed_time(ev1)
+            self._stream_slices += 1
+            out = {"slice_ms": int((time.perf_counter() - started) * 1000), "embedding_ms": round(embedding_ms, 1), "pipeline_ms": round(pipeline_ms, 1)}
+            out.update(timing)
+            return frames, out
         t_emb = time.perf_counter()
         emb = self.fhi.get_audio_embedding(
             self.pipeline, audio_array, self._stream_audio_start_idx, self._stream_audio_end_idx
@@ -330,9 +477,8 @@ class FlashHeadEngine:
                 self._wm_cache[key] = cached
             y0, y1, x0, x1, rgb, a = cached
             out = frames.copy()
-            for i in range(out.shape[0]):
-                patch = out[i, y0:y1, x0:x1].astype(np.float32)
-                out[i, y0:y1, x0:x1] = np.clip(patch * (1.0 - a) + rgb * a, 0, 255).astype(np.uint8)
+            patch = out[:, y0:y1, x0:x1].astype(np.float32)
+            out[:, y0:y1, x0:x1] = np.clip(patch * (1.0 - a) + rgb * a, 0, 255).astype(np.uint8)
             return out
         except Exception as exc:
             logger.warning("watermark overlay skipped: %s", exc)

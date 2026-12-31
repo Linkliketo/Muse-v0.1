@@ -364,30 +364,53 @@ async def main() -> int:
                     "text_token_count": prod.get("text_token_count"),
                     "producer_done_ms": prod.get("done_ms"),
                 }
-                # FlashHead internals from generate blocks
-                if blocks:
-                    n = min(len(blocks), len(prod.get("slice_ms") or []))
+                # FlashHead internals: prefer new engine profile arrays (fast path has no [generate] prints)
+                n = len(prod.get("slice_ms") or [])
+                emb = prod.get("slice_embedding_ms") or []
+                totals = prod.get("slice_ms") or []
+                if prod.get("slice_dit_ms"):
+                    dit = prod.get("slice_dit_ms") or []
+                    vd = prod.get("slice_vae_ms") or []
+                    color = prod.get("slice_color_ms") or []
+                    motion = prod.get("slice_motion_ms") or []
+                    convert = prod.get("slice_convert_ms") or []
+                    post = [round(color[i] + motion[i], 1) for i in range(min(len(color), len(motion)))]
+                    other = convert
+                    turn["flashhead_internals"] = {
+                        "source": "engine_profile",
+                        "blocks": len(dit),
+                        "dit_ms": summary(dit),
+                        "vae_decode_ms": summary(vd),
+                        "post_color_motion_ms": summary(post),
+                        "color_ms": summary(color),
+                        "motion_encode_ms": summary(motion),
+                        "embedding_ms": summary(emb),
+                        "other_pipeline_residual_ms": summary(other),
+                        "slice_total_ms": summary(totals),
+                    }
+                elif blocks:
+                    n = min(len(blocks), len(totals))
                     dit = [blocks[i]["dit_ms"] for i in range(n)]
                     vd = [blocks[i]["vae_decode_ms"] for i in range(n) if blocks[i].get("vae_decode_ms") is not None]
                     post = [
                         (blocks[i].get("color_ms") or 0.0) + (blocks[i].get("motion_encode_ms") or 0.0)
                         for i in range(n)
                     ]
-                    emb = (prod.get("slice_embedding_ms") or [])[:n]
-                    totals = (prod.get("slice_ms") or [])[:n]
+                    emb = emb[:n]
                     other = [
                         totals[i] - (emb[i] if i < len(emb) else 0.0) - dit[i]
                         - (blocks[i].get("vae_decode_ms") or 0.0) - post[i]
                         for i in range(n)
                     ]
                     turn["flashhead_internals"] = {
+                        "source": "stdout_blocks",
                         "blocks": len(blocks),
                         "dit_ms": summary(dit),
                         "vae_decode_ms": summary(vd),
                         "post_color_motion_ms": summary(post),
                         "embedding_ms": summary(emb),
                         "other_pipeline_residual_ms": summary(other),
-                        "slice_total_ms": summary(totals),
+                        "slice_total_ms": summary(totals[:n]),
                     }
                 turn["sender"] = {
                     "first_tick_ms": send.get("first_tick_ms"),

@@ -40,6 +40,10 @@ class BridgeSettings:
     max_upload_mb: int = 50
     max_turn_timeout: float = 300.0
     flashhead_enable_compile: bool = False
+    flashhead_sampling_steps: int = 4
+    flashhead_embed_bf16: bool = False
+    flashhead_fast_path: bool = True
+    flashhead_cudnn_benchmark: bool = False
     add_watermark: bool = True
     model_version: str = "SoulX-FlashHead-1_3B-Lite"
 
@@ -67,6 +71,10 @@ class BridgeSettings:
             max_upload_mb=int(_env("MAX_UPLOAD_SIZE_MB", "50")),
             max_turn_timeout=float(_env("M2_TURN_TIMEOUT_SECONDS", "300")),
             flashhead_enable_compile=_env_bool("FLASHHEAD_ENABLE_COMPILE", False),
+            flashhead_sampling_steps=int(_env("FLASHHEAD_SAMPLING_STEPS", "4")),
+            flashhead_embed_bf16=_env_bool("FLASHHEAD_EMBED_BF16", False),
+            flashhead_fast_path=_env_bool("FLASHHEAD_FAST_PATH", True),
+            flashhead_cudnn_benchmark=_env_bool("FLASHHEAD_CUDNN_BENCHMARK", False),
             add_watermark=_env_bool("FLASHHEAD_ADD_WATERMARK", True),
             model_version=_env("FLASHHEAD_MODEL_VERSION", "SoulX-FlashHead-1_3B-Lite"),
         )
