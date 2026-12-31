@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -98,6 +100,9 @@ async def api_app(api_settings: Settings) -> AsyncIterator[FastAPI]:
         app.state.email_sender = RecordingEmailSender()
         app.state.model_bridge = FakeModelBridgeClient()
         yield app
+        cleanup_tasks = list(getattr(app.state, "realtime_cleanup_tasks", set()))
+        if cleanup_tasks:
+            await asyncio.gather(*cleanup_tasks, return_exceptions=True)
 
 
 @pytest.fixture

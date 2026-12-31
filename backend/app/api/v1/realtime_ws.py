@@ -165,6 +165,62 @@ async def _mark_session_closed(app, session_id: str) -> None:
         logger.warning("realtime session close update failed: %s", type(exc).__name__)
 
 
+async def _cleanup_session(
+    app,
+    stream: BridgeStream | None,
+    bridge,
+    worker_session_id: str | None,
+    session_id: str | None,
+) -> None:
+    """Best-effort upstream cleanup; runs off the client-close path."""
+    if stream is not None:
+        try:
+            await asyncio.wait_for(stream.close(), timeout=2.0)
+        except Exception:  # noqa: BLE001
+            pass
+    if worker_session_id:
+        try:
+            await asyncio.wait_for(bridge.close_session(worker_session_id), timeout=2.0)
+        except Exception:  # noqa: BLE001 - cleanup must never hang
+            pass
+    if session_id:
+        try:
+            await asyncio.wait_for(_mark_session_closed(app, session_id), timeout=3.0)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _schedule_session_cleanup(
+    app,
+    stream: BridgeStream | None,
+    bridge,
+    worker_session_id: str | None,
+    session_id: str | None,
+) -> None:
+    """Schedule cleanup in the background so WS close/next connect never waits on it."""
+    tasks = getattr(app.state, "realtime_cleanup_tasks", None)
+    if tasks is None:
+        tasks = set()
+        app.state.realtime_cleanup_tasks = tasks
+    task = asyncio.create_task(
+        _cleanup_session(app, stream, bridge, worker_session_id, session_id)
+    )
+    tasks.add(task)
+
+    def _done(t: asyncio.Task) -> None:
+        tasks.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc is not None:
+                logger.warning("realtime cleanup task failed: %s", type(exc).__name__)
+        if session_id:
+            closed = getattr(app.state, "closed_realtime_sessions", None)
+            if closed is not None:
+                closed.discard(session_id)
+
+    task.add_done_callback(_done)
+
+
 @router.websocket("/ws/v1/sessions/{session_id}")
 async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
     await websocket.accept()
@@ -217,7 +273,10 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                     4400,
                 )
                 return
-            if session_row.status == "closed":
+            closed_sessions = getattr(app.state, "closed_realtime_sessions", None)
+            if session_row.status == "closed" or (
+                closed_sessions is not None and session_row.id in closed_sessions
+            ):
                 await _send_error_and_close(
                     websocket, "VALIDATION_ERROR", "session is closed", 4400
                 )
@@ -619,25 +678,18 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
         logger.warning("realtime ws handler error: %s", type(exc).__name__)
         close_code = 1011
     finally:
-        if stream is not None:
-            try:
-                await asyncio.wait_for(stream.close(), timeout=2.0)
-            except Exception:  # noqa: BLE001
-                pass
-        if worker_session_id:
-            try:
-                await asyncio.wait_for(
-                    bridge.close_session(worker_session_id), timeout=2.0
-                )
-            except Exception:  # noqa: BLE001 - cleanup must never block/hang
-                pass
         if active_registered and session_id_str:
             active_sessions = getattr(app.state, "active_realtime_sessions", None)
             if active_sessions is not None:
                 active_sessions.discard(session_id_str)
         if session_id_str:
-            try:
-                await asyncio.wait_for(_mark_session_closed(app, session_id_str), timeout=3.0)
-            except Exception:  # noqa: BLE001
-                pass
+            closed = getattr(app.state, "closed_realtime_sessions", None)
+            if closed is None:
+                closed = set()
+                app.state.closed_realtime_sessions = closed
+            closed.add(session_id_str)
+        if session_id_str or stream is not None or worker_session_id:
+            _schedule_session_cleanup(
+                app, stream, bridge, worker_session_id, session_id_str
+            )
         await _safe_close(websocket, close_code)

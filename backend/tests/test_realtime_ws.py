@@ -94,6 +94,14 @@ async def _wait_closed(ws: FakeWebSocket, timeout: float = 3.0) -> None:
     await asyncio.wait_for(ws._closed_event.wait(), timeout=timeout)
 
 
+async def _drain_cleanup(app, timeout: float = 3.0) -> None:
+    tasks = list(getattr(app.state, "realtime_cleanup_tasks", set()))
+    if tasks:
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=timeout
+        )
+
+
 def _frame(frame_type: int, ts: int, payload: bytes) -> bytes:
     return struct.pack(">B3xQ", frame_type, ts) + payload
 
@@ -291,6 +299,7 @@ async def test_realtime_ws_full_stream_events_ping_interrupt_and_cleanup(
     # Client disconnect -> bridge stream closed, DELETE cleanup called, session closed.
     await ws.disconnect()
     await asyncio.wait_for(task, timeout=3)
+    await _drain_cleanup(api_app)
     assert stream.closed is True
     assert worker_id in fake_bridge.closed
     row = await db_session.get(Session, session_id)
@@ -476,6 +485,7 @@ async def test_realtime_ws_bridge_failures_ready_timeout_and_cleanup(
     await ws.push_text({"type": "session.start", "sample_rate": 16000})
     await _wait_closed(ws)
     await asyncio.wait_for(task, timeout=2)
+    await _drain_cleanup(api_app)
     assert ws.events()[-1]["type"] == "error"
     assert ws.events()[-1]["code"] == "MODEL_UNAVAILABLE"
     assert "http" not in json.dumps(ws.events()[-1]).lower()
@@ -506,6 +516,7 @@ async def test_realtime_ws_bridge_failures_ready_timeout_and_cleanup(
         await ws.push_text({"type": "session.start", "sample_rate": 16000})
         await _wait_closed(ws)
         await asyncio.wait_for(task, timeout=2)
+        await _drain_cleanup(api_app)
         assert ws.events()[-1]["code"] == "MODEL_UNAVAILABLE"
         assert ws.close_codes[-1] == 1011
         assert fake_bridge.streams[-1].closed is True
@@ -678,6 +689,7 @@ async def test_realtime_ws_rejects_duplicate_active_stream_and_closed_session(
     # Close first stream -> session marked closed; reconnect rejected.
     await ws1.disconnect()
     await asyncio.wait_for(task1, timeout=2)
+    await _drain_cleanup(api_app)
     row = await db_session.get(Session, sid)
     await db_session.refresh(row)
     assert row.status == "closed"
