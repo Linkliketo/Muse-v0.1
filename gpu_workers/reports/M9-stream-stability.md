@@ -110,7 +110,7 @@ M8 sender 采用首 slice 立即开始 + 晚 60ms 才重锚定、且晚时会连
 
 ## 6. P0 修复：媒体时间戳连续性（M9-02-fix）
 
-- 问题：Muse-back 公网长回复 e2e（session `605b031a...` / reply_id `70b8adbb79e840fe`，106.56s 音频/5328 0x02 帧）发现 `audio_timestamp_step_ok=false`。查 node-3 日志该轮 `ws_turn_sender`：`late_resyncs=1 / underruns=1`（tick max 74.2ms、jitter max 34.2ms），触发了旧逻辑 `if tick > wall_next+0.025: ts_next=max(ts_next, now_ms)`，把媒体时间戳向前跳一次，导致相邻 0x02 不再都是 +20ms。
+- 问题：Muse-back 公网长回复 e2e（会话/回复 ID 已脱敏，106.56s 音频/5328 0x02 帧）发现 `audio_timestamp_step_ok=false`。查 node-3 日志该轮 `ws_turn_sender`：`late_resyncs=1 / underruns=1`（tick max 74.2ms、jitter max 34.2ms），触发了旧逻辑 `if tick > wall_next+0.025: ts_next=max(ts_next, now_ms)`，把媒体时间戳向前跳一次，导致相邻 0x02 不再都是 +20ms。
 - 修复（`app.py` sender）：
   - **彻底移除媒体时间戳重锚**：`ts_next` 初始化后只做 `ts_next += 40`（每个 40ms tick）；每个 tick 严格发送 `0x02 ts`、`0x02 ts+20`、`0x03 ts+30`，下一 tick `ts+40`，0x02 相邻时间戳恒为 +20ms、0x03 视频 ts 严格递增，不因迟到/抖动/预缓冲/发送暂停改动。
   - `late_resyncs` 仅作为“tick 晚于 wall_next+25ms”的调度统计/日志（用于观察调度抖动）；不再修改 `ts_next` 或 `wall_next`。晚醒时固定 `wall_next +=0.04` 调度自然形成追赶节拍（不丢帧、不跳时间戳），前端自适应 jitter buffer/环形缓冲吸收发送侧突发。
