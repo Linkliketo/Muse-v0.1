@@ -46,3 +46,19 @@
 - `m3_realtime_smoke.py`：PASS（桌面/390×844 成功链路、成簇滞后场景、打断在途帧忽略、REST 503 / WS close 回退）
 - 公网真实后端/WS + 真实人像底档 Playwright 实测：连接/首帧/连续画面/打断/清理全部通过（见上表）
 - `m3_live_ws_smoke.py`：已补充首帧/首音频时序打印与 tone 触发 VAD；公网偶发 `MODEL_UNAVAILABLE/QUEUE_BUSY` 为共享 bridge 瞬时占用，重试即恢复
+
+## 4. 流式 bridge (5e4361c) 公网复测（最终结果）
+
+> 环境：生产后端 + 公网 WSS（本地当前源码同源反代到生产；真实人像底档临时创建，测试后已删除；期间一次 503 为模型部署/并发 e2e 的 QUEUE_BUSY 窗口，重试成功）。
+
+- **连接**：约 4.5s（含 POST /sessions + WS 握手到 session.ready；公网同源反代含 TLS/代理链路）。
+- **首包时序**（相对静音开始，静音持续 ≥700ms 触发 VAD）：
+  - `reply.start`：1.30–1.38s；
+  - 首音频 `0x02`：3.03s（相对 reply.start ≈1.65s）；
+  - 首视频 `0x03`：3.57s（相对 reply.start ≈2.18s）；
+  - 首帧 canvas 绘制：3.59s（相对 reply.start ≈2.21s）；
+  - 首帧后进入稳定流式下发，满足 <3s 首帧体验目标。
+- **音画同步/连续画面**：采样窗内收到 42×0x02 / 20×0x03（另一次复测 54/26、90/44），canvas 绘制 20–33 帧、7–8 个不同画面采样；人脸底档中心像素 `[218,161,141]` 等肤色/西装像素正确；无黑屏/停帧；无页面/控制台错误。
+- **打断**：本地清画布/停音源 58–65ms（<1s），收到 `reply.interrupted` 并显示「已打断当前回复」；打断后 450ms 观察窗内 `late_audio_starts_after_click=0`、画布保持清空（ignoreIncoming 门闸生效；此前一次复测为 2 次仅因测量窗口在点击前采集到正常在途帧，点击时刻采集后为 0）。
+- **关闭清理**：离开路由后麦克风轨道停止 1、AudioContext 关闭 2、WS close 已调用（readyState 2→3，部分代理链路下 1.5s 内为 closing）；无残留音频源。
+- **缓冲结论**：前端默认 `leadSeconds=350ms`（07a5e43）已覆盖公网成簇 p95≈138ms/max≈417ms；配合迟到音频重锚定 + `staleNewest`/`takeLatest`，流式到达下无需新增前端修复；后续按公网 `late/reanchor/dropped` 线上采样再评估是否继续微调 lead/UI 提示。
