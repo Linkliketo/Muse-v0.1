@@ -109,3 +109,27 @@
 - 根因（bridge 代码 `gpu_workers/services/session_bridge/app.py` sender L957-962）：当 `tick > wall_next + 0.025` 时执行 `ts_next = max(ts_next, now_ms)`，即公网到达抖动触发 late resync 时把后续音频时间戳向前跳（重锚），破坏音频媒体时间戳连续（前端按 timestamp 播放会插空隙 → 断续）。服务器直连/无抖动场景 late_resyncs=0 不触发，公网抖动可触发；与 bridge `underruns=late_resyncs` 日志对应（reply_id `70b8adbb79e840fe`）。
 - 已通过 herdr 通知 Muse-model 查日志并修复（建议保持 `ts_next += 40` 媒体时间戳连续，reanchor 不改音频时间戳，改用缓冲/丢整 tick 并记录），并同步 captain。修复后需重跑本节公网长回复；脚本已补充输出 `audio_step_min_ms/max_ms/audio_step_anomalies`（最多前 20 个异常位置）便于回归。
 - 说明：公网长回复在 33a5d04 之前的旧版曾完整跑通（`652a55fe…`，62.4s 音频/3120 帧，timestamps +20ms 连续，仅 1 次 reply.start，打断 708.8ms；见 §M8/M9 历史记录），本次问题由 M9 sender reanchor 逻辑在公网抖动下触发，非后端转发/缓冲；后端转发无缓冲、0x02/0x03 到达即发，已确认。
+
+### 7.4 Muse-model 时间戳重锚修复后公网长回复最终复测（PASS）
+
+Muse-model 根据 §7.3 反馈定位并修复：`reply_id=70b8adbb79e840fe` 的 `ws_turn_sender` 日志 `late_resyncs=1/underruns=1`（tick max 74.2ms）触发旧 reanchor 的 `ts_next=max(ts_next, now_ms)`；新版本（node-3 PID 25304）彻底移除媒体时间戳重锚：首帧初始化后 `ts_next` 严格 +40/tick（`0x02` 每帧 +20、`0x03`=tick audio+30），late_resyncs 仅计数/日志，晚醒时固定 `wall_next` 追赶（连续节拍、不丢帧、不跳时间戳），并在 `m8_stream_bench` 增加 `audio_ts_step_bad` 断言。
+
+复测（公网 `wss://sentiluna.linkling.cn`，真实长语音问题）：
+
+| 指标 | 实测 |
+| --- | --- |
+| 会话 / reply_id | `cba86deb-0103-4ddc-aed6-4da317841de7` / `0b830c68dfd44690` |
+| create / ws_connect / start→ready | 1.458s / 1.360s / 0.513s |
+| `reply_start_count` | **1**（`reply_start_after_send=0.000s`） |
+| 首帧 after reply.start | audio 2.028s；video 2.282s（+254ms 公网突发） |
+| 总时长 after reply.start | 83.012s |
+| 音频/视频帧 | **4032 / 2016**（80.64s 音频；text_deltas=29，final=true） |
+| 音频时间戳 | **step min=20ms / max=20ms， abnormalities=[]**（`audio_timestamp_step_ok=true`） |
+| 音频内容/时长 | RMS 2398.5；`duration_ms==frames*20`；JPEG 全 512×512，异常 0 |
+| 到达分簇（>60ms） | 339 簇；帧间隔 median 0.0 / p95 **74.4ms** / max **837.3ms**（公网/Cloudflare/隧道突发） |
+| 打断 | **874.2ms**（≤1s）；之后 0 帧 / 无 done |
+| usage | 执行前 8 轮/713s，打断后保持不变（正确不扣） |
+| 清理 | close 0.636s（后台清理不阻塞） |
+
+**最终结论**：公网长回复连续性 **PASS**（仅 1 次 `reply.start`、audio 时间戳逐帧 +20ms 连续、时长/帧数/内容/JPEG 正常、打断 874.2ms 且 0 后续帧/无 done）；叠加 §7.1 服务器直连长回复 PASS（115.2s/5760a/2880v/仅 1 reply.start/打断 57ms）与 §7.2 公网两轮正常对话+cooldown PASS（20 帧回声 0.62s 无自动 `reply.start`、两轮各 1 次 `reply.start`、T2 done 后 1s 静默无额外事件、usage+2），M9-03 后端侧验证完成。
+- 到达间隔仍受 Cloudflare/隧道突发影响（公网 p95 74.4ms / max 837.3ms；直连 p95 39.6ms / max 324.5ms），这是前端播放缓冲需要覆盖的网络侧固有抖动；后端无缓冲/合批、0x02/0x03 到达即发，音频数据与时间戳正确。
