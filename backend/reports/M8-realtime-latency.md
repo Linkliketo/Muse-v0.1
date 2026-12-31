@@ -123,3 +123,55 @@
 3. **首帧生成 7–9s**：属 Muse-model 流式改造范围（`server-omni` 完成部分生成即回传首包），后端转发链路已就绪；待 Muse-model 完成后用 `scripts/m8_realtime_e2e.py` 复测首帧/总时长。
 4. **Cloudflare**：公网 WS 建连约 1.4s、`start→ready` 约 1.1s、RTT ~385ms，属公网路径固定开销；如追求更低延迟可考虑国内直连/无 Cloudflare 路径，非后端可控。
 5. 本轮变更提交：`fix(realtime): run WS cleanup off client-close path; add M8 latency report and e2e script`（仅 `backend/` 文件；无契约变更）。
+
+---
+
+## 5. 流式改造后真实 WS 复测结果（Muse-model bridge f4dc2bb 部署后）
+
+Muse-model 已将 node-3 bridge 升级为流式下发（`create` 命中缓存约 202ms，后台 `omni_init`，`v0.3-M3` 契约/字段不变）。使用 `backend/scripts/m8_realtime_e2e.py` 复跑（真实账号、真实 profile `4584df7d`、1s 220Hz 样音 + 900ms 静音）：
+
+### 5.1 服务器直连 `ws://127.0.0.1:18100`（无 Cloudflare，2 次 PASS）
+
+| 指标 | 第 1 次 | 第 2 次（warm） |
+| --- | --- | --- |
+| `POST /sessions`（create） | **0.306s** | **0.373s**（原 5.9–6.0s，下降 ~16x） |
+| WS connect | 0.003s | 0.003s |
+| `session.start` → `ready` | 0.122s | 0.109s |
+| ping RTT med | 0.2ms | 0.3ms |
+| `reply.start`（相对发送结束 / 相对发送开始） | 4.028s / 5.959s | 2.789s / 4.720s（后台 init/context 就绪影响，见注） |
+| **首帧 after `reply.start`** | **1.696s**（audio 1.696 / video 1.702） | **1.767s**（audio 1.767 / video 1.774） |
+| 总时长 after `reply.start` | 6.496s（音频 4.8s） | 13.289s（音频 11.52s） |
+| 帧数（audio / video） | 240 / 120 | 576 / 288 |
+| 帧异常（audio 非 640B / 非 JPEG / 非 512×512） | 0 / 0 / 0 | 0 / 0 / 0 |
+| 流式节拍 | 连续 40ms tick，帧间隔 med 3.6ms / p95 38.2ms / max 52.2ms，1 slice（360 帧 4.77s） | 2 slices：675 帧 8.97s + 暂停 121ms + 189 帧 2.40s；p95 38.2ms / max 121.1ms |
+| 打断延迟（首媒体帧后发） | 55.7ms | 93.0ms |
+| 打断后帧 / done | 0 / false | 0 / false |
+| usage | turns 6 / video 42s；打断后不变 | turns 9 / video 61s；打断后不变 |
+| `ws_close_s` | 0.0s | 0.0s |
+
+### 5.2 公网 `wss://sentiluna.linkling.cn`（Cloudflare，PASS）
+
+| 指标 | 实测 |
+| --- | --- |
+| `POST /sessions`（create） | **0.742s**（含公网 RTT；原 5.9s） |
+| WS connect（TLS+Cloudflare+nginx） | 1.327s |
+| `session.start` → `ready` | 0.494s |
+| ping RTT（到后端） | min 379.5 / med 383.9 / max 574.3ms（Cloudflare 固定往返） |
+| `reply.start`（相对发送结束 / 发送开始） | 0.363s / 3.331s |
+| 首帧（audio / video） | 12.197s（after reply.start **8.867s**，该次生成前有等待）/ 12.454s（+257ms，见切片） |
+| 总时长 after `reply.start` | 12.074s（音频 2.88s，144 audio / 72 video 帧） |
+| 帧异常 | audio 非 640B=0、非 JPEG=0、非 512×512=0 |
+| 到达分簇（>60ms 间隔为切片） | 16 簇；帧间隔 med 0.0ms / p95 138.5ms / max 417.0ms（公网/隧道/Cloudflare 把 40ms 匀速帧聚成突发到达，前端按 32-40ms 播放时钟缓冲） |
+| 打断延迟 | **617.6ms**（≤1s；公网 RTT ~384ms 主导）；打断后 0 帧、无 done |
+| usage | turns 8 / video 49s；打断后不变 |
+| `ws_close_s` | 0.384s |
+
+### 5.3 发现与结论
+
+- **create 已从 5.9–6.0s 降到 0.31–0.74s**（bridge f4dc2bb 缓存命中），是本次实时通话体验改善的最大项；后端 WS 路径仍无额外等待（`start→ready` 0.11–0.12s 直连 / 0.49s 公网）。
+- **首帧 after reply.start 1.70–1.77s（服务器直连）**，与 Muse-model 报告一致；公网该次 8.87s 为非固定波动（后台 init/context 或生成排队），需在多次采样中观察。
+- `reply.start` 相对发送结束仍有 0.36–4.03s 波动：bridge 后台 `omni_init`（新 persona/首次）或上下文就绪会延迟 turn 启动；同 persona 缓存命中后会下降，Muse-model 注明的“新 persona 首次 init ~5s 在后台”与之吻合。
+- **流式节拍**：服务器直连可见连续 40ms tick（p95 38ms）或 2 slice 中间 121ms 小停顿；公网 Cloudflare/隧道侧出现 16 个到达簇（p95 138ms、max 417ms），但帧时间戳严格递增、音画均完整、前端可按时间戳缓冲播放；若前端不带足够 jitter buffer 可能出现偶发卡顿，建议前端保持 ≥300–400ms 播放缓冲（当前 80ms lead 偏小）。
+- **打断**：直连 55.7–93.0ms；公网 617.6ms（Cloudflare RTT 主导，仍 ≤1s），之后 0 帧、无 done、不扣 usage。
+- 复测脚本修复（仅脚本）：`_collect_interrupt` 等待 `reply.interrupted` 二次确认、`jpeg_dims` 断言归一为 list、切片暂停按真实帧到达间隔记录；修正后 server 直连 2 次 + 公网 1 次全部 PASS。
+- 后端侧未发现需修复的问题（无额外等待、无丢帧、无清理阻塞）；本轮补充脚本修复与报告提交。

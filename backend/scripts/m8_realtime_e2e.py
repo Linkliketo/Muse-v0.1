@@ -84,8 +84,9 @@ async def _send_turn(ws, start_ts: int) -> int:
     return ts
 
 
-async def _collect_normal(ws, t0: float, timeout_s: float = 180.0) -> dict[str, Any]:
+async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 180.0) -> dict[str, Any]:
     reply_start = None
+    reply_start_abs = None
     first_audio = None
     first_video = None
     done = None
@@ -96,6 +97,7 @@ async def _collect_normal(ws, t0: float, timeout_s: float = 180.0) -> dict[str, 
     bad_jpeg = 0
     dims: set[tuple[int, int]] = set()
     frame_times: list[float] = []
+    frame_timestamps: list[int] = []
     deltas: list[dict[str, Any]] = []
     while True:
         raw = await asyncio.wait_for(ws.recv(), timeout=timeout_s)
@@ -109,6 +111,7 @@ async def _collect_normal(ws, t0: float, timeout_s: float = 180.0) -> dict[str, 
                 raise AssertionError(f"timestamp not strictly increasing: {last_ts} -> {ts}")
             last_ts = ts
             frame_times.append(now)
+            frame_timestamps.append(ts)
             if first_audio is None:
                 if ftype == 0x02:
                     first_audio = now - t0
@@ -132,6 +135,7 @@ async def _collect_normal(ws, t0: float, timeout_s: float = 180.0) -> dict[str, 
             mtype = obj.get("type")
             if mtype == "reply.start" and reply_start is None:
                 reply_start = now - t0
+                reply_start_abs = now
             elif mtype == "reply.text_delta":
                 deltas.append(obj)
             elif mtype == "reply.done":
@@ -141,19 +145,52 @@ async def _collect_normal(ws, t0: float, timeout_s: float = 180.0) -> dict[str, 
             elif mtype == "error":
                 raise AssertionError(f"WS error event: {obj}")
     gaps = [(b - a) * 1000 for a, b in zip(frame_times, frame_times[1:])]
+    # Slice bursts: pauses > 60ms in frame arrival delimit streamed slices (normal tick is 40ms).
+    slices: list[dict[str, Any]] = []
+    slice_pauses: list[float] = []
+    if frame_times:
+        start_i = 0
+        for i in range(1, len(frame_times) + 1):
+            if i == len(frame_times) or (frame_times[i] - frame_times[i - 1]) * 1000 > 60:
+                pause_ms = (
+                    round((frame_times[start_i] - frame_times[start_i - 1]) * 1000, 1)
+                    if start_i > 0
+                    else 0.0
+                )
+                if start_i > 0:
+                    slice_pauses.append(pause_ms)
+                slices.append(
+                    {
+                        "start_s": round(frame_times[start_i] - t0, 3),
+                        "frames": i - start_i,
+                        "duration_ms": round((frame_times[i - 1] - frame_times[start_i]) * 1000, 1),
+                        "pause_ms_before": pause_ms,
+                    }
+                )
+                start_i = i
+
     return {
         "reply_start_s": round(reply_start, 3) if reply_start is not None else None,
+        "reply_start_after_send_s": round(reply_start - send_done, 3)
+        if (reply_start is not None and send_done is not None)
+        else None,
         "first_audio_s": round(first_audio, 3) if first_audio is not None else None,
+        "first_audio_after_reply_start_s": round(first_audio - reply_start, 3)
+        if (first_audio is not None and reply_start is not None)
+        else None,
         "first_video_s": round(first_video, 3) if first_video is not None else None,
         "first_media_s": round(min(x for x in (first_audio, first_video) if x is not None), 3)
         if (first_audio is not None or first_video is not None)
         else None,
         "total_s": round(done_t, 3),
+        "total_after_reply_start_s": round(done_t - reply_start, 3)
+        if reply_start is not None
+        else None,
         "audio_frames": audio_frames,
         "video_frames": video_frames,
         "bad_audio_frames": bad_audio,
         "bad_jpeg_frames": bad_jpeg,
-        "jpeg_dims": sorted(list(dims)),
+        "jpeg_dims": [list(d) for d in sorted(dims)],
         "text_deltas": len(deltas),
         "text_final": bool(deltas and deltas[-1].get("is_final") is True),
         "done": done,
@@ -162,6 +199,9 @@ async def _collect_normal(ws, t0: float, timeout_s: float = 180.0) -> dict[str, 
             "p95": round(sorted(gaps)[int(len(gaps) * 0.95)], 1) if gaps else None,
             "max": round(max(gaps), 1) if gaps else None,
         },
+        "slices": slices,
+        "slice_count": len(slices),
+        "slice_pauses_ms": slice_pauses,
     }
 
 
@@ -170,12 +210,15 @@ async def _collect_interrupt(ws, t0: float, timeout_s: float = 180.0) -> dict[st
     saw_media = False
     t_interrupt = None
     interrupted = None
-    frames_after = 0
     done_after = False
     audio_frames = 0
     video_frames = 0
-    while t_interrupt is None:
-        raw = await asyncio.wait_for(ws.recv(), timeout=timeout_s)
+    deadline = time.perf_counter() + timeout_s
+    while interrupted is None:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            break
+        raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
         now = time.perf_counter()
         if isinstance(raw, (bytes, bytearray)):
             if len(raw) >= 12:
@@ -196,12 +239,21 @@ async def _collect_interrupt(ws, t0: float, timeout_s: float = 180.0) -> dict[st
                 interrupted = obj
                 break
             elif mtype == "reply.done":
-                raise AssertionError(f"reply.done arrived before interrupt: {obj}")
+                if t_interrupt is None:
+                    raise AssertionError(f"reply.done arrived before interrupt: {obj}")
+                done_after = True
+                break
             elif mtype == "error":
                 raise AssertionError(f"WS error event: {obj}")
+    if interrupted is None:
+        raise AssertionError(
+            f"reply.interrupted not received (audio={audio_frames} video={video_frames} t_int={t_interrupt is not None})"
+        )
     interrupted_t = time.perf_counter()
-    deadline = time.perf_counter() + 1.5
-    while time.perf_counter() < deadline:
+    latency_ms = (interrupted_t - t_interrupt) * 1000 if t_interrupt is not None else None
+    frames_after = 0
+    deadline2 = time.perf_counter() + 1.5
+    while time.perf_counter() < deadline2:
         try:
             raw = await asyncio.wait_for(ws.recv(), timeout=0.3)
         except asyncio.TimeoutError:
@@ -212,10 +264,9 @@ async def _collect_interrupt(ws, t0: float, timeout_s: float = 180.0) -> dict[st
             obj = json.loads(raw)
             if obj.get("type") == "reply.done":
                 done_after = True
-    latency_ms = (interrupted_t - t_interrupt) * 1000
     return {
         "reply_start_s": round(reply_start, 3) if reply_start is not None else None,
-        "interrupt_latency_ms": round(latency_ms, 1),
+        "interrupt_latency_ms": round(latency_ms, 1) if latency_ms is not None else None,
         "frames_after": frames_after,
         "done_after": done_after,
         "audio_frames_before": audio_frames,
@@ -232,18 +283,24 @@ async def main() -> int:
     persona_id = os.environ.get("M8_PERSONA_ID", "")
     model_id = os.environ.get("M8_MODEL_ID", MODEL_ID_DEFAULT)
     skip_interrupt = os.environ.get("M8_SKIP_INTERRUPT", "") == "1"
-    if not (email and password and persona_id):
+    if not ((email and password) or os.environ.get("M8_ACCESS_TOKEN", "").strip()) or not persona_id:
         print("M8_USER_EMAIL, M8_USER_PASSWORD, M8_PERSONA_ID are required", file=sys.stderr)
         return 2
 
     summary: dict[str, Any] = {"api_base": api_base, "ws_base": ws_base}
+    access_token = os.environ.get("M8_ACCESS_TOKEN", "").strip()
     async with httpx.AsyncClient(base_url=api_base, trust_env=False, timeout=180) as c:
-        t = time.perf_counter()
-        lr = await c.post("auth/login", json={"email": email, "password": password})
-        summary["login_s"] = round(time.perf_counter() - t, 3)
-        if lr.status_code != 200:
-            raise AssertionError(f"login failed HTTP {lr.status_code}")
-        token = lr.json()["data"]["access_token"]
+        if access_token:
+            token = access_token
+            summary["login_s"] = 0.0
+            summary["login_reused_token"] = True
+        else:
+            t = time.perf_counter()
+            lr = await c.post("auth/login", json={"email": email, "password": password})
+            summary["login_s"] = round(time.perf_counter() - t, 3)
+            if lr.status_code != 200:
+                raise AssertionError(f"login failed HTTP {lr.status_code}: {lr.text[:160]}")
+            token = lr.json()["data"]["access_token"]
         headers = {"Authorization": f"Bearer {token}"}
 
         async def usage() -> dict[str, Any]:
@@ -305,12 +362,12 @@ async def main() -> int:
         t0 = time.perf_counter()
         next_ts = await _send_turn(ws, 0)
         summary["send_turn_s"] = round(time.perf_counter() - t0, 3)
-        normal = await _collect_normal(ws, t0)
+        normal = await _collect_normal(ws, t0, time.perf_counter() - t0)
         summary["turn1"] = normal
         assert normal["reply_start_s"] is not None
         assert normal["audio_frames"] > 0 and normal["video_frames"] > 0
         assert normal["bad_audio_frames"] == 0 and normal["bad_jpeg_frames"] == 0
-        assert normal["jpeg_dims"] == [[512, 512]]
+        assert normal["jpeg_dims"] == [[512, 512]], f"jpeg_dims={normal['jpeg_dims']} audio={normal['audio_frames']} video={normal['video_frames']}"
         assert normal["text_final"] is True
         assert normal["done"] and normal["done"]["audio_duration_ms"] > 0
 
