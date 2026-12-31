@@ -73,6 +73,30 @@ def _log_profile(stage: str, **data) -> None:
         logger.info("m8.profile stage=%s", stage)
 
 
+def _summarize_ms(values: list[float]) -> dict:
+    if not values:
+        return {"count": 0}
+    s = sorted(values)
+    n = len(s)
+
+    def pct(q: float) -> float:
+        idx = min(n - 1, max(0, int(round((n - 1) * q))))
+        return round(s[idx], 1)
+
+    return {
+        "count": n,
+        "min_ms": round(s[0], 1),
+        "p50_ms": pct(0.5),
+        "p95_ms": pct(0.95),
+        "max_ms": round(s[-1], 1),
+        "mean_ms": round(sum(s) / n, 1),
+    }
+
+
+def _err(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"code": code, "message": message})
+
+
 def create_app(
     settings: BridgeSettings | None = None,
     engine: FlashHeadEngine | None = None,
@@ -404,7 +428,7 @@ def create_app(
             "latency_ms": latency_ms,
         }
 
-    jpeg_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="m8-jpeg")
+    jpeg_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="m8-jpeg")
 
     def _encode_one_jpeg(frame, quality: int = 85) -> bytes:
         from PIL import Image
@@ -550,11 +574,14 @@ def create_app(
         session_start_mono = time.monotonic()
         await send_json({"type": "session.ready", "session_id": state.session_id, "worker_session_id": worker_session_id})
 
-        stream: dict = {"reply_id": None, "thread_cancel": None, "task": None, "last_ts": 0, "reply_dirs": []}
+        stream: dict = {
+            "reply_id": None, "thread_cancel": None, "task": None, "last_ts": 0, "reply_dirs": [],
+            "cooldown_until": 0.0, "last_done_mono": None, "cooldown_drops": 0,
+        }
 
-        def trigger_turn(pcm_bytes: bytes) -> None:
+        def trigger_turn(pcm_bytes: bytes) -> str | None:
             if stream["reply_id"] is not None:
-                return
+                return None
             reply_id = uuid.uuid4().hex[:16]
             work_dir = state.work_dir / "turns" / f"ws-{reply_id}"
             work_dir.mkdir(parents=True, exist_ok=True)
@@ -563,6 +590,7 @@ def create_app(
             stream["reply_id"] = reply_id
             stream["thread_cancel"] = cancel
             stream["task"] = asyncio.create_task(run_reply(pcm_bytes, work_dir, reply_id, cancel))
+            return reply_id
 
         async def run_reply(pcm_bytes: bytes, work_dir: Path, reply_id: str, t_cancel: threading.Event) -> None:
             t_reply_start = time.perf_counter()
@@ -702,6 +730,7 @@ def create_app(
                         audio_buf = np.zeros(0, dtype=np.int16)
                         flag_seen = False
                         deadline = time.time() + 180.0
+                        wav_arrivals_ms: list[float] = []
 
                         def consume_wavs(paths: list[Path]) -> None:
                             nonlocal audio_buf, first_wav_t, first_slice_t
@@ -710,6 +739,7 @@ def create_app(
                                     wav_rate, wav_pcm = read_wav_s16(p)
                                 except Exception:
                                     continue
+                                wav_arrivals_ms.append(round((time.perf_counter() - t_prod) * 1000.0, 1))
                                 if wav_rate != 16000:
                                     wav_pcm = resample_pcm16(wav_pcm, wav_rate, 16000)
                                 if first_wav_t is None:
@@ -804,6 +834,9 @@ def create_app(
                             "slices": enc_stats["slices"],
                             "frames": enc_stats["frames"],
                             "slice_ms": slice_gen_ms,
+                            "slice_ms_summary": _summarize_ms(slice_gen_ms),
+                            "tts_wav_arrivals_ms": wav_arrivals_ms,
+                            "tts_wav_intervals_ms": [round(wav_arrivals_ms[i] - wav_arrivals_ms[i - 1], 1) for i in range(1, len(wav_arrivals_ms))],
                             "watermark_ms": enc_stats["wm_ms"],
                             "jpeg_ms": enc_stats["jpeg_ms"],
                             "enc_total_ms": int((time.perf_counter() - t_prod) * 1000),
@@ -834,29 +867,80 @@ def create_app(
                 producer = threading.Thread(target=producer_main, name=f"ws-producer-{reply_id[:6]}", daemon=True)
                 producer.start()
 
+                pending_slices: deque = deque()
+                sender_started = False
+                queued_done = False
                 total_frames = 0
                 ts_next: int | None = None
                 wall_next: float | None = None
-                underruns = 0
+                late_resyncs = 0
+                underrun_waits = 0
+                slice_wait_total_ms = 0.0
+                tick_intervals: list[float] = []
+                prev_tick: float | None = None
                 first_tick_ms: int | None = None
+                first_slice_event_mono: float | None = None
+                prebuffer_wait_ms = 0.0
                 slices_sent = 0
                 got_done = False
                 had_error = False
-                while True:
-                    try:
-                        item = await asyncio.wait_for(events.get(), timeout=0.2)
-                    except asyncio.TimeoutError:
-                        if t_cancel.is_set() or stream.get("reply_id") != reply_id:
-                            break
-                        continue
+
+                async def ingest(item) -> None:
+                    nonlocal queued_done, had_error, first_slice_event_mono
                     kind = item[0]
-                    if t_cancel.is_set() or stream.get("reply_id") != reply_id:
-                        break
                     if kind == "text":
                         _, delta, is_final = item
                         await send_json({"type": "reply.text_delta", "reply_id": reply_id, "delta": delta, "is_final": is_final})
                     elif kind == "slice":
-                        _, audio_bytes_slice, jpegs, nf = item
+                        if first_slice_event_mono is None:
+                            first_slice_event_mono = time.monotonic()
+                        pending_slices.append(item)
+                    elif kind == "done":
+                        queued_done = True
+                    elif kind == "error":
+                        _, code, msg = item
+                        had_error = True
+                        queued_done = True
+                        if not t_cancel.is_set() and stream.get("reply_id") == reply_id:
+                            await send_json({"type": "error", "code": code, "message": msg})
+
+                while True:
+                    need_wait = (not pending_slices and not queued_done) or (
+                        (not sender_started) and len(pending_slices) < 2 and not queued_done
+                    )
+                    if need_wait:
+                        t_wait0 = time.monotonic()
+                        try:
+                            item = await asyncio.wait_for(events.get(), timeout=0.2)
+                        except asyncio.TimeoutError:
+                            if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                                break
+                            continue
+                        wait_ms = (time.monotonic() - t_wait0) * 1000.0
+                        if sender_started and not pending_slices:
+                            slice_wait_total_ms += wait_ms
+                            if wait_ms > 30.0:
+                                underrun_waits += 1
+                        await ingest(item)
+                    while True:
+                        try:
+                            item = events.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                        await ingest(item)
+                    if t_cancel.is_set() or stream.get("reply_id") != reply_id:
+                        break
+                    if had_error:
+                        break
+                    if (not sender_started) and (len(pending_slices) >= 2 or queued_done):
+                        if pending_slices or queued_done:
+                            sender_started = True
+                            if first_slice_event_mono is not None:
+                                prebuffer_wait_ms = round((time.monotonic() - first_slice_event_mono) * 1000.0, 1)
+                    if not sender_started:
+                        continue
+                    if pending_slices:
+                        _, audio_bytes_slice, jpegs, nf = pending_slices.popleft()
                         if ts_next is None:
                             now_mono = time.monotonic()
                             now_ms = int((now_mono - session_start_mono) * 1000)
@@ -867,11 +951,14 @@ def create_app(
                             if t_cancel.is_set() or stream.get("reply_id") != reply_id:
                                 break
                             tick = time.monotonic()
-                            if wall_next is not None and tick > wall_next + 0.06:
+                            if prev_tick is not None:
+                                tick_intervals.append(round((tick - prev_tick) * 1000.0, 1))
+                            prev_tick = tick
+                            if wall_next is not None and tick > wall_next + 0.025:
                                 now_ms = int((tick - session_start_mono) * 1000)
                                 ts_next = max(int(ts_next), now_ms)
                                 wall_next = tick
-                                underruns += 1
+                                late_resyncs += 1
                             ts_audio = int(ts_next)
                             off = j * 1280
                             a1 = audio_bytes_slice[off : off + 640]
@@ -890,20 +977,22 @@ def create_app(
                             if remain > 0:
                                 await asyncio.sleep(remain)
                         slices_sent += 1
-                    elif kind == "done":
-                        got_done = True
-                        break
-                    elif kind == "error":
-                        _, code, msg = item
-                        had_error = True
-                        if not t_cancel.is_set() and stream.get("reply_id") == reply_id:
-                            await send_json({"type": "error", "code": code, "message": msg})
+                        continue
+                    if queued_done:
                         got_done = True
                         break
                 if t_cancel.is_set() or stream.get("reply_id") != reply_id:
                     return
                 if got_done and not had_error:
                     await send_json({"type": "reply.done", "reply_id": reply_id, "audio_duration_ms": total_frames * 40})
+                    stream["last_done_mono"] = time.monotonic()
+                    stream["cooldown_until"] = stream["last_done_mono"] + COOLDOWN_S
+                    try:
+                        reset_vad()
+                    except Exception:
+                        pass
+                    tick_summary = _summarize_ms(tick_intervals)
+                    jitter_summary = _summarize_ms([abs(x - 40.0) for x in tick_intervals])
                     _log_profile(
                         "ws_turn_sender",
                         reply_id=reply_id,
@@ -911,8 +1000,22 @@ def create_app(
                         total_ms=int((time.perf_counter() - t_reply_start) * 1000),
                         frames=total_frames,
                         slices=slices_sent,
-                        underruns=underruns,
+                        underruns=late_resyncs,
+                        late_resyncs=late_resyncs,
+                        underrun_waits=underrun_waits,
+                        slice_wait_total_ms=round(slice_wait_total_ms, 1),
+                        prebuffer_wait_ms=prebuffer_wait_ms,
+                        tick_count=len(tick_intervals),
+                        tick_interval=tick_summary,
+                        tick_jitter_ms=jitter_summary,
                     )
+                elif got_done and had_error:
+                    stream["last_done_mono"] = time.monotonic()
+                    stream["cooldown_until"] = stream["last_done_mono"] + COOLDOWN_S
+                    try:
+                        reset_vad()
+                    except Exception:
+                        pass
             except Exception:
                 logger.exception("ws reply task error")
             finally:
@@ -933,32 +1036,94 @@ def create_app(
         FRAME_BYTES = 640
         RMS_THRESHOLD = 350.0
         SILENCE_END_MS = 700
+        MIN_SPEECH_MS = 160
+        COOLDOWN_S = 0.5
         pending = bytearray()
         preroll: deque[bytes] = deque(maxlen=15)
         collected = bytearray()
         in_speech = False
         silence_ms = 0
         speech_ms = 0
+        speech_run_ms = 0
+        candidate_rms_sum = 0.0
+        candidate_frames = 0
+        speech_rms_sum = 0.0
+        speech_frames = 0
 
         def reset_vad() -> None:
             nonlocal in_speech, silence_ms, speech_ms
+            nonlocal speech_run_ms, candidate_rms_sum, candidate_frames, speech_rms_sum, speech_frames
             pending.clear()
             preroll.clear()
             collected.clear()
             in_speech = False
             silence_ms = 0
             speech_ms = 0
+            speech_run_ms = 0
+            candidate_rms_sum = 0.0
+            candidate_frames = 0
+            speech_rms_sum = 0.0
+            speech_frames = 0
 
-        def finish_turn() -> None:
+        def finish_turn(reason: str = "vad") -> None:
+            nonlocal in_speech, silence_ms, speech_ms
+            nonlocal speech_run_ms, candidate_rms_sum, candidate_frames, speech_rms_sum, speech_frames
             pcm = bytes(collected)
+            now = time.monotonic()
+            last_done = stream.get("last_done_mono")
+            avg_rms = (speech_rms_sum / speech_frames) if speech_frames else 0.0
+            trigger_speech_ms = int(speech_ms)
+            trigger_frames = int(speech_frames)
+            drops = int(stream.get("cooldown_drops", 0))
+            stream["cooldown_drops"] = 0
             reset_vad()
-            if len(pcm) >= FRAME_BYTES:
-                trigger_turn(pcm)
+            rid = trigger_turn(pcm) if len(pcm) >= FRAME_BYTES else None
+            _log_profile(
+                "vad_trigger",
+                worker_session_id=worker_session_id,
+                reply_id=rid,
+                trigger_reason=reason,
+                speech_ms=trigger_speech_ms,
+                collected_ms=int(len(pcm) / 32),
+                avg_rms=round(avg_rms, 1),
+                speech_frames=trigger_frames,
+                since_last_done_ms=(round((now - last_done) * 1000.0, 1) if last_done is not None else None),
+                cooldown_drops=drops,
+            )
 
         def process_pcm(payload: bytes) -> None:
             nonlocal in_speech, silence_ms, speech_ms
+            nonlocal speech_run_ms, candidate_rms_sum, candidate_frames, speech_rms_sum, speech_frames
+            now = time.monotonic()
+            if now < float(stream.get("cooldown_until", 0.0)):
+                # Post-reply cooldown: drop microphone echo/tail and reset all residual state.
+                stream["cooldown_drops"] = int(stream.get("cooldown_drops", 0)) + 1
+                pending.clear()
+                preroll.clear()
+                collected.clear()
+                in_speech = False
+                silence_ms = 0
+                speech_ms = 0
+                speech_run_ms = 0
+                candidate_rms_sum = 0.0
+                candidate_frames = 0
+                speech_rms_sum = 0.0
+                speech_frames = 0
+                return
             if stream["reply_id"] is not None:
-                return  # ignore microphone audio while a reply is active
+                # Ignore and clear residual frames while a reply is active.
+                pending.clear()
+                preroll.clear()
+                collected.clear()
+                in_speech = False
+                silence_ms = 0
+                speech_ms = 0
+                speech_run_ms = 0
+                candidate_rms_sum = 0.0
+                candidate_frames = 0
+                speech_rms_sum = 0.0
+                speech_frames = 0
+                return
             pending.extend(payload)
             while len(pending) >= FRAME_BYTES:
                 chunk = bytes(pending[:FRAME_BYTES])
@@ -968,18 +1133,33 @@ def create_app(
                 if not in_speech:
                     preroll.append(chunk)
                     if rms >= RMS_THRESHOLD:
-                        in_speech = True
-                        speech_ms = 20
-                        silence_ms = 0
-                        collected.clear()
-                        for p in preroll:
-                            collected.extend(p)
-                        preroll.clear()
+                        speech_run_ms += 20
+                        candidate_rms_sum += rms
+                        candidate_frames += 1
+                        if speech_run_ms >= MIN_SPEECH_MS:
+                            in_speech = True
+                            speech_ms = speech_run_ms
+                            silence_ms = 0
+                            speech_rms_sum = candidate_rms_sum
+                            speech_frames = candidate_frames
+                            speech_run_ms = 0
+                            candidate_rms_sum = 0.0
+                            candidate_frames = 0
+                            collected.clear()
+                            for p in preroll:
+                                collected.extend(p)
+                            preroll.clear()
+                    else:
+                        speech_run_ms = 0
+                        candidate_rms_sum = 0.0
+                        candidate_frames = 0
                 else:
                     collected.extend(chunk)
                     if rms >= RMS_THRESHOLD:
                         speech_ms += 20
                         silence_ms = 0
+                        speech_rms_sum += rms
+                        speech_frames += 1
                     else:
                         silence_ms += 20
                         if silence_ms >= SILENCE_END_MS:
@@ -1000,6 +1180,13 @@ def create_app(
                     if cancel is not None:
                         cancel.set()
                     stream["reply_id"] = None
+                    now_i = time.monotonic()
+                    stream["last_done_mono"] = now_i
+                    stream["cooldown_until"] = now_i + COOLDOWN_S
+                    try:
+                        reset_vad()
+                    except Exception:
+                        pass
                     await send_json({"type": "reply.interrupted", "reply_id": rid})
             elif mtype == "session.ping":
                 pong: dict = {"type": "session.pong"}
@@ -1008,7 +1195,7 @@ def create_app(
                 await send_json(pong)
             elif mtype == "turn.end":
                 if stream.get("reply_id") is None and in_speech and len(collected) >= FRAME_BYTES:
-                    finish_turn()
+                    finish_turn("turn.end")
             elif mtype == "session.start":
                 await send_json({"type": "session.ready", "session_id": state.session_id, "worker_session_id": worker_session_id})
             else:
