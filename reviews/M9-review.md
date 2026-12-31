@@ -43,6 +43,12 @@
 4. **后端报告脱敏与运行时观测**：`M9-realtime-continuity.md` 会话/回复 ID 脱敏；`dropped_uplink_while_reply` 可按轮统计；`seen_reply_ids` 可加容量/连接级生命周期说明。
 5. **公网稳定性**：node-3 bridge/隧道重启期间长回复曾中断，继续 keep_tunnels/主动探测，并在健康接口暴露模型桥可达性供前端降级提示；公网 e2e 保持长回复 + 打断回归。
 
+## 3.1 M9-02 时间戳连续性修复（`457fcc5`）
+
+- **P0 已关闭**：移除 sender 迟到 tick 的媒体时间戳重锚（`ts_next=max(ts_next, now_ms)`），`ts_next` 恒 +40/tick、0x02 恒 +20ms，`late_resyncs` 仅统计；`m8_stream_bench.py` 新增逐帧 `audio_ts_step_bad==0` 断言；独立 `gpu_workers/tests` 23 passed。
+- 复核证据：Muse-back 公网 80.64s 长回复复测 PASS（84 slices/2016 帧，`audio_step_min/max=20/20`、`anomalies=[]`、仅 1 次 `reply.start`、打断 874ms、0 后续帧），node-3 PID 25304 已部署；与 M9-01 AudioWorklet 环形缓冲/自适应 lead 兼容。详见 `reviews/M9-02-model-review.md` §4。
+- P2：报告 §6 会话/回复短 ID 建议脱敏；可补 `video_ts_step_bad` 统计与长停顿追赶突发观察。
+
 ## 4. 结论
 
-**M9 最终结论：APPROVE。** M9-01 半双工门闸 P1 已闭环、连续环形缓冲与自适应 lead 通过单测/冒烟；M9-02 预缓冲/节拍与 VAD 冷却通过长回复及 VAD 实测；M9-03 后端保护与公网长回复连续性 e2e 通过。剩余均为 P2 级体验/健壮性优化与部署后线上复测，不阻塞 M9 验收。
+**M9 最终结论：APPROVE（含 `457fcc5` 时间戳修复）。** M9-01 半双工门闸 P1 已闭环、连续环形缓冲与自适应 lead 通过单测/冒烟；M9-02 预缓冲/节拍与 VAD 冷却通过长回复及 VAD 实测；M9-03 后端保护与公网长回复连续性 e2e 通过。剩余均为 P2 级体验/健壮性优化与部署后线上复测，不阻塞 M9 验收。

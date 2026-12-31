@@ -30,3 +30,11 @@
 ## 3. 结论
 
 **MUSE-M9-02 APPROVE。** 音频卡壳的根因分析（slice 余量 + 无预缓冲 + TTS 长间隔 + 公网成簇）与预缓冲/4 线程 JPEG/25ms 重锚定修复一致，长回复实测零欠载、tick p95 41.6ms；VAD 160ms 最小语音 + 500ms post-reply 冷却有效阻止自触发与回声续聊；`_err` 恢复正确，WS 契约未改。M9 最终总结论待 M9-03 后端连续性 e2e 及 front 线上复测后写入 `reviews/M9-review.md`。
+
+## 4. 时间戳连续性修复复核（commit `457fcc5`，2026-12-31）
+
+- 结论：**M9-02 APPROVE 维持；时间戳跳变 P0 已关闭。**
+- 核对：`gpu_workers/services/session_bridge/app.py` sender 移除 `tick > wall_next+0.025` 分支中的 `ts_next=max(ts_next, now_ms)` 与 `wall_next=tick` 重锚逻辑，`late_resyncs` 仅作统计；`ts_next` 初始化后恒按 +40/tick 递增，每 tick 固定 `0x02(ts/ts+20)+0x03(ts+30)`，0x02 相邻恒 +20ms、0x03 严格递增，不因迟到/抖动/预缓冲改时间戳；`audio_duration_ms=total_frames*40` 由实际发送帧数计算。晚醒时固定 `wall_next += 0.04` 自然追赶，不丢帧、不跳时间戳（极端长时间停顿后追赶可能形成短突发，由前端环形缓冲吸收；属设计权衡，不作阻塞）。
+- bench：`gpu_workers/tests/m8_stream_bench.py` 新增 `last_audio_ts`/`audio_ts_step_bad`，逐个 0x02 断言 `fts == last+20`，并把 `audio_ts_step_bad==0` 纳入 `ok`；`py_compile` 通过；`gpu_workers/tests` 独立复跑 **23 passed**。
+- 证据：报告 §6 记录 Muse-back 公网 80.64s 长回复复测 PASS（84 slices/2016 帧；`audio_step_min/max=20/20`、`anomalies=[]`、仅 1 次 `reply.start`、打断 874ms、0 后续帧；node-3 PID 25304 已部署 ready=200）与修复前 106.56s 轮 `late_resyncs=1` 导致跳变定位；与 M9-01 前端环形缓冲/自适应 lead 兼容。
+- P2（不阻塞）：报告 §6 含真实 session/reply 短 ID（`605b031a...`/`70b8adbb79e840fe`），建议与 M9-03 报告统一脱敏；建议后续 `m8_stream_bench` 同时统计 `video_ts_step_bad`（当前由 sender 结构保证）；长时间停顿追赶策略可在公网多轮采样观察突发幅度。
