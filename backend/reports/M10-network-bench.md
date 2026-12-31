@@ -82,3 +82,29 @@ M10_API_BASE=https://sentiluna.linkling.cn/api/v1 M10_WS_BASE=wss://sentiluna.li
 backend/.venv/Scripts/python.exe backend/scripts/m10_network_bench.py
 ```
 原始到达数据保存在本地 `D:\Sentiluna\data\tmp\m10_raw_direct.json`、`m10_raw_public.json`（不入库）；脚本输出 JSON 含上述全部分析字段。
+
+## 3.1 补充：bridge 实际 `ws_turn_sender` 墙钟日志对照（Muse-model 提供）
+
+两条 reply 的 node-3 `bridge.log` 摘要（PID 80446，无逐 tick 原始序列，p99 未单独记录）：
+
+| sender 指标 | 直连 `e96e0ca0324f467b`（93.12s，2328 tick） | 公网 `ffb763ef48ca465d`（37.44s，936 tick） |
+| --- | --- | --- |
+| frames / slices | 2328 / 97 | 936 / 39 |
+| tick_interval min/p50/p95/max/mean | 2.2 / **40.2** / **41.5** / **96.7** / 40.0ms | 25.7 / **40.2** / **41.5** / **52.7** / 40.0ms |
+| tick_jitter(vs 40ms) p50/p95/max | 0.5 / 3.6 / 56.7ms | 0.5 / 3.6 / 14.3ms |
+| tick fast<30 / normal 30–50 / late >50 | 11 / 2304 / 12 | 1 / 933 / 1 |
+| underruns / late_resyncs / underrun_waits | 2 / 2 / 0 | **0 / 0 / 0** |
+| prebuffer_wait_ms | 760.5ms | 772.3ms |
+| send_ms p50/p95/max | 2.0 / 18.2 / 57.1ms | 2.0 / 16.7 / 52.7ms |
+| producer slice p50/p95/max | 764.3 / 781.5 / 811.0ms | 760.9 / 771.9 / 774.2ms |
+
+**发送墙钟 vs 接收到达对照**：
+
+| 阶段 | 直连 sender → 直连 receiver | 公网 sender → 公网 receiver |
+| --- | --- | --- |
+| tick p50 | 40.2 → 39.75ms（-0.45ms） | 40.2 → **0.02ms（突发化）** |
+| tick p95 | 41.5 → **56.36ms（+14.9ms）** | 41.5 → **237.51ms（+196ms）** |
+| tick max | 96.7 → **426.97ms（+330ms）** | 52.7 → **1137.17ms（+1084ms）** |
+| 结论 | 服务器本机 SSH 隧道（18100↔18092）偶发引入最高 ~330ms 附加停顿（sender 仅 2 次 late ≤96.7ms） | sender **0 late / 0 underrun / 0 underrun_wait**，但接收 p50≈0ms 突发化、p95 237ms、p99 393ms、max 1137ms，**抖动几乎全部由公网/Cloudflare/隧道传输侧引入** |
+
+该对照进一步证实：bridge 发送墙钟与媒体时间戳节拍正常（p50/p95≈40.2/41.5ms，不丢帧、不跳 ts），后端转发无缓冲；公网路径把均匀 40ms tick 攒成突发再集中释放，是前端缓冲消耗（中位 248ms、p95 606ms、p99 942ms、max 1302ms）与用户卡顿/断续的主因。直连侧剩余的 427ms 最大停顿来自服务器↔node-3 的 18092 SSH 反向隧道，去隧道/内网直连可同时消除。
