@@ -285,6 +285,24 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
 registerProcessor('sentiluna-pcm-player', SentilunaPcmPlayer);
 `;
 
+export interface RealtimePlaybackEvent {
+  type: 'start' | 'lead' | 'underrun' | 'resumed' | 'drained' | 'reset';
+  at: number;
+  value?: number;
+}
+
+export interface RealtimePlaybackDiagnostics {
+  underrunCount: number;
+  maxBufferLagMs: number;
+  lateAudioFrames: number;
+  currentLeadMs: number;
+  pushedAudioFrames: number;
+  drawnVideoFrames: number;
+  droppedVideoFrames: number;
+  totalUnderrunGapMs: number;
+  events: RealtimePlaybackEvent[];
+}
+
 export interface RealtimePlaybackOptions {
   getCanvas: () => HTMLCanvasElement | null;
   onError?: (code: string, message: string) => void;
@@ -372,6 +390,7 @@ export class RealtimePlayback {
   underrunCount = 0;
   totalUnderrunGapMs = 0;
   maxBufferLagMs = 0;
+  private eventLog: RealtimePlaybackEvent[] = [];
 
   constructor(options: RealtimePlaybackOptions) {
     this.options = options;
@@ -380,6 +399,26 @@ export class RealtimePlayback {
     this.currentLeadMs = this.initialLeadMs;
     this.fallbackRebufferSamples = Math.round(this.initialLeadMs * TARGET_SAMPLE_RATE / 1000);
     this.maxStaleFrameMs = options.maxStaleFrameMs ?? 120;
+  }
+
+  private recordEvent(type: RealtimePlaybackEvent['type'], value?: number): void {
+    const at = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.eventLog.push({ type, at, ...(value !== undefined ? { value } : {}) });
+    if (this.eventLog.length > 400) this.eventLog.splice(0, this.eventLog.length - 400);
+  }
+
+  getDiagnostics(): RealtimePlaybackDiagnostics {
+    return {
+      underrunCount: this.underrunCount,
+      maxBufferLagMs: this.maxBufferLagMs,
+      lateAudioFrames: this.lateAudioFrames,
+      currentLeadMs: this.currentLeadMs,
+      pushedAudioFrames: this.pushedAudioFrames,
+      drawnVideoFrames: this.drawnVideoFrames,
+      droppedVideoFrames: this.droppedVideoFrames,
+      totalUnderrunGapMs: this.totalUnderrunGapMs,
+      events: this.eventLog.map((event) => ({ ...event })),
+    };
   }
 
   /** Must be called from a user gesture (connect/mic click) to allow AudioContext.autoplay. */
@@ -546,14 +585,17 @@ export class RealtimePlayback {
       case 'underrun': {
         this.underrunCount += 1;
         this.lastUnderrunAt = this.ctx ? this.ctx.currentTime : 0;
+        this.recordEvent('underrun', this.currentLeadMs);
         if (this.currentLeadMs < 800) {
           this.currentLeadMs = Math.max(this.currentLeadMs, 800);
+          this.recordEvent('lead', this.currentLeadMs);
           this.sendConfig();
         }
         break;
       }
       case 'resumed': {
         const gapSeconds = typeof message.gapSeconds === 'number' ? Math.max(0, message.gapSeconds) : 0;
+        this.recordEvent('resumed', gapSeconds * 1000);
         if (gapSeconds > 0) {
           this.totalUnderrunGapMs += gapSeconds * 1000;
           this.clock.shiftCtx(gapSeconds);
@@ -562,6 +604,7 @@ export class RealtimePlayback {
       }
       case 'drained': {
         this.audioDrained = true;
+        this.recordEvent('drained');
         this.resolveDrained();
         break;
       }
@@ -698,6 +741,7 @@ export class RealtimePlayback {
     ) {
       this.currentLeadMs = Math.max(this.initialLeadMs, this.currentLeadMs - 50);
       this.lastLeadDecayAt = now;
+      this.recordEvent('lead', this.currentLeadMs);
       this.sendConfig();
     }
     if (!this.replyHasAudio) {
@@ -705,6 +749,7 @@ export class RealtimePlayback {
       this.audioDrained = false;
       const startAt = now + this.currentLeadMs / 1000;
       this.clock.anchor(timestampMs, startAt);
+      this.recordEvent('start', this.currentLeadMs);
       this.postToPlayer({ type: 'start', startAt });
     }
     const scheduled = this.clock.ctxTimeFor(timestampMs);

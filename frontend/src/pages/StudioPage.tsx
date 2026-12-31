@@ -224,13 +224,17 @@ export function StudioPage() {
 
   const getPlayback = () => {
     if (!playbackRef.current) {
-      playbackRef.current = new RealtimePlayback({
+      const playback = new RealtimePlayback({
         getCanvas: () => stageCanvasRef.current,
         onError: (code) => {
           if (code === 'AUDIO_CONTEXT_FAILED') setWorkspaceError(t('studio.realtimeAudioError'));
           else setDockNotice(t('studio.realtimeFallbackHint'));
         },
       });
+      playbackRef.current = playback;
+      if (typeof window !== 'undefined') {
+        (window as unknown as { __sentilunaPlayback?: RealtimePlayback }).__sentilunaPlayback = playback;
+      }
     }
     return playbackRef.current;
   };
