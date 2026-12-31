@@ -656,6 +656,51 @@ async def test_realtime_ws_legacy_session_lazily_creates_worker_session(
     assert headers and data and new_worker_id
 
 
+async def test_realtime_ws_guards_duplicate_reply_start_and_drops_uplink_during_reply(
+    api_client: httpx.AsyncClient,
+    api_app,
+    stub_asr: StubConsentAsr,
+    fake_bridge: FakeModelBridgeClient,
+) -> None:
+    ws, task, stream, session_data, _data = await _ready_stream(
+        api_client, api_app, stub_asr, fake_bridge, "m3-guard@example.com"
+    )
+    await stream.push_json({"type": "reply.start", "reply_id": "r-active"})
+    await _wait_until(lambda: any(e.get("type") == "reply.start" for e in ws.events()))
+
+    # Uplink 0x01 while a reply is active is dropped before reaching the bridge.
+    sent_before = len(stream.sent_bytes)
+    await ws.push_bytes(struct.pack(">B3xQ", 0x01, 0) + b"\x01\x00" * 320)
+    await ws.push_bytes(struct.pack(">B3xQ", 0x01, 20) + b"\x00" * 640)
+    await asyncio.sleep(0.05)
+    assert len(stream.sent_bytes) == sent_before
+
+    # A second reply.start while the first is active is ignored (no duplicate to client).
+    await stream.push_json({"type": "reply.start", "reply_id": "r-dup"})
+    await stream.push_json({"type": "reply.done", "reply_id": "r-active", "audio_duration_ms": 40})
+    await _wait_until(lambda: any(e.get("type") == "reply.done" for e in ws.events()))
+    starts = [e for e in ws.events() if e.get("type") == "reply.start"]
+    assert [e["reply_id"] for e in starts] == ["r-active"]
+
+    # After done, uplink is forwarded again; a reused completed reply_id is ignored.
+    await ws.push_bytes(struct.pack(">B3xQ", 0x01, 40) + b"\x00" * 640)
+    await _wait_until(lambda: len(stream.sent_bytes) == sent_before + 1)
+    await stream.push_json({"type": "reply.start", "reply_id": "r-active"})
+    await stream.push_json({"type": "reply.start", "reply_id": "r-next"})
+    await _wait_until(
+        lambda: sum(1 for e in ws.events() if e.get("type") == "reply.start") == 2
+    )
+    assert [e["reply_id"] for e in ws.events() if e.get("type") == "reply.start"] == [
+        "r-active",
+        "r-next",
+    ]
+
+    await ws.disconnect()
+    await asyncio.wait_for(task, timeout=2)
+    await _drain_cleanup(api_app)
+    assert session_data
+
+
 async def test_realtime_ws_rejects_duplicate_active_stream_and_closed_session(
     api_client: httpx.AsyncClient,
     api_app,

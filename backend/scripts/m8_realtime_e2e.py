@@ -119,6 +119,8 @@ async def _send_turn(ws, start_ts: int, speech_frames: list[bytes] | None = None
 async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 180.0) -> dict[str, Any]:
     reply_start = None
     reply_start_abs = None
+    reply_start_count = 0
+    reply_start_ids: list[str] = []
     first_audio = None
     first_video = None
     done = None
@@ -171,9 +173,14 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
         else:
             obj = json.loads(raw)
             mtype = obj.get("type")
-            if mtype == "reply.start" and reply_start is None:
-                reply_start = now - t0
-                reply_start_abs = now
+            if mtype == "reply.start":
+                rid = obj.get("reply_id")
+                reply_start_count += 1
+                if isinstance(rid, str):
+                    reply_start_ids.append(rid)
+                if reply_start is None:
+                    reply_start = now - t0
+                    reply_start_abs = now
             elif mtype == "reply.text_delta":
                 deltas.append(obj)
             elif mtype == "reply.done":
@@ -211,6 +218,8 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
 
     return {
         "reply_start_s": round(reply_start, 3) if reply_start is not None else None,
+        "reply_start_count": reply_start_count,
+        "reply_start_ids": reply_start_ids,
         "reply_start_after_send_s": round(reply_start - send_done, 3)
         if (reply_start is not None and send_done is not None)
         else None,
@@ -412,6 +421,7 @@ async def main() -> int:
         normal = await _collect_normal(ws, t0, time.perf_counter() - t0)
         summary["turn1"] = normal
         assert normal["reply_start_s"] is not None
+        assert normal["reply_start_count"] == 1, f"duplicate reply.start: {normal['reply_start_ids']}"
         assert normal["audio_frames"] > 0 and normal["video_frames"] > 0
         assert normal["bad_audio_frames"] == 0 and normal["bad_jpeg_frames"] == 0
         assert normal["jpeg_dims"] == [[512, 512]], f"jpeg_dims={normal['jpeg_dims']} audio={normal['audio_frames']} video={normal['video_frames']}"

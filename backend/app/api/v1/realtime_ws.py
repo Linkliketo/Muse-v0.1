@@ -471,6 +471,9 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
             "current_reply_id": None,
             "interrupted": set(),
             "settled": set(),
+            "seen_reply_ids": set(),
+            "dropped_uplink_while_reply": 0,
+            "duplicate_reply_starts": 0,
         }
 
         async def client_loop() -> None:
@@ -506,6 +509,12 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                         raise ClientProtocolError(
                             "VALIDATION_ERROR", "timestamp_ms is out of range"
                         )
+                    # Guard: while a reply is active, ignore client mic frames at the
+                    # backend (bridge already ignores them). This prevents stale/echo
+                    # audio from queuing up or triggering an extra VAD turn.
+                    if state["current_reply_id"] is not None:
+                        state["dropped_uplink_while_reply"] += 1
+                        continue
                     assert stream is not None
                     await stream.send_bytes(data)
                     continue
@@ -577,7 +586,17 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                     rid = obj.get("reply_id")
                     if not isinstance(rid, str) or not rid:
                         continue
+                    if state["current_reply_id"] is not None or rid in state["seen_reply_ids"]:
+                        state["duplicate_reply_starts"] += 1
+                        logger.warning(
+                            "realtime duplicate reply.start ignored reply_id=%s active_reply_id=%s",
+                            rid,
+                            state["current_reply_id"],
+                        )
+                        continue
                     state["current_reply_id"] = rid
+                    state["seen_reply_ids"].add(rid)
+                    logger.info("realtime reply.start reply_id=%s", rid)
                     await websocket.send_text(_json({"type": "reply.start", "reply_id": rid}))
                 elif mtype == "reply.text_delta":
                     rid = obj.get("reply_id")
@@ -608,6 +627,11 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                     state["interrupted"].add(rid)
                     if state["current_reply_id"] == rid:
                         state["current_reply_id"] = None
+                    logger.info(
+                        "realtime reply.interrupted reply_id=%s dropped_uplink_frames=%s",
+                        rid,
+                        state["dropped_uplink_while_reply"],
+                    )
                     await websocket.send_text(
                         _json({"type": "reply.interrupted", "reply_id": rid})
                     )
@@ -633,6 +657,12 @@ async def realtime_session_ws(websocket: WebSocket, session_id: str) -> None:
                     )
                     if state["current_reply_id"] == rid:
                         state["current_reply_id"] = None
+                    logger.info(
+                        "realtime reply.done reply_id=%s duration_ms=%s dropped_uplink_frames=%s",
+                        rid,
+                        duration,
+                        state["dropped_uplink_while_reply"],
+                    )
                     if rid not in state["interrupted"] and rid not in state["settled"]:
                         state["settled"].add(rid)
                         settle_task = asyncio.create_task(
