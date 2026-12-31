@@ -66,6 +66,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            cleanup_tasks = list(getattr(app.state, "realtime_cleanup_tasks", set()))
+            if cleanup_tasks:
+                done, pending = await asyncio.wait(cleanup_tasks, timeout=3.0)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                for task in done:
+                    if not task.cancelled() and task.exception() is not None:
+                        logger.warning(
+                            "realtime cleanup task failed on shutdown: %s",
+                            type(task.exception()).__name__,
+                        )
             await app.state.resources.close()
             await consent_verifier.aclose()
             await model_bridge.aclose()

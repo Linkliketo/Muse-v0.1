@@ -128,7 +128,7 @@
 
 ## 5. 流式改造后真实 WS 复测结果（Muse-model bridge f4dc2bb 部署后）
 
-Muse-model 已将 node-3 bridge 升级为流式下发（`create` 命中缓存约 202ms，后台 `omni_init`，`v0.3-M3` 契约/字段不变）。使用 `backend/scripts/m8_realtime_e2e.py` 复跑（真实账号、真实 profile `4584df7d`、1s 220Hz 样音 + 900ms 静音）：
+Muse-model 已将 node-3 bridge 升级为流式下发（`create` 命中缓存约 202ms，后台 `omni_init`，`v0.3-M3` 契约/字段不变）。使用 `backend/scripts/m8_realtime_e2e.py` 复跑（真实账号、真实 profile `<demo-profile>`、1s 220Hz 样音 + 900ms 静音）：
 
 ### 5.1 服务器直连 `ws://127.0.0.1:18100`（无 Cloudflare，2 次 PASS）
 

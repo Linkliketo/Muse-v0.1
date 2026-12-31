@@ -151,7 +151,7 @@ async def _settle_usage(app, user_id: str, audio_duration_ms: int) -> None:
         logger.warning("realtime usage settlement failed: %s", type(exc).__name__)
 
 
-async def _mark_session_closed(app, session_id: str) -> None:
+async def _mark_session_closed(app, session_id: str) -> bool:
     try:
         async with app.state.resources.session_factory() as db:
             row = await db.get(Session, session_id)
@@ -161,8 +161,10 @@ async def _mark_session_closed(app, session_id: str) -> None:
                 row.closed_at = now
                 row.updated_at = now
                 await db.commit()
+        return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("realtime session close update failed: %s", type(exc).__name__)
+        return False
 
 
 async def _cleanup_session(
@@ -171,23 +173,30 @@ async def _cleanup_session(
     bridge,
     worker_session_id: str | None,
     session_id: str | None,
-) -> None:
-    """Best-effort upstream cleanup; runs off the client-close path."""
+) -> bool:
+    """Best-effort upstream cleanup; runs off the client-close path.
+
+    Returns True only when the DB closed state was persisted (or there is no
+    session row to persist), so the closed-session tombstone can be released
+    safely without opening a reconnect window on DB failure.
+    """
     if stream is not None:
         try:
             await asyncio.wait_for(stream.close(), timeout=2.0)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("realtime cleanup stream close failed: %s", type(exc).__name__)
     if worker_session_id:
         try:
             await asyncio.wait_for(bridge.close_session(worker_session_id), timeout=2.0)
-        except Exception:  # noqa: BLE001 - cleanup must never hang
-            pass
+        except Exception as exc:  # noqa: BLE001 - cleanup must never hang
+            logger.warning("realtime cleanup bridge delete failed: %s", type(exc).__name__)
     if session_id:
         try:
-            await asyncio.wait_for(_mark_session_closed(app, session_id), timeout=3.0)
-        except Exception:  # noqa: BLE001
-            pass
+            return bool(await asyncio.wait_for(_mark_session_closed(app, session_id), timeout=3.0))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("realtime cleanup mark closed failed: %s", type(exc).__name__)
+            return False
+    return True
 
 
 def _schedule_session_cleanup(
@@ -209,14 +218,21 @@ def _schedule_session_cleanup(
 
     def _done(t: asyncio.Task) -> None:
         tasks.discard(t)
+        persisted = False
         if not t.cancelled():
             exc = t.exception()
             if exc is not None:
                 logger.warning("realtime cleanup task failed: %s", type(exc).__name__)
-        if session_id:
+            else:
+                persisted = bool(t.result())
+        if session_id and persisted:
             closed = getattr(app.state, "closed_realtime_sessions", None)
             if closed is not None:
                 closed.discard(session_id)
+        elif session_id:
+            # DB close failed: keep the in-memory tombstone so reconnect stays
+            # rejected (VALIDATION_ERROR + 4400) instead of briefly re-opening.
+            logger.warning("realtime closed tombstone retained after cleanup failure")
 
     task.add_done_callback(_done)
 

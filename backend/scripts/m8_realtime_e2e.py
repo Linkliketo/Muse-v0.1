@@ -98,6 +98,8 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
     dims: set[tuple[int, int]] = set()
     frame_times: list[float] = []
     frame_timestamps: list[int] = []
+    audio_timestamps: list[int] = []
+    audio_energy: list[float] = []
     deltas: list[dict[str, Any]] = []
     while True:
         raw = await asyncio.wait_for(ws.recv(), timeout=timeout_s)
@@ -119,8 +121,12 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
                     first_video = now - t0
             if ftype == 0x02:
                 audio_frames += 1
+                audio_timestamps.append(ts)
                 if len(payload) != 640:
                     bad_audio += 1
+                elif payload:
+                    samples = struct.unpack("<320h", payload)
+                    audio_energy.append(sum(v * v for v in samples) / len(samples))
             elif ftype == 0x03:
                 video_frames += 1
                 if first_video is None:
@@ -145,6 +151,8 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
             elif mtype == "error":
                 raise AssertionError(f"WS error event: {obj}")
     gaps = [(b - a) * 1000 for a, b in zip(frame_times, frame_times[1:])]
+    audio_steps = [b - a for a, b in zip(audio_timestamps, audio_timestamps[1:])]
+    audio_rms = round(math.sqrt(sum(audio_energy) / len(audio_energy)), 1) if audio_energy else 0.0
     # Slice bursts: pauses > 60ms in frame arrival delimit streamed slices (normal tick is 40ms).
     slices: list[dict[str, Any]] = []
     slice_pauses: list[float] = []
@@ -188,6 +196,11 @@ async def _collect_normal(ws, t0: float, send_done: float, timeout_s: float = 18
         else None,
         "audio_frames": audio_frames,
         "video_frames": video_frames,
+        "audio_rms": audio_rms,
+        "audio_timestamp_step_ok": bool(audio_steps) and all(step == 20 for step in audio_steps),
+        "audio_duration_matches_frames": bool(
+            done and done.get("audio_duration_ms") == audio_frames * 20
+        ),
         "bad_audio_frames": bad_audio,
         "bad_jpeg_frames": bad_jpeg,
         "jpeg_dims": [list(d) for d in sorted(dims)],
@@ -370,6 +383,12 @@ async def main() -> int:
         assert normal["jpeg_dims"] == [[512, 512]], f"jpeg_dims={normal['jpeg_dims']} audio={normal['audio_frames']} video={normal['video_frames']}"
         assert normal["text_final"] is True
         assert normal["done"] and normal["done"]["audio_duration_ms"] > 0
+        # Content/order regression guards (M8-01 P1-1 class bugs):
+        assert normal["audio_rms"] > 50.0, f"reply audio appears silent: rms={normal['audio_rms']}"
+        assert normal["audio_timestamp_step_ok"], "audio timestamps must advance by 20ms per frame"
+        assert normal["audio_duration_matches_frames"], (
+            f"audio_duration_ms={normal['done']['audio_duration_ms']} frames={normal['audio_frames']}"
+        )
 
         async with httpx.AsyncClient(base_url=api_base, trust_env=False, timeout=30) as c:
             headers = {"Authorization": f"Bearer {token}"}
