@@ -673,6 +673,15 @@ def run_half_duplex_flow(browser) -> None:
     count_idle_a = len(server.mic_frames)
     page.wait_for_timeout(260)
     check(len(server.mic_frames) > count_idle_a, "idle silence before speaking must keep sending 0x01")
+    # Ultra-short blip (<160ms) must not mark speechSeen or gate/thinking.
+    page.evaluate("window.__rtSetMicAmplitude(0.28)")
+    page.wait_for_timeout(60)
+    page.evaluate("window.__rtSetMicAmplitude(0)")
+    page.wait_for_timeout(1150)
+    check("生成中…" not in page.locator("main").inner_text(), "sub-160ms voice blip must not enter generating/gate")
+    count_blip = len(server.mic_frames)
+    page.wait_for_timeout(250)
+    check(len(server.mic_frames) > count_blip, "sub-160ms voice blip must not close uplink")
     # Speak after idle silence: uplink continues normally.
     page.evaluate("window.__rtSetMicAmplitude(0.28)")
     page.wait_for_timeout(350)

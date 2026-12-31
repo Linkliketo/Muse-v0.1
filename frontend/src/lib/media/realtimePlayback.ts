@@ -357,7 +357,7 @@ export class RealtimePlayback {
   private ignoreIncoming = false;
   private replyHasAudio = false;
   private audioDrained = true;
-  private drainedWaiters: Array<() => void> = [];
+  private drainedWaiters: Array<{ finish: () => void; timer: ReturnType<typeof setTimeout> | null }> = [];
   private lastDrawnTimestamp: number | null = null;
   private lastUnderrunAt = -Infinity;
   private lastLeadDecayAt = -Infinity;
@@ -573,9 +573,13 @@ export class RealtimePlayback {
   private resolveDrained(): void {
     const waiters = this.drainedWaiters;
     this.drainedWaiters = [];
-    for (const resolve of waiters) {
+    for (const waiter of waiters) {
+      if (waiter.timer !== null) {
+        globalThis.clearTimeout(waiter.timer);
+        waiter.timer = null;
+      }
       try {
-        resolve();
+        waiter.finish();
       } catch {
         /* ignore */
       }
@@ -599,17 +603,23 @@ export class RealtimePlayback {
     }
     return new Promise((resolve) => {
       let settled = false;
+      const entry: { finish: () => void; timer: ReturnType<typeof setTimeout> | null } = { finish: () => {}, timer: null };
       const finish = () => {
         if (settled) return;
         settled = true;
+        if (entry.timer !== null) {
+          globalThis.clearTimeout(entry.timer);
+          entry.timer = null;
+        }
         resolve();
       };
-      this.drainedWaiters.push(finish);
-      globalThis.setTimeout(() => {
-        const index = this.drainedWaiters.indexOf(finish);
+      entry.finish = finish;
+      entry.timer = globalThis.setTimeout(() => {
+        const index = this.drainedWaiters.indexOf(entry);
         if (index >= 0) this.drainedWaiters.splice(index, 1);
         finish();
       }, timeoutMs);
+      this.drainedWaiters.push(entry);
     });
   }
 

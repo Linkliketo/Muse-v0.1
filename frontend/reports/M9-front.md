@@ -55,3 +55,8 @@
 - **waitForDrained 计入 pendingAudio/pumping**：`pendingAudio.length > 0 || pumping` 时不会提前 resolve；pump 结束且无音频时 resolve 等待者。
 - **ScriptProcessor 兼容**：使用 `createScriptProcessor(1024, 1, 1)` + 零增益 ConstantSource 连接输入（不可用时仍可工作），dispose 时停止/断开 silent source。
 - 单测更新：新增 `resampleLinear` 测试（15 文件 / **65 条通过**）。
+
+### 复审残留 P2（commit 后续）
+- **有效语音需连续 ≥160ms**：新增 `clientSpeechMsRef`，连续 RMS>0.02 累计 ≥160ms 才置 `clientSpeechSeenRef=true`（<160ms 点击/噪声不置真）；静音帧将连续语音计数清零；所有重置路径同步清 speechMs。
+- **`waitForDrained` 定时器清理**：waiter 记录 `{finish,timer}`，`resolveDrained()`/`finish()` 时 `clearTimeout` 并置空，避免早解除后遗留超时定时器。
+- `m3_realtime_smoke` 半双工流程新增 <160ms voice blip 断言：不进入生成中、不关门、继续上行 0x01；PASS。
