@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { floatToPcm16Bytes, pcm16BytesToFloat32, resampleTo16k } from './pcm';
+import { floatToPcm16Bytes, pcm16BytesToFloat32, resampleTo16k, resampleLinear } from './pcm';
 
 describe('PCM helpers', () => {
   it('clamps and serialises samples as little-endian pcm_s16le', () => {
@@ -34,5 +34,17 @@ describe('PCM helpers', () => {
   it('returns the same samples at 16 kHz', () => {
     const input = new Float32Array([0.1, 0.2, 0.3]);
     expect(resampleTo16k(input, 16000)).toBe(input);
+  });
+});
+
+describe('resampleLinear', () => {
+  it('resamples 16k frames to 48k and back without throwing', () => {
+    const input = new Float32Array(320);
+    for (let i = 0; i < input.length; i += 1) input[i] = Math.sin((2 * Math.PI * i) / 32);
+    const up = resampleLinear(input, 16000, 48000);
+    expect(up.length).toBe(960);
+    const down = resampleLinear(up, 48000, 16000);
+    expect(down.length).toBe(320);
+    expect(Math.abs(down[16] - input[16])).toBeLessThan(0.05);
   });
 });

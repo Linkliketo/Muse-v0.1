@@ -153,6 +153,7 @@ export function StudioPage() {
   // Half-duplex uplink gate: stop sending 0x01 from silence/reply.start until reply.done/interrupted (+ tail guard).
   const halfDuplexGatedRef = useRef(false);
   const silenceMsRef = useRef(0);
+  const clientSpeechSeenRef = useRef(false);
   const replyResumeTokenRef = useRef(0);
   const replyResumeTimerRef = useRef<number | null>(null);
 
@@ -171,6 +172,7 @@ export function StudioPage() {
     realtimeMicRef.current = null;
     halfDuplexGatedRef.current = false;
     silenceMsRef.current = 0;
+    clientSpeechSeenRef.current = false;
     setRealtimeMicActive(false);
   };
 
@@ -200,6 +202,9 @@ export function StudioPage() {
       replyWaitTimerRef.current = null;
       if (realtimeThinkingRef.current && !activeReplyIdRef.current) {
         realtimeThinkingRef.current = false;
+        halfDuplexGatedRef.current = false;
+        clientSpeechSeenRef.current = false;
+        silenceMsRef.current = 0;
         setStatus(realtimeReadyRef.current ? 'ready' : 'idle');
         setDockNotice(t('studio.readyToTalk'));
       }
@@ -346,6 +351,7 @@ export function StudioPage() {
       replyResumeTokenRef.current += 1;
       halfDuplexGatedRef.current = false;
       silenceMsRef.current = 0;
+      clientSpeechSeenRef.current = false;
       if (replyWaitTimerRef.current) window.clearTimeout(replyWaitTimerRef.current);
       replyWaitTimerRef.current = null;
       playbackRef.current?.dispose();
@@ -417,6 +423,7 @@ export function StudioPage() {
       clearReplyResume();
       halfDuplexGatedRef.current = true;
       silenceMsRef.current = 0;
+      clientSpeechSeenRef.current = false;
       replyMediaStartedRef.current = false;
       if (!USE_MOCK) playbackRef.current?.interrupt();
       wsRef.current?.interrupt('user_barge_in');
@@ -436,6 +443,7 @@ export function StudioPage() {
           clearReplyResume();
           halfDuplexGatedRef.current = false;
           silenceMsRef.current = 0;
+          clientSpeechSeenRef.current = false;
           setRealtimeUnavailable(false);
           const waiter = readyWaiterRef.current;
           if (waiter) {
@@ -459,6 +467,7 @@ export function StudioPage() {
           clearReplyResume();
           halfDuplexGatedRef.current = true;
           silenceMsRef.current = 0;
+          clientSpeechSeenRef.current = false;
           playbackRef.current?.startReply();
           setModelServiceFailed(false);
           setRealtimeUnavailable(false);
@@ -487,6 +496,7 @@ export function StudioPage() {
           playbackRef.current?.interrupt();
           halfDuplexGatedRef.current = false;
           silenceMsRef.current = 0;
+          clientSpeechSeenRef.current = false;
           activeReplyIdRef.current = null;
           setMessages((current) =>
             current.map((item) =>
@@ -507,6 +517,7 @@ export function StudioPage() {
           clearReplyResume();
           halfDuplexGatedRef.current = true;
           silenceMsRef.current = 0;
+          clientSpeechSeenRef.current = false;
           setStatus(realtimeReadyRef.current ? 'ready' : 'idle');
           {
             const token = replyResumeTokenRef.current;
@@ -515,12 +526,14 @@ export function StudioPage() {
               replyResumeTimerRef.current = null;
               halfDuplexGatedRef.current = false;
               silenceMsRef.current = 0;
+              clientSpeechSeenRef.current = false;
               if (realtimeReadyRef.current && realtimeMicRef.current?.isActive) {
                 setStatus('listening');
               }
             };
             const playback = playbackRef.current;
             if (playback) {
+              playback.markReplyDone();
               void playback.waitForDrained(2500).then(() => {
                 if (replyResumeTokenRef.current !== token) return;
                 replyResumeTimerRef.current = window.setTimeout(resumeUplink, 350);
@@ -535,6 +548,7 @@ export function StudioPage() {
           clearReplyResume();
           halfDuplexGatedRef.current = false;
           silenceMsRef.current = 0;
+          clientSpeechSeenRef.current = false;
           replyMediaStartedRef.current = false;
           playbackRef.current?.interrupt();
           stopRealtimeMic();
@@ -580,6 +594,7 @@ export function StudioPage() {
     clearReplyResume();
     halfDuplexGatedRef.current = false;
     silenceMsRef.current = 0;
+    clientSpeechSeenRef.current = false;
     clearRealtimeThinking();
     failReadyWaiter(new ApiError(0, 'WS_CLOSED', 'realtime reset'));
     stopRealtimeMic();
@@ -847,6 +862,7 @@ export function StudioPage() {
         clearReplyResume();
         halfDuplexGatedRef.current = false;
         silenceMsRef.current = 0;
+        clientSpeechSeenRef.current = false;
         if (realtimeReadyRef.current) {
           markRealtimeThinking();
         } else {
@@ -868,6 +884,7 @@ export function StudioPage() {
       clearReplyResume();
       halfDuplexGatedRef.current = false;
       silenceMsRef.current = 0;
+      clientSpeechSeenRef.current = false;
       const playback = getPlayback();
       playback.prime();
       // Half-duplex echo guard: make sure nothing is still playing before the microphone starts.
@@ -883,10 +900,11 @@ export function StudioPage() {
               return;
             }
             wsRef.current?.sendAudioPcm(pcm, timestampMs);
-            // Client-side silence hint: after ~700ms silence start the "generating" wait state while the bridge works.
+            // Only accumulate silence after the user actually spoke; pure idle silence must never gate the uplink.
             if (pcmRms(pcm) > 0.02) {
+              clientSpeechSeenRef.current = true;
               silenceMsRef.current = 0;
-            } else {
+            } else if (clientSpeechSeenRef.current) {
               silenceMsRef.current += 20;
               if (silenceMsRef.current >= 700 && !activeReplyIdRef.current && !realtimeThinkingRef.current) {
                 markRealtimeThinking();
@@ -894,6 +912,8 @@ export function StudioPage() {
               // Let the bridge receive at least ~1s silence (VAD is 700ms), then close the uplink until reply.done.
               if (silenceMsRef.current >= 1000 && !activeReplyIdRef.current) {
                 halfDuplexGatedRef.current = true;
+                clientSpeechSeenRef.current = false;
+                silenceMsRef.current = 0;
               }
             }
           },

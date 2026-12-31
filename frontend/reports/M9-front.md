@@ -32,7 +32,26 @@
 ## 3. 验证汇总
 
 - `npx tsc --noEmit`：零报错
-- `npm test`：**15 文件 / 64 条通过**
+- `npm test`：**15 文件 / 65 条通过**
 - `npm run build`：通过
 - `m3_realtime_smoke.py`：PASS（桌面/移动成功链路、成簇滞后、半双工门闸、REST 503 / WS close 回退；打断 0.15s）
 - `m0_smoke.py`、`m4_smoke.py`、`m5_smoke.py`、`m2_turn_smoke.py`、`soft_emboss_screens.py`：全部 PASS
+
+## 4. 复审 P1 / P2 修复（commit 后续）
+
+### P1：空闲静音误关门（clientSpeechSeenRef）
+- `StudioPage` 新增 `clientSpeechSeenRef`：只有 `pcmRms(pcm) > 0.02` 且已上行后才置 true；静音累计仅在 `clientSpeechSeenRef` 为真时触发 700ms「生成中…」/1000ms 关门；未说话前的纯静音永远不关门；关门时同时清 `clientSpeechSeenRef` 与静音累计。
+- 45s/35s thinking 看门狗在无 reply 时同时恢复门闸并清 speechSeen；`reply.start`、`reply.done` 恢复、`reply.interrupted`、error、停麦、重置/卸载均重置 speechSeen。
+- `reply.done` 先调用 `playback.markReplyDone()`，再等待 `waitForDrained` + 350ms 后恢复监听。
+- `m3_realtime_smoke.py` 半双工流程改为合成可控麦克风（amplitude 0=静音 / 0.28=语音 tone），覆盖评审要求两场景：
+  a. 监听开始沉默 1.3s 不显示「生成中…」且继续上行 0x01；随后说话继续上行；说话后静音 ≥1s 关门并进入生成中；reply.start 期间保持关门；reply.done 排空+350ms 后恢复；
+  b. reply.done 恢复后沉默 1.3s 不关门、继续上行，随后说话仍正常上行。
+  全部 PASS。
+
+### P2 修复
+- **非 16k AudioContext 回退/重采样**：`ensureContext` 优先请求 16k，失败回退设备采样率；新增 `resampleLinear`（`pcm.ts`），主线程将 16k PCM 重采样到实际 `ctx.sampleRate` 再 push，worklet buffer/config/fade 均按实际采样率计算，避免 Safari 失败或 3x 速。
+- **lead 回落按时间**：改为每 1s 稳定播放最多回落 50ms（`lastLeadDecayAt` 记录，`max(lastUnderrunAt,lastLeadDecayAt)` 门槛），不再每帧连续降。
+- **drained 后不虚报 underrun**：`reply.done` 发 `{type:'end'}`，worklet/fallback 在 streamEnded 且空缓冲时输出静音不触发 underrun/rebuffer；下次 push/reset 清除 end 标记。
+- **waitForDrained 计入 pendingAudio/pumping**：`pendingAudio.length > 0 || pumping` 时不会提前 resolve；pump 结束且无音频时 resolve 等待者。
+- **ScriptProcessor 兼容**：使用 `createScriptProcessor(1024, 1, 1)` + 零增益 ConstantSource 连接输入（不可用时仍可工作），dispose 时停止/断开 silent source。
+- 单测更新：新增 `resampleLinear` 测试（15 文件 / **65 条通过**）。

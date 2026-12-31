@@ -1,4 +1,4 @@
-import { TARGET_SAMPLE_RATE, pcm16BytesToFloat32 } from './pcm';
+import { TARGET_SAMPLE_RATE, pcm16BytesToFloat32, resampleLinear } from './pcm';
 
 /** Media clock alignment helpers (audio master clock). */
 export class MediaClock {
@@ -183,6 +183,7 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
     this.fade = 0;
     this.fadeStep = 1 / Math.max(1, Math.round(sampleRate * 0.008));
     this.reportedDrained = true;
+    this.streamEnded = false;
     this.port.onmessage = (event) => {
       const msg = event.data || {};
       if (msg.type === 'push' && msg.samples) {
@@ -197,6 +198,7 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
           this.size++;
         }
         this.reportedDrained = false;
+        this.streamEnded = false;
       } else if (msg.type === 'reset') {
         this.readIndex = 0;
         this.writeIndex = 0;
@@ -206,11 +208,15 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
         this.underrunAt = 0;
         this.fade = 0;
         this.reportedDrained = true;
+        this.streamEnded = false;
       } else if (msg.type === 'start') {
         this.startAt = typeof msg.startAt === 'number' ? msg.startAt : Infinity;
         this.buffering = false;
         this.underrunAt = 0;
         this.fade = 0;
+        this.streamEnded = false;
+      } else if (msg.type === 'end') {
+        this.streamEnded = true;
       } else if (msg.type === 'config') {
         if (typeof msg.rebufferSamples === 'number' && msg.rebufferSamples > 0) {
           this.rebufferSamples = Math.round(msg.rebufferSamples);
@@ -241,7 +247,7 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
     }
     if (this.size <= 0) {
       out.fill(0);
-      if (this.underrunAt <= 0) {
+      if (!this.streamEnded && this.underrunAt <= 0) {
         this.underrunAt = t;
         this.buffering = true;
         this.port.postMessage({ type: 'underrun', at: t });
@@ -252,7 +258,7 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
     for (let i = 0; i < out.length; i++) {
       if (this.size <= 0) {
         for (let j = i; j < out.length; j++) out[j] = 0;
-        if (this.underrunAt <= 0) {
+        if (!this.streamEnded && this.underrunAt <= 0) {
           this.underrunAt = t;
           this.buffering = true;
           this.port.postMessage({ type: 'underrun', at: t });
@@ -338,6 +344,8 @@ export class RealtimePlayback {
   private fallbackFade = 0;
   private fallbackRebufferSamples = TARGET_SAMPLE_RATE * 0.55;
   private fallbackReportedDrained = true;
+  private fallbackStreamEnded = false;
+  private fallbackSilentSource: ConstantSourceNode | null = null;
 
   private readonly clock = new MediaClock();
   private readonly videoQueue = new VideoFrameQueue<FrameBitmap>();
@@ -352,6 +360,7 @@ export class RealtimePlayback {
   private drainedWaiters: Array<() => void> = [];
   private lastDrawnTimestamp: number | null = null;
   private lastUnderrunAt = -Infinity;
+  private lastLeadDecayAt = -Infinity;
 
   // Diagnostics (also covered by unit/Playwright tests).
   currentLeadMs: number;
@@ -387,16 +396,21 @@ export class RealtimePlayback {
   private ensureContext(): AudioContext | null {
     if (this.ctx) return this.ctx;
     try {
-      const Ctor =
-        this.options.createAudioContext ??
-        (() => {
-          const AudioCtor =
-            window.AudioContext ??
-            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-          if (!AudioCtor) throw new Error('AudioContext unavailable');
-          return new AudioCtor({ sampleRate: TARGET_SAMPLE_RATE, latencyHint: 'interactive' });
-        });
-      const ctx = Ctor();
+      let ctx: AudioContext;
+      if (this.options.createAudioContext) {
+        ctx = this.options.createAudioContext();
+      } else {
+        const AudioCtor =
+          window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtor) throw new Error('AudioContext unavailable');
+        try {
+          ctx = new AudioCtor({ sampleRate: TARGET_SAMPLE_RATE, latencyHint: 'interactive' });
+        } catch {
+          // Safari/older browsers may reject 16k contexts; fall back to device rate and resample PCM on main thread.
+          ctx = new AudioCtor({ latencyHint: 'interactive' });
+        }
+      }
       const gain = ctx.createGain();
       gain.gain.value = 1;
       gain.connect(ctx.destination);
@@ -451,9 +465,21 @@ export class RealtimePlayback {
     }
     if (typeof (ctx as unknown as { createScriptProcessor?: AudioContext['createScriptProcessor'] }).createScriptProcessor === 'function') {
       try {
-        const processor = ctx.createScriptProcessor(1024, 0, 1);
-        this.fallbackRing = new PcmRingBuffer(TARGET_SAMPLE_RATE * 12);
+        const processor = ctx.createScriptProcessor(1024, 1, 1);
+        const ctxRate = ctx.sampleRate || TARGET_SAMPLE_RATE;
+        this.fallbackRing = new PcmRingBuffer(ctxRate * 12);
         this.fallbackProcessor = processor;
+        if (typeof (ctx as unknown as { createConstantSource?: AudioContext['createConstantSource'] }).createConstantSource === 'function') {
+          try {
+            const silent = ctx.createConstantSource();
+            silent.offset.value = 0;
+            silent.connect(processor);
+            silent.start();
+            this.fallbackSilentSource = silent;
+          } catch {
+            this.fallbackSilentSource = null;
+          }
+        }
         processor.onaudioprocess = (event: AudioProcessingEvent) => {
           if (this.disposed) return;
           const out = event.outputBuffer.getChannelData(0);
@@ -470,8 +496,12 @@ export class RealtimePlayback {
     return false;
   }
 
+  private outputSampleRate(): number {
+    return this.ctx?.sampleRate || TARGET_SAMPLE_RATE;
+  }
+
   private sendConfig(): void {
-    const rebufferSamples = Math.max(1, Math.round((this.currentLeadMs * TARGET_SAMPLE_RATE) / 1000));
+    const rebufferSamples = Math.max(1, Math.round((this.currentLeadMs * this.outputSampleRate()) / 1000));
     this.fallbackRebufferSamples = rebufferSamples;
     this.postToPlayer({ type: 'config', rebufferSamples });
   }
@@ -493,14 +523,19 @@ export class RealtimePlayback {
       this.fallbackUnderrunAt = 0;
       this.fallbackFade = 0;
       this.fallbackReportedDrained = true;
+      this.fallbackStreamEnded = false;
     } else if (message.type === 'start') {
       this.fallbackStartAt = typeof message.startAt === 'number' ? message.startAt : Infinity;
       this.fallbackBuffering = false;
       this.fallbackUnderrunAt = 0;
       this.fallbackFade = 0;
+      this.fallbackStreamEnded = false;
+    } else if (message.type === 'end') {
+      this.fallbackStreamEnded = true;
     } else if (message.type === 'push' && message.samples) {
       this.fallbackRing?.push(message.samples);
       this.fallbackReportedDrained = false;
+      this.fallbackStreamEnded = false;
     } else if (message.type === 'config' && message.rebufferSamples) {
       this.fallbackRebufferSamples = Math.round(message.rebufferSamples);
     }
@@ -547,9 +582,19 @@ export class RealtimePlayback {
     }
   }
 
+  /** Signal reply.done: an empty buffer after draining is the normal end, not an underrun. */
+  markReplyDone(): void {
+    if (this.disposed) return;
+    this.postToPlayer({ type: 'end' });
+    if (this.audioDrained && this.pendingAudio.length === 0 && !this.pumping) {
+      this.resolveDrained();
+    }
+  }
+
   /** Resolves when the current reply's buffered audio has drained (or on timeout / no audio). */
   waitForDrained(timeoutMs = 2500): Promise<void> {
-    if (!this.replyHasAudio || (this.audioDrained && this.pendingAudio.length === 0)) {
+    const pendingWork = this.pendingAudio.length > 0 || this.pumping;
+    if (!pendingWork && (!this.replyHasAudio || this.audioDrained)) {
       return Promise.resolve();
     }
     return new Promise((resolve) => {
@@ -626,6 +671,8 @@ export class RealtimePlayback {
       this.pumping = false;
       if (!this.disposed && !this.ignoreIncoming && this.pendingAudio.length > 0) {
         void this.pumpPendingAudio();
+      } else if (this.pendingAudio.length === 0 && !this.replyHasAudio && this.audioDrained) {
+        this.resolveDrained();
       }
     }
   }
@@ -634,9 +681,13 @@ export class RealtimePlayback {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Slowly decay adaptive lead back toward the initial 550ms after 8s without underrun.
-    if (this.currentLeadMs > this.initialLeadMs && now - this.lastUnderrunAt > 8) {
+    // Decay adaptive lead by 50ms per second of stable playback (time-based, not per-frame).
+    if (
+      this.currentLeadMs > this.initialLeadMs &&
+      now - Math.max(this.lastUnderrunAt, this.lastLeadDecayAt) >= 1
+    ) {
       this.currentLeadMs = Math.max(this.initialLeadMs, this.currentLeadMs - 50);
+      this.lastLeadDecayAt = now;
       this.sendConfig();
     }
     if (!this.replyHasAudio) {
@@ -655,7 +706,9 @@ export class RealtimePlayback {
       }
     }
     if (this.muted) this.setGain(1);
-    this.postToPlayer({ type: 'push', samples });
+    const rate = this.outputSampleRate();
+    const outputSamples = rate === TARGET_SAMPLE_RATE ? samples : resampleLinear(samples, TARGET_SAMPLE_RATE, rate);
+    this.postToPlayer({ type: 'push', samples: outputSamples });
     this.pushedAudioFrames += 1;
     this.audioDrained = false;
     this.startLoop();
@@ -681,19 +734,19 @@ export class RealtimePlayback {
     }
     if (this.fallbackRing.size <= 0) {
       out.fill(0);
-      if (this.fallbackUnderrunAt <= 0) {
+      if (!this.fallbackStreamEnded && this.fallbackUnderrunAt <= 0) {
         this.fallbackUnderrunAt = now;
         this.fallbackBuffering = true;
         this.handlePlayerMessage({ type: 'underrun', at: now });
       }
       return;
     }
-    const fadeStep = 1 / Math.max(1, Math.round(TARGET_SAMPLE_RATE * 0.008));
+    const fadeStep = 1 / Math.max(1, Math.round(this.outputSampleRate() * 0.008));
     let wrote = 0;
     for (let i = 0; i < out.length; i += 1) {
       if (this.fallbackRing.size <= 0) {
         for (let j = i; j < out.length; j += 1) out[j] = 0;
-        if (this.fallbackUnderrunAt <= 0) {
+        if (!this.fallbackStreamEnded && this.fallbackUnderrunAt <= 0) {
           this.fallbackUnderrunAt = now;
           this.fallbackBuffering = true;
           this.handlePlayerMessage({ type: 'underrun', at: now });
@@ -927,6 +980,15 @@ export class RealtimePlayback {
         /* ignore */
       }
       this.fallbackProcessor = null;
+    }
+    if (this.fallbackSilentSource) {
+      try {
+        this.fallbackSilentSource.stop();
+        this.fallbackSilentSource.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.fallbackSilentSource = null;
     }
     this.clearVideoQueue();
     this.stopLoop();

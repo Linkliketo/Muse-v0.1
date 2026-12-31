@@ -285,6 +285,34 @@ INIT_SCRIPT = """(() => {
       };
     }
   } catch (e) {}
+  try {
+    const md = navigator.mediaDevices;
+    const origGum = md && md.getUserMedia ? md.getUserMedia.bind(md) : null;
+    if (md) {
+      md.getUserMedia = async (constraints) => {
+        if (!window.__rtUseSyntheticMic) {
+          if (origGum) return origGum(constraints);
+          throw new Error('getUserMedia unavailable');
+        }
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx({ sampleRate: 16000 });
+        const osc = ctx.createOscillator();
+        osc.frequency.value = 220;
+        const gain = ctx.createGain();
+        gain.gain.value = window.__rtMicAmplitude || 0;
+        const dest = ctx.createMediaStreamDestination();
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start();
+        try { await ctx.resume(); } catch (e) {}
+        window.__rtSyntheticMic = { ctx, gain };
+        return dest.stream;
+      };
+      window.__rtSetMicAmplitude = (amp) => {
+        if (window.__rtSyntheticMic) window.__rtSyntheticMic.gain.gain.value = amp;
+      };
+    }
+  } catch (e) {}
 })();"""
 
 
@@ -334,7 +362,7 @@ def install_rest_routes(context, session_mode: str = "ok") -> None:
     context.route("**/api/v1/**", handler)
 
 
-def make_context(browser, *, mobile: bool = False, session_mode: str = "ok", ws_close: bool = False):
+def make_context(browser, *, mobile: bool = False, session_mode: str = "ok", ws_close: bool = False, synthetic_mic: bool = False):
     viewport = {"width": 390, "height": 844} if mobile else {"width": 1280, "height": 900}
     context = browser.new_context(
         viewport=viewport,
@@ -344,7 +372,8 @@ def make_context(browser, *, mobile: bool = False, session_mode: str = "ok", ws_
         permissions=["microphone"],
     )
     context.add_init_script(
-        "localStorage.setItem('sentiluna.auth.v1', JSON.stringify({accessToken:'test-token', refreshToken:'test-refresh', user:"
+        "window.__rtUseSyntheticMic = " + ("true" if synthetic_mic else "false") + ";"
+        + "localStorage.setItem('sentiluna.auth.v1', JSON.stringify({accessToken:'test-token', refreshToken:'test-refresh', user:"
         + json.dumps(USER)
         + "})); localStorage.setItem('sentiluna.locale', 'zh-CN');"
         + INIT_SCRIPT
@@ -615,8 +644,14 @@ def run_bursty_flow(browser) -> None:
 
 
 def run_half_duplex_flow(browser) -> None:
-    """Half-duplex gate: while reply is thinking/speaking no 0x01 is sent; reply.done resumes after drain guard."""
-    context, server = make_context(browser)
+    """P1 regression: idle silence before speaking never gates; gate closes only after speech+silence or reply.start.
+
+    Uses a synthetic controllable mic stream (amplitude 0 = silence, >0 = speech tone) to cover:
+    a) listening with 1.3s silence -> speak still sends 0x01;
+    b) speech + >=1s silence gates uplink -> reply.start keeps gate -> reply.done + drain guard resumes;
+       after resume another 1.3s idle silence does NOT gate; subsequent speech still uplink normally.
+    """
+    context, server = make_context(browser, synthetic_mic=True)
     page = context.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
@@ -626,30 +661,68 @@ def run_half_duplex_flow(browser) -> None:
     page.wait_for_selector("text=已就绪", timeout=10000)
     page.wait_for_timeout(150)
     page.locator('button[aria-label="开始说话"]').first.click()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 6
     while len(server.mic_frames) < 3 and time.monotonic() < deadline:
         page.wait_for_timeout(80)
-    check(len(server.mic_frames) >= 3, "mic uplink active before reply")
+    check(len(server.mic_frames) >= 3, "synthetic silent mic still produces 0x01 frames")
+
+    # Scenario (a): initial 1.3s of pure silence must NOT enter generating/gate the uplink.
+    page.wait_for_timeout(1300)
+    text_idle = page.locator("main").inner_text()
+    check("生成中…" not in text_idle, "idle silence before speaking must not enter generating state")
+    count_idle_a = len(server.mic_frames)
+    page.wait_for_timeout(260)
+    check(len(server.mic_frames) > count_idle_a, "idle silence before speaking must keep sending 0x01")
+    # Speak after idle silence: uplink continues normally.
+    page.evaluate("window.__rtSetMicAmplitude(0.28)")
+    page.wait_for_timeout(350)
+    count_spoke = len(server.mic_frames)
+    page.wait_for_timeout(260)
+    check(len(server.mic_frames) > count_spoke, "speech after initial idle silence must keep uplink active")
+
+    # Speech has been seen; silence >=1000ms now closes the half-duplex gate and enters generating state.
+    page.evaluate("window.__rtSetMicAmplitude(0)")
+    page.wait_for_timeout(1180)
+    check("生成中…" in page.locator("main").inner_text(), "speech followed by silence enters generating state")
+    page.wait_for_timeout(320)
+    gated_count = len(server.mic_frames)
+    page.wait_for_timeout(420)
+    check(len(server.mic_frames) == gated_count, f"uplink must stop after speech+silence gate: {gated_count} -> {len(server.mic_frames)}")
+    # reply.start keeps the gate closed through thinking/speaking.
     server.send_reply_start()
-    page.wait_for_timeout(220)
-    mic_at_reply_start = len(server.mic_frames)
-    page.wait_for_timeout(550)
-    check(len(server.mic_frames) == mic_at_reply_start, f"half-duplex gate must stop 0x01 during thinking/speaking: {mic_at_reply_start} -> {len(server.mic_frames)}")
+    page.wait_for_timeout(260)
+    reply_count = len(server.mic_frames)
+    page.wait_for_timeout(450)
+    check(len(server.mic_frames) == reply_count, f"0x01 must stay gated during reply: {reply_count} -> {len(server.mic_frames)}")
+    # reply.done drains + 350ms guard -> uplink resumes.
     server.send_reply_done(0)
     page.wait_for_timeout(180)
-    mic_done_early = len(server.mic_frames)
+    early = len(server.mic_frames)
     deadline = time.monotonic() + 3.0
-    while len(server.mic_frames) <= mic_done_early and time.monotonic() < deadline:
+    while len(server.mic_frames) <= early and time.monotonic() < deadline:
         page.wait_for_timeout(80)
-    check(len(server.mic_frames) > mic_done_early, f"uplink must resume after reply.done drain guard: {mic_done_early} -> {len(server.mic_frames)}")
+    check(len(server.mic_frames) > early, f"uplink must resume after reply.done drain guard: {early} -> {len(server.mic_frames)}")
+
+    # Scenario (b): after resume, 1.3s idle silence must NOT gate; speech then still uplinks normally.
+    page.wait_for_timeout(1300)
+    resumed_idle_text = page.locator("main").inner_text()
+    check("生成中…" not in resumed_idle_text, "idle silence after reply.done resume must not enter generating state")
+    count_idle_b = len(server.mic_frames)
+    page.wait_for_timeout(260)
+    check(len(server.mic_frames) > count_idle_b, "idle silence after reply.done resume must keep sending 0x01")
+    page.evaluate("window.__rtSetMicAmplitude(0.28)")
+    page.wait_for_timeout(350)
+    count_spoke_b = len(server.mic_frames)
+    page.wait_for_timeout(260)
+    check(len(server.mic_frames) > count_spoke_b, "speech after reply.done idle silence must keep uplink active")
+
     stop_btn = page.locator('button[aria-label="结束并发送"]')
     if stop_btn.count():
         stop_btn.first.click()
     page.wait_for_timeout(200)
     check(not errors, f"half-duplex page errors: {errors}")
     context.close()
-    print("  realtime half-duplex uplink gate PASS; 0x01 paused during reply and resumed after reply.done", flush=True)
-
+    print("  realtime half-duplex P1 flow PASS; idle silence never gates, speech+silence/reply.start gate, done resumes, post-resume idle+speech works", flush=True)
 
 def main() -> None:
     with sync_playwright() as p:

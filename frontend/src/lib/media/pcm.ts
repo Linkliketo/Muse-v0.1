@@ -1,5 +1,22 @@
 export const TARGET_SAMPLE_RATE = 16000;
 
+/** Linear resampler between arbitrary sample rates (used for non-16k AudioContext fallback). */
+export function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array {
+  if (fromRate === toRate || input.length === 0) return input;
+  const ratio = fromRate / toRate;
+  const outputLength = Math.max(1, Math.round(input.length / ratio));
+  const output = new Float32Array(outputLength);
+  for (let i = 0; i < outputLength; i += 1) {
+    const position = i * ratio;
+    const index = Math.floor(position);
+    const fraction = position - index;
+    const a = input[index] ?? 0;
+    const b = input[index + 1] ?? a;
+    output[i] = a + (b - a) * fraction;
+  }
+  return output;
+}
+
 /** Convert arbitrary-rate mono float samples to 16 kHz via linear interpolation. */
 export function resampleTo16k(input: Float32Array, inputRate: number): Float32Array {
   if (inputRate === TARGET_SAMPLE_RATE || input.length === 0) return input;
