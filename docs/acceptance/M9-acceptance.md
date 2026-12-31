@@ -35,3 +35,8 @@
 ## 遗留（P2，不阻塞）
 
 - 前端部署后线上浏览器复测；短语音 <160ms 前端提示阈值与模型对齐；模型早期错误路径 cooldown；报告 session/reply id 脱敏；隧道 keepalive/健康暴露。
+
+## 追加：前端 P2 修复（f8d27a1）
+
+- 短语音/点击噪声最小连续语音 160ms 才置 `clientSpeechSeenRef`（<160ms blip 不关门不进入生成中，与模型 MIN_SPEECH_MS 对齐）；m3 smoke 增加短 blip 回归断言；`waitForDrained` 定时器清理。
+- 线上已部署 `assets/index-HgEO0MF3.js` + `index-CeDIjVkv.css`（commit f8d27a1 构建产物）；tsc 0、Vitest 65、build、m3 smoke 全通过。
