@@ -25,6 +25,7 @@ import statistics
 import struct
 import sys
 import time
+import wave
 from typing import Any
 
 import httpx
@@ -71,12 +72,43 @@ def _jpeg_dims(data: bytes) -> tuple[int, int] | None:
     return None
 
 
-async def _send_turn(ws, start_ts: int) -> int:
+def _load_speech_frames(path: str) -> list[bytes]:
+    with wave.open(path, "rb") as w:
+        ch, sw, sr, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+        raw = w.readframes(n)
+    if sw != 2:
+        raise ValueError("M8_SPEECH_WAV must be 16-bit PCM")
+    samples = list(struct.unpack("<" + "h" * (len(raw) // 2), raw))
+    if ch > 1:
+        samples = [sum(samples[i : i + ch]) // ch for i in range(0, len(samples), ch)]
+    if sr != 16000:
+        out_len = max(1, int(len(samples) * 16000 / sr))
+        res: list[int] = []
+        for i in range(out_len):
+            pos = i * (len(samples) - 1) / max(1, out_len - 1)
+            lo = int(pos)
+            hi = min(lo + 1, len(samples) - 1)
+            frac = pos - lo
+            res.append(int(samples[lo] * (1 - frac) + samples[hi] * frac))
+        samples = res
+    pcm = struct.pack("<" + "h" * len(samples), *samples)
+    if len(pcm) % 640:
+        pcm += b"\x00" * (640 - len(pcm) % 640)
+    return [pcm[i : i + 640] for i in range(0, len(pcm), 640)]
+
+
+async def _send_turn(ws, start_ts: int, speech_frames: list[bytes] | None = None) -> int:
     ts = start_ts
-    for i in range(TURN_AUDIO_FRAMES):
-        await ws.send(HDR.pack(0x01, ts) + _pcm_tone_frame(i))
-        ts += 20
-        await asyncio.sleep(0.02)
+    if speech_frames:
+        for payload in speech_frames:
+            await ws.send(HDR.pack(0x01, ts) + payload)
+            ts += 20
+            await asyncio.sleep(0.02)
+    else:
+        for i in range(TURN_AUDIO_FRAMES):
+            await ws.send(HDR.pack(0x01, ts) + _pcm_tone_frame(i))
+            ts += 20
+            await asyncio.sleep(0.02)
     for _ in range(TURN_SILENCE_FRAMES):
         await ws.send(HDR.pack(0x01, ts) + bytes(640))
         ts += 20
@@ -296,6 +328,8 @@ async def main() -> int:
     persona_id = os.environ.get("M8_PERSONA_ID", "")
     model_id = os.environ.get("M8_MODEL_ID", MODEL_ID_DEFAULT)
     skip_interrupt = os.environ.get("M8_SKIP_INTERRUPT", "") == "1"
+    speech_wav = os.environ.get("M8_SPEECH_WAV", "").strip()
+    speech_frames = _load_speech_frames(speech_wav) if speech_wav else None
     if not ((email and password) or os.environ.get("M8_ACCESS_TOKEN", "").strip()) or not persona_id:
         print("M8_USER_EMAIL, M8_USER_PASSWORD, M8_PERSONA_ID are required", file=sys.stderr)
         return 2
@@ -373,7 +407,7 @@ async def main() -> int:
         }
 
         t0 = time.perf_counter()
-        next_ts = await _send_turn(ws, 0)
+        next_ts = await _send_turn(ws, 0, speech_frames)
         summary["send_turn_s"] = round(time.perf_counter() - t0, 3)
         normal = await _collect_normal(ws, t0, time.perf_counter() - t0)
         summary["turn1"] = normal
@@ -406,7 +440,7 @@ async def main() -> int:
 
             if not skip_interrupt:
                 t0 = time.perf_counter()
-                await _send_turn(ws, next_ts)
+                await _send_turn(ws, next_ts, speech_frames)
                 summary["send_turn2_s"] = round(time.perf_counter() - t0, 3)
                 interrupt = await _collect_interrupt(ws, t0)
                 summary["turn2"] = interrupt

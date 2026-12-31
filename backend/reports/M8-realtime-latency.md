@@ -175,3 +175,20 @@ Muse-model 已将 node-3 bridge 升级为流式下发（`create` 命中缓存约
 - **打断**：直连 55.7–93.0ms；公网 617.6ms（Cloudflare RTT 主导，仍 ≤1s），之后 0 帧、无 done、不扣 usage。
 - 复测脚本修复（仅脚本）：`_collect_interrupt` 等待 `reply.interrupted` 二次确认、`jpeg_dims` 断言归一为 list、切片暂停按真实帧到达间隔记录；修正后 server 直连 2 次 + 公网 1 次全部 PASS。
 - 后端侧未发现需修复的问题（无额外等待、无丢帧、无清理阻塞）；本轮补充脚本修复与报告提交。
+
+---
+
+## 6. M8-01 P1 修复（5e4361c）后复测
+
+`m8_realtime_e2e.py` 已加入音频内容/顺序回归断言（非静音 RMS、`0x02` 逐帧 +20ms 时间戳、`audio_duration_ms == audio_frames*20`、文本 `is_final`）。以下 3 次均 **PASS**：
+
+| 场景 | create | `start→ready` | `reply.start` after send | 首帧 after reply.start | 总时长 after reply.start | 帧数 audio/video | 音频校验 | 打断 | 清理 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 服务器直连（短回复） | 0.336s | 0.107s | **0.000s** | 4.722s | 6.641s（音频 1.92s） | 96 / 48 | RMS 2610.2；step ok；duration match | 34.6ms，0 后续帧/无 done | close 0.0s；DB `closed` 已落库 |
+| 公网 wss（短回复） | 0.832s | 0.516s | 0.263s | 1.471s | 5.480s（音频 3.84s） | 192 / 96 | RMS 2258.6；step ok；duration match；帧 512×512 异常 0 | 739.6ms，0 后续帧/无 done | close 0.417s；DB `closed` 已落库 |
+| **服务器直连长回复（≥10 TTS 分片回归）** | 0.324s | 0.126s | **0.000s** | **0.776s** | 66.051s（音频 65.28s） | **3264 / 1632** | **RMS 2481.9；step ok（3264 帧每帧 +20ms）；duration match；text_deltas=24 final**；JPEG 512×512 异常 0 | 36.1ms，0 后续帧/无 done | close 0.0s；DB `closed` 已落库 |
+
+- 长回复覆盖 24 个文本分片、34 个到达切片（streaming slice + 公网/隧道突发），音频连续、时长/帧数/内容能量一致，可覆盖 M8-01 P1-1（WAV 字典序错乱）类回归；`reply.start` 在 VAD 触发时立即返回（短/长回复 `reply_start_after_send=0.000s`），此前 2.8–4.0s 波动已消除。
+- 打断：直连 34.6–36.1ms、公网 739.6ms（Cloudflare RTT 主导，≤1s），之后 0 帧、无 done，usage 不变；长回复应结算 1 轮 / +66 秒（`video_seconds_used` 实测 67→133）。
+- 清理：所有复测会话（`effefbbd…` 公网 / `098a3a9a…` / `7b557fdd…` 直连）在 DB 中均为 `status=closed` 且有 `closed_at`；客户端关闭耗时 0.0–0.417s，未等待后台清理。
+- 备注：长回复后 `front-demo` 当日 `video_seconds_used=133`（免费额度 120s），后续复测需注意配额重置或换账号；公网帧到达仍呈 21 簇（短回复，p95 106ms / max 375ms），前端需保持播放缓冲。
