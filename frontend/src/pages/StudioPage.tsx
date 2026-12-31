@@ -150,6 +150,11 @@ export function StudioPage() {
   const realtimeThinkingRef = useRef(false);
   const replyMediaStartedRef = useRef(false);
   const replyWaitTimerRef = useRef<number | null>(null);
+  // Half-duplex uplink gate: stop sending 0x01 from silence/reply.start until reply.done/interrupted (+ tail guard).
+  const halfDuplexGatedRef = useRef(false);
+  const silenceMsRef = useRef(0);
+  const replyResumeTokenRef = useRef(0);
+  const replyResumeTimerRef = useRef<number | null>(null);
 
   const turnAudioPreviewUrl = useObjectUrl(turnFile);
   const selectedPersona = useMemo(() => personas.find((item) => item.id === personaId) ?? null, [personas, personaId]);
@@ -164,7 +169,17 @@ export function StudioPage() {
   const stopRealtimeMic = () => {
     realtimeMicRef.current?.stop();
     realtimeMicRef.current = null;
+    halfDuplexGatedRef.current = false;
+    silenceMsRef.current = 0;
     setRealtimeMicActive(false);
+  };
+
+  const clearReplyResume = () => {
+    replyResumeTokenRef.current += 1;
+    if (replyResumeTimerRef.current) {
+      window.clearTimeout(replyResumeTimerRef.current);
+      replyResumeTimerRef.current = null;
+    }
   };
 
   const clearRealtimeThinking = () => {
@@ -324,6 +339,13 @@ export function StudioPage() {
       }
       realtimeMicRef.current?.stop();
       realtimeMicRef.current = null;
+      if (replyResumeTimerRef.current) {
+        window.clearTimeout(replyResumeTimerRef.current);
+        replyResumeTimerRef.current = null;
+      }
+      replyResumeTokenRef.current += 1;
+      halfDuplexGatedRef.current = false;
+      silenceMsRef.current = 0;
       if (replyWaitTimerRef.current) window.clearTimeout(replyWaitTimerRef.current);
       replyWaitTimerRef.current = null;
       playbackRef.current?.dispose();
@@ -392,6 +414,9 @@ export function StudioPage() {
       }
       // Barge-in: silence local audio + clear video queue immediately (<=1s contract), then notify server.
       clearRealtimeThinking();
+      clearReplyResume();
+      halfDuplexGatedRef.current = true;
+      silenceMsRef.current = 0;
       replyMediaStartedRef.current = false;
       if (!USE_MOCK) playbackRef.current?.interrupt();
       wsRef.current?.interrupt('user_barge_in');
@@ -408,6 +433,9 @@ export function StudioPage() {
           realtimeReadyRef.current = true;
           replyMediaStartedRef.current = false;
           clearRealtimeThinking();
+          clearReplyResume();
+          halfDuplexGatedRef.current = false;
+          silenceMsRef.current = 0;
           setRealtimeUnavailable(false);
           const waiter = readyWaiterRef.current;
           if (waiter) {
@@ -428,6 +456,9 @@ export function StudioPage() {
           // reply.start may arrive ~10s before the first media frame: stay in the Generating wait state
           // until the first 0x02 audio / 0x03 JPEG frame arrives.
           replyMediaStartedRef.current = false;
+          clearReplyResume();
+          halfDuplexGatedRef.current = true;
+          silenceMsRef.current = 0;
           playbackRef.current?.startReply();
           setModelServiceFailed(false);
           setRealtimeUnavailable(false);
@@ -451,8 +482,11 @@ export function StudioPage() {
           break;
         case 'reply.interrupted':
           clearRealtimeThinking();
+          clearReplyResume();
           replyMediaStartedRef.current = false;
           playbackRef.current?.interrupt();
+          halfDuplexGatedRef.current = false;
+          silenceMsRef.current = 0;
           activeReplyIdRef.current = null;
           setMessages((current) =>
             current.map((item) =>
@@ -469,10 +503,38 @@ export function StudioPage() {
           setMessages((current) =>
             current.map((item) => (item.id === message.reply_id ? { ...item, streaming: false } : item)),
           );
-          setStatus(realtimeReadyRef.current ? (realtimeMicRef.current?.isActive ? 'listening' : 'ready') : 'idle');
+          // Keep the uplink gated until buffered playback drains, then wait a short echo guard before re-listening.
+          clearReplyResume();
+          halfDuplexGatedRef.current = true;
+          silenceMsRef.current = 0;
+          setStatus(realtimeReadyRef.current ? 'ready' : 'idle');
+          {
+            const token = replyResumeTokenRef.current;
+            const resumeUplink = () => {
+              if (replyResumeTokenRef.current !== token) return;
+              replyResumeTimerRef.current = null;
+              halfDuplexGatedRef.current = false;
+              silenceMsRef.current = 0;
+              if (realtimeReadyRef.current && realtimeMicRef.current?.isActive) {
+                setStatus('listening');
+              }
+            };
+            const playback = playbackRef.current;
+            if (playback) {
+              void playback.waitForDrained(2500).then(() => {
+                if (replyResumeTokenRef.current !== token) return;
+                replyResumeTimerRef.current = window.setTimeout(resumeUplink, 350);
+              });
+            } else {
+              replyResumeTimerRef.current = window.setTimeout(resumeUplink, 350);
+            }
+          }
           break;
         case 'error': {
           clearRealtimeThinking();
+          clearReplyResume();
+          halfDuplexGatedRef.current = false;
+          silenceMsRef.current = 0;
           replyMediaStartedRef.current = false;
           playbackRef.current?.interrupt();
           stopRealtimeMic();
@@ -515,6 +577,9 @@ export function StudioPage() {
     wsRef.current = null;
     realtimeReadyRef.current = false;
     replyMediaStartedRef.current = false;
+    clearReplyResume();
+    halfDuplexGatedRef.current = false;
+    silenceMsRef.current = 0;
     clearRealtimeThinking();
     failReadyWaiter(new ApiError(0, 'WS_CLOSED', 'realtime reset'));
     stopRealtimeMic();
@@ -779,6 +844,9 @@ export function StudioPage() {
     if (!USE_MOCK) {
       if (realtimeMicRef.current?.isActive) {
         stopRealtimeMic();
+        clearReplyResume();
+        halfDuplexGatedRef.current = false;
+        silenceMsRef.current = 0;
         if (realtimeReadyRef.current) {
           markRealtimeThinking();
         } else {
@@ -797,22 +865,35 @@ export function StudioPage() {
       if (activeReplyIdRef.current) {
         handleInterrupt(true);
       }
+      clearReplyResume();
+      halfDuplexGatedRef.current = false;
+      silenceMsRef.current = 0;
       const playback = getPlayback();
       playback.prime();
-      let silenceMs = 0;
+      // Half-duplex echo guard: make sure nothing is still playing before the microphone starts.
+      playback.silence();
       const capture =
         realtimeMicRef.current ??
         new RealtimeMicCapture({
           onFrame: (pcm, timestampMs) => {
             if (!realtimeReadyRef.current) return;
+            if (halfDuplexGatedRef.current) {
+              // Drop frames while thinking / AI speaking; clear VAD silence accumulation.
+              silenceMsRef.current = 0;
+              return;
+            }
             wsRef.current?.sendAudioPcm(pcm, timestampMs);
             // Client-side silence hint: after ~700ms silence start the "generating" wait state while the bridge works.
             if (pcmRms(pcm) > 0.02) {
-              silenceMs = 0;
+              silenceMsRef.current = 0;
             } else {
-              silenceMs += 20;
-              if (silenceMs >= 700 && !activeReplyIdRef.current && !realtimeThinkingRef.current) {
+              silenceMsRef.current += 20;
+              if (silenceMsRef.current >= 700 && !activeReplyIdRef.current && !realtimeThinkingRef.current) {
                 markRealtimeThinking();
+              }
+              // Let the bridge receive at least ~1s silence (VAD is 700ms), then close the uplink until reply.done.
+              if (silenceMsRef.current >= 1000 && !activeReplyIdRef.current) {
+                halfDuplexGatedRef.current = true;
               }
             }
           },

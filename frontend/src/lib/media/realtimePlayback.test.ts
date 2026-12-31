@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MediaClock, RealtimePlayback, VideoFrameQueue, isAudioFrameLate } from './realtimePlayback';
+import { MediaClock, PcmRingBuffer, RealtimePlayback, VideoFrameQueue, isAudioFrameLate } from './realtimePlayback';
 
 describe('Realtime media clock (audio master clock)', () => {
   it('aligns media timestamps to AudioContext time with a scheduling lead', () => {
@@ -95,40 +95,42 @@ describe('VideoFrameQueue (audio-clock aligned, stale frames dropped)', () => {
 });
 
 
-describe('RealtimePlayback barge-in gate (ignoreIncoming)', () => {
+describe('PcmRingBuffer (continuous PCM queue)', () => {
+  it('buffers, shifts, drops oldest on overflow and clears', () => {
+    const ring = new PcmRingBuffer(4);
+    expect(ring.push(new Float32Array([1, 2, 3]))).toBe(0);
+    expect(ring.size).toBe(3);
+    expect(ring.shift()).toBe(1);
+    expect(ring.push(new Float32Array([4, 5, 6]))).toBe(1);
+    expect(ring.size).toBe(4);
+    expect([ring.shift(), ring.shift(), ring.shift(), ring.shift()]).toEqual([3, 4, 5, 6]);
+    expect(ring.size).toBe(0);
+    ring.push(new Float32Array([9, 9]));
+    ring.clear();
+    expect(ring.size).toBe(0);
+  });
+});
+
+describe('RealtimePlayback continuous playback + barge-in gate', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  function makeHarness() {
-    const starts: number[] = [];
-    const stops: number[] = [];
+  function makeHarness(leadSeconds = 0.1) {
     const draws: unknown[] = [];
     let rafCallback: (() => void) | null = null;
-    const source = {
-      buffer: null as unknown,
-      onended: null as (() => void) | null,
+    const gain = { value: 1, cancelScheduledValues() {}, setValueAtTime() {} };
+    const processor = {
+      onaudioprocess: null as ((event: AudioProcessingEvent) => void) | null,
       connect() {},
       disconnect() {},
-      start(when: number) {
-        starts.push(when);
-      },
-      stop() {
-        stops.push(1);
-      },
-    };
-    const gain = {
-      value: 1,
-      cancelScheduledValues() {},
-      setValueAtTime() {},
     };
     const ctx = {
       state: 'running',
       currentTime: 1,
       destination: {},
       createGain: () => ({ gain, connect() {} }),
-      createBuffer: (_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) }),
-      createBufferSource: () => source,
+      createScriptProcessor: () => processor,
       resume: () => Promise.resolve(),
       close: () => Promise.resolve(),
     };
@@ -152,14 +154,20 @@ describe('RealtimePlayback barge-in gate (ignoreIncoming)', () => {
     const playback = new RealtimePlayback({
       getCanvas: () => canvas as unknown as HTMLCanvasElement,
       createAudioContext: () => ctx as unknown as AudioContext,
-      leadSeconds: 0.1,
+      leadSeconds,
     });
+    const runProcessor = (samples = 128) => {
+      const out = new Float32Array(samples);
+      const event = { outputBuffer: { getChannelData: () => out } } as unknown as AudioProcessingEvent;
+      processor.onaudioprocess?.(event);
+      return out;
+    };
     return {
       playback,
       ctx,
-      starts,
-      stops,
+      processor,
       draws,
+      runProcessor,
       runRaf: () => {
         const cb = rafCallback;
         rafCallback = null;
@@ -168,29 +176,59 @@ describe('RealtimePlayback barge-in gate (ignoreIncoming)', () => {
     };
   }
 
-  it('ignores late audio/video frames after interrupt until the next reply.start', async () => {
+  it('ignores late audio/video frames after interrupt until the next reply.start; then pushes/plays again', async () => {
     const h = makeHarness();
     h.playback.startReply();
     await h.playback.handleAudioFrame(new ArrayBuffer(640), 1000);
-    expect(h.starts).toHaveLength(1);
+    expect(h.playback.pushedAudioFrames).toBe(1);
 
     h.playback.interrupt();
-    expect(h.stops.length).toBeGreaterThanOrEqual(1);
-    const startsAfterInterrupt = h.starts.length;
+    const framesAfterInterrupt = h.playback.pushedAudioFrames;
     await h.playback.handleAudioFrame(new ArrayBuffer(640), 1000);
     await h.playback.handleVideoFrame(new ArrayBuffer(8), 1030);
     h.runRaf();
-    expect(h.starts).toHaveLength(startsAfterInterrupt);
+    expect(h.playback.pushedAudioFrames).toBe(framesAfterInterrupt);
     expect(h.draws).toHaveLength(0);
 
     // The next reply.start clears the gate and accepts media again.
     h.playback.startReply();
     await h.playback.handleAudioFrame(new ArrayBuffer(640), 2000);
-    expect(h.starts.length).toBe(startsAfterInterrupt + 1);
+    expect(h.playback.pushedAudioFrames).toBe(framesAfterInterrupt + 1);
     h.ctx.currentTime = 1.5;
     await h.playback.handleVideoFrame(new ArrayBuffer(8), 2030);
     h.runRaf();
     expect(h.draws.length).toBeGreaterThanOrEqual(1);
+    h.playback.dispose();
+  });
+
+  it('mixes continuous samples with fade-in, reports underrun and raises adaptive lead to 800ms', async () => {
+    const h = makeHarness(0.1);
+    const pcm = new ArrayBuffer(640);
+    const view = new Int16Array(pcm);
+    for (let i = 0; i < view.length; i += 1) view[i] = i % 2 === 0 ? 6000 : -6000;
+    h.playback.startReply();
+    await h.playback.handleAudioFrame(pcm, 1000);
+    expect(h.playback.currentLeadMs).toBe(100);
+    h.ctx.currentTime = 1.5;
+    const out1 = h.runProcessor(128);
+    expect(out1.some((value) => value !== 0)).toBe(true);
+    const out2 = h.runProcessor(128);
+    expect(out2.some((value) => value !== 0)).toBe(true);
+    // Drain the last 64 samples and report drained; next quantum underruns.
+    h.runProcessor(128);
+    h.runProcessor(128);
+    expect(h.playback.underrunCount).toBeGreaterThanOrEqual(1);
+    expect(h.playback.currentLeadMs).toBe(800);
+    h.playback.dispose();
+  });
+
+  it('drains waiters when interrupted/disposed', async () => {
+    const h = makeHarness(0.1);
+    h.playback.startReply();
+    await h.playback.handleAudioFrame(new ArrayBuffer(640), 1000);
+    const drained = h.playback.waitForDrained(5000);
+    h.playback.interrupt();
+    await expect(drained).resolves.toBeUndefined();
     h.playback.dispose();
   });
 });

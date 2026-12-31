@@ -205,6 +205,9 @@ class FakeRealtimeServer:
         ws.send(json.dumps({"type": "reply.text_delta", "reply_id": "r1", "delta": "你好，", "is_final": False}))
         ws.send(json.dumps({"type": "reply.text_delta", "reply_id": "r1", "delta": "我是 Sentiluna 实时数字人。", "is_final": True}))
 
+    def send_reply_done(self, audio_duration_ms: int = 0) -> None:
+        self._ws.send(json.dumps({"type": "reply.done", "reply_id": "r1", "audio_duration_ms": audio_duration_ms}))
+
     def send_cluster(self, start_tick: int, count: int, base_ms: int, jpeg: bytes) -> None:
         """Send paced-bridge-shaped frames for a tick range; base_ms mimics real bridge session-relative timestamps."""
         ws = self._ws
@@ -224,8 +227,28 @@ class FakeRealtimeServer:
 INIT_SCRIPT = """(() => {
   window.__rtAudioStarts = [];
   window.__rtAudioStops = 0;
+  window.__rtPlayerMessages = [];
   window.__audioClosed = 0;
   window.__tracksStopped = 0;
+  try {
+    const MP = window.MessagePort && window.MessagePort.prototype;
+    if (MP && MP.postMessage) {
+      const origPost = MP.postMessage;
+      MP.postMessage = function(msg, ...rest) {
+        try {
+          if (msg && typeof msg === 'object' && (msg.type === 'push' || msg.type === 'start' || msg.type === 'reset' || msg.type === 'config')) {
+            window.__rtPlayerMessages.push({
+              type: msg.type,
+              len: msg.samples ? msg.samples.length : 0,
+              startAt: typeof msg.startAt === 'number' ? msg.startAt : undefined,
+              rebufferSamples: typeof msg.rebufferSamples === 'number' ? msg.rebufferSamples : undefined,
+            });
+          }
+        } catch (e) {}
+        return origPost.call(this, msg, ...rest);
+      };
+    }
+  } catch (e) {}
   try {
     const proto = window.AudioBufferSourceNode && window.AudioBufferSourceNode.prototype;
     if (proto) {
@@ -438,23 +461,21 @@ def run_success_flow(browser, *, mobile: bool = False) -> None:
     check("生成中…" in waiting_after_start, "reply.start without media must stay in generating wait state")
     check("回复中" not in waiting_after_start, "must not report speaking before first audio/video frame")
     server.send_media()
-    page.wait_for_function("() => window.__rtAudioStarts && window.__rtAudioStarts.length >= 5", timeout=10000)
+    page.wait_for_function("() => (window.__rtPlayerMessages || []).filter(m => m.type === 'push').length >= 150", timeout=10000)
     wait_canvas_painted(page)
     page.wait_for_timeout(250)
     check(server.reply_sent and server.audio_frames_sent == 150 and server.video_frames_sent == 75, "fake server sent reply audio/video frames")
 
-    starts = page.evaluate("() => window.__rtAudioStarts")
-    check(len(starts) >= 5, f"expected scheduled Web Audio sources, got {len(starts)}")
-    for item in starts[:10]:
-        check(item["length"] == 320, f"audio buffer must be 320 samples (20ms@16k): {item}")
-        check(item["sampleRate"] == 16000, f"audio buffer sampleRate must be 16000: {item}")
-    # Audio is scheduled on the audio master clock by frame timestamps. A late frame (>35ms) is dropped
-    # and the next start is clamped to max(scheduled, now), so under main-thread jank recorded start
-    # spacing can exceed 20ms; verify monotonic audio-clock ordering and that most frames keep ~20ms.
-    diffs = [starts[i]["when"] - starts[i - 1]["when"] for i in range(1, min(len(starts), 12))]
-    tail = diffs[2:]
-    check(all(0.005 <= diff <= 0.050 for diff in tail), f"steady-state audio scheduling should follow 20ms timestamps, got {tail}")
-    check(sum(1 for diff in diffs if 0.012 <= diff <= 0.030) >= 4, f"most audio frames should keep ~20ms timestamp spacing, got {diffs}")
+    player_msgs = page.evaluate("() => window.__rtPlayerMessages")
+    pushes = [m for m in player_msgs if m["type"] == "push"]
+    check(len(pushes) >= 150, f"expected all 150 audio frames pushed to continuous player, got {len(pushes)}")
+    check(sum(m["len"] for m in pushes) == 150 * 320, f"continuous PCM queue must keep every sample: {sum(m['len'] for m in pushes)}")
+    check(any(m["type"] == "start" and isinstance(m.get("startAt"), (int, float)) for m in player_msgs), "player must receive start delay")
+    cfg_msgs = [m for m in player_msgs if m["type"] == "config"]
+    check(any(m.get("rebufferSamples") == int(round(0.55 * 16000)) for m in cfg_msgs), f"initial adaptive lead should be 550ms: {cfg_msgs[:3]}")
+    audio_starts = page.evaluate("() => window.__rtAudioStarts")
+    check(len(audio_starts) == 0, f"continuous player must not schedule per-frame AudioBufferSourceNode: {len(audio_starts)}")
+    check(page.evaluate("() => window.__rtAudioStops") == 0, "small frames must never hard-stop audio (no stopAllAudio)")
     text = page.locator("main").inner_text()
     check("你好，我是 Sentiluna 实时数字人。" in text, "reply.text_delta subtitle/messages rendered")
     check("AI 生成" in text, "AI label visible")
@@ -480,10 +501,9 @@ def run_success_flow(browser, *, mobile: bool = False) -> None:
     # Interrupt: sends session.interrupt, stops audio + clears canvas immediately (<1s).
     interrupt_btn = page.get_by_role("button", name="打断", exact=True)
     check(interrupt_btn.count() >= 1 and interrupt_btn.first.is_enabled(), "interrupt button enabled while speaking")
-    starts_before_interrupt = page.evaluate("() => window.__rtAudioStarts.length")
+    pushes_before_interrupt = page.evaluate("() => window.__rtPlayerMessages.filter(m => m.type === 'push').length")
     t0 = time.monotonic()
     interrupt_btn.first.click()
-    page.wait_for_function("() => window.__rtAudioStops > 0", timeout=1000)
     page.wait_for_timeout(60)
     wait_canvas_cleared(page, timeout=900)
     elapsed = time.monotonic() - t0
@@ -495,7 +515,9 @@ def run_success_flow(browser, *, mobile: bool = False) -> None:
     pixel_after = canvas_pixel(page)
     check(pixel_after[0] <= 20 and pixel_after[1] <= 25 and pixel_after[2] <= 35, f"canvas cleared after interrupt: {pixel_after}")
     page.wait_for_timeout(350)
-    check(page.evaluate("() => window.__rtAudioStarts.length") == starts_before_interrupt, "late audio after interrupt must not be scheduled")
+    pushes_after_interrupt = page.evaluate("() => window.__rtPlayerMessages.filter(m => m.type === 'push').length")
+    check(pushes_after_interrupt == pushes_before_interrupt, f"late audio after interrupt must not be pushed: {pushes_before_interrupt} -> {pushes_after_interrupt}")
+    check(page.evaluate("() => window.__rtPlayerMessages.some(m => m.type === 'reset')"), "interrupt must reset the continuous player buffer")
     pixel_after2 = canvas_pixel(page)
     check(pixel_after2[0] <= 20 and pixel_after2[1] <= 25 and pixel_after2[2] <= 35, f"late video after interrupt must not redraw canvas: {pixel_after2}")
     if not mobile:
@@ -576,12 +598,57 @@ def run_bursty_flow(browser) -> None:
     check(blue[2] > 150 and blue[0] < 140, f"lagged burst must draw the newest video frame (blue), got {blue}")
     page.wait_for_timeout(250)
     check(server.audio_frames_sent == 76 and server.video_frames_sent == 38, f"burst frames sent: {server.audio_frames_sent}/{server.video_frames_sent}")
+    page.wait_for_function("() => window.__rtPlayerMessages.filter(m => m.type === 'push').reduce((a, m) => a + m.len, 0) >= 76 * 320", timeout=5000)
+    p_msgs = page.evaluate("() => window.__rtPlayerMessages")
+    check(sum(m["len"] for m in p_msgs if m["type"] == "push") == 76 * 320, "bursty delivery must push every audio sample without drops")
+    start_index = next((i for i, m in enumerate(p_msgs) if m["type"] == "start"), -1)
+    check(start_index >= 0, "player start message present in bursty flow")
+    check(not any(m["type"] == "reset" for m in p_msgs[start_index:]), "bursty/lagged frames must not reset/hard-cut the audio player")
+    check(any(m["type"] == "config" and (m.get("rebufferSamples") or 0) >= 800 * 16 for m in p_msgs), "underrun must raise adaptive rebuffer lead to 800ms")
+    check(page.evaluate("() => window.__rtAudioStops") == 0, "bursty delivery must not hard-stop audio sources")
     shot(page, "m7-bursty-lag-latest-frame.jpg")
     page.get_by_role("button", name="打断", exact=True).first.click()
     page.wait_for_timeout(350)
     check(not errors, f"bursty flow page errors: {errors}")
     context.close()
     print("  realtime bursty/lagged flow PASS; audio re-anchored, latest stale video frame drawn", flush=True)
+
+
+def run_half_duplex_flow(browser) -> None:
+    """Half-duplex gate: while reply is thinking/speaking no 0x01 is sent; reply.done resumes after drain guard."""
+    context, server = make_context(browser)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.goto(f"{BASE}/studio/muse", wait_until="networkidle")
+    page.wait_for_timeout(700)
+    page.get_by_role("button", name="连接实时流").first.click()
+    page.wait_for_selector("text=已就绪", timeout=10000)
+    page.wait_for_timeout(150)
+    page.locator('button[aria-label="开始说话"]').first.click()
+    deadline = time.monotonic() + 5
+    while len(server.mic_frames) < 3 and time.monotonic() < deadline:
+        page.wait_for_timeout(80)
+    check(len(server.mic_frames) >= 3, "mic uplink active before reply")
+    server.send_reply_start()
+    page.wait_for_timeout(220)
+    mic_at_reply_start = len(server.mic_frames)
+    page.wait_for_timeout(550)
+    check(len(server.mic_frames) == mic_at_reply_start, f"half-duplex gate must stop 0x01 during thinking/speaking: {mic_at_reply_start} -> {len(server.mic_frames)}")
+    server.send_reply_done(0)
+    page.wait_for_timeout(180)
+    mic_done_early = len(server.mic_frames)
+    deadline = time.monotonic() + 3.0
+    while len(server.mic_frames) <= mic_done_early and time.monotonic() < deadline:
+        page.wait_for_timeout(80)
+    check(len(server.mic_frames) > mic_done_early, f"uplink must resume after reply.done drain guard: {mic_done_early} -> {len(server.mic_frames)}")
+    stop_btn = page.locator('button[aria-label="结束并发送"]')
+    if stop_btn.count():
+        stop_btn.first.click()
+    page.wait_for_timeout(200)
+    check(not errors, f"half-duplex page errors: {errors}")
+    context.close()
+    print("  realtime half-duplex uplink gate PASS; 0x01 paused during reply and resumed after reply.done", flush=True)
 
 
 def main() -> None:
@@ -597,6 +664,7 @@ def main() -> None:
         run_success_flow(browser, mobile=False)
         run_success_flow(browser, mobile=True)
         run_bursty_flow(browser)
+        run_half_duplex_flow(browser)
         run_failure_flow(browser, ws_close=False)
         run_failure_flow(browser, ws_close=True)
         browser.close()

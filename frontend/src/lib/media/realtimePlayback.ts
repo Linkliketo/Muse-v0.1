@@ -27,6 +27,12 @@ export class MediaClock {
     this.anchorCtxSeconds = ctxSeconds;
   }
 
+  /** Shift the context anchor when audio paused for an underrun/rebuffer gap, keeping video in sync. */
+  shiftCtx(seconds: number): void {
+    if (this.anchorMediaMs === null) return;
+    this.anchorCtxSeconds += seconds;
+  }
+
   /** Context time (seconds) at which a media timestamp should be presented. */
   ctxTimeFor(mediaTimeMs: number): number | null {
     if (this.anchorMediaMs === null) return null;
@@ -111,16 +117,187 @@ export function isAudioFrameLate(scheduledCtxSeconds: number, nowCtxSeconds: num
   return scheduledCtxSeconds < nowCtxSeconds - toleranceSeconds;
 }
 
+/** Simple float32 ring buffer (used by the ScriptProcessor fallback and unit tests). */
+export class PcmRingBuffer {
+  private readonly ring: Float32Array;
+  private readIndex = 0;
+  private writeIndex = 0;
+  private count = 0;
+
+  constructor(capacity: number) {
+    this.ring = new Float32Array(Math.max(1, Math.floor(capacity)));
+  }
+
+  get size(): number {
+    return this.count;
+  }
+
+  get capacity(): number {
+    return this.ring.length;
+  }
+
+  /** Push samples; returns how many oldest samples had to be dropped on overflow. */
+  push(samples: Float32Array): number {
+    let dropped = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      if (this.count >= this.ring.length) {
+        this.readIndex = (this.readIndex + 1) % this.ring.length;
+        this.count -= 1;
+        dropped += 1;
+      }
+      this.ring[this.writeIndex] = samples[i] ?? 0;
+      this.writeIndex = (this.writeIndex + 1) % this.ring.length;
+      this.count += 1;
+    }
+    return dropped;
+  }
+
+  shift(): number {
+    if (this.count <= 0) return 0;
+    const value = this.ring[this.readIndex];
+    this.readIndex = (this.readIndex + 1) % this.ring.length;
+    this.count -= 1;
+    return value;
+  }
+
+  clear(): void {
+    this.readIndex = 0;
+    this.writeIndex = 0;
+    this.count = 0;
+  }
+}
+
+const PLAYER_WORKLET_CODE = `
+class SentilunaPcmPlayer extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.capacity = Math.max(sampleRate * 12, sampleRate * 2);
+    this.ring = new Float32Array(this.capacity);
+    this.readIndex = 0;
+    this.writeIndex = 0;
+    this.size = 0;
+    this.startAt = Infinity;
+    this.rebufferSamples = Math.round(0.55 * sampleRate);
+    this.buffering = false;
+    this.underrunAt = 0;
+    this.fade = 0;
+    this.fadeStep = 1 / Math.max(1, Math.round(sampleRate * 0.008));
+    this.reportedDrained = true;
+    this.port.onmessage = (event) => {
+      const msg = event.data || {};
+      if (msg.type === 'push' && msg.samples) {
+        const samples = msg.samples;
+        for (let i = 0; i < samples.length; i++) {
+          if (this.size >= this.capacity) {
+            this.readIndex = (this.readIndex + 1) % this.capacity;
+            this.size--;
+          }
+          this.ring[this.writeIndex] = samples[i];
+          this.writeIndex = (this.writeIndex + 1) % this.capacity;
+          this.size++;
+        }
+        this.reportedDrained = false;
+      } else if (msg.type === 'reset') {
+        this.readIndex = 0;
+        this.writeIndex = 0;
+        this.size = 0;
+        this.startAt = Infinity;
+        this.buffering = false;
+        this.underrunAt = 0;
+        this.fade = 0;
+        this.reportedDrained = true;
+      } else if (msg.type === 'start') {
+        this.startAt = typeof msg.startAt === 'number' ? msg.startAt : Infinity;
+        this.buffering = false;
+        this.underrunAt = 0;
+        this.fade = 0;
+      } else if (msg.type === 'config') {
+        if (typeof msg.rebufferSamples === 'number' && msg.rebufferSamples > 0) {
+          this.rebufferSamples = Math.round(msg.rebufferSamples);
+        }
+      }
+    };
+  }
+
+  process(inputs, outputs) {
+    const out = outputs[0] && outputs[0][0];
+    if (!out) return true;
+    const t = currentTime;
+    if (t < this.startAt) {
+      out.fill(0);
+      return true;
+    }
+    if (this.buffering) {
+      if (this.size >= this.rebufferSamples) {
+        this.buffering = false;
+        const gapSeconds = this.underrunAt > 0 ? Math.max(0, t - this.underrunAt) : 0;
+        this.underrunAt = 0;
+        this.fade = 0;
+        this.port.postMessage({ type: 'resumed', gapSeconds });
+      } else {
+        out.fill(0);
+        return true;
+      }
+    }
+    if (this.size <= 0) {
+      out.fill(0);
+      if (this.underrunAt <= 0) {
+        this.underrunAt = t;
+        this.buffering = true;
+        this.port.postMessage({ type: 'underrun', at: t });
+      }
+      return true;
+    }
+    let wrote = 0;
+    for (let i = 0; i < out.length; i++) {
+      if (this.size <= 0) {
+        for (let j = i; j < out.length; j++) out[j] = 0;
+        if (this.underrunAt <= 0) {
+          this.underrunAt = t;
+          this.buffering = true;
+          this.port.postMessage({ type: 'underrun', at: t });
+        }
+        break;
+      }
+      let value = this.ring[this.readIndex];
+      this.readIndex = (this.readIndex + 1) % this.capacity;
+      this.size--;
+      if (this.fade < 1) {
+        this.fade = Math.min(1, this.fade + this.fadeStep);
+        value *= this.fade;
+      }
+      out[i] = value;
+      wrote++;
+    }
+    if (this.size <= 0 && wrote > 0 && !this.reportedDrained) {
+      this.reportedDrained = true;
+      this.port.postMessage({ type: 'drained' });
+    }
+    return true;
+  }
+}
+registerProcessor('sentiluna-pcm-player', SentilunaPcmPlayer);
+`;
+
 export interface RealtimePlaybackOptions {
   getCanvas: () => HTMLCanvasElement | null;
   onError?: (code: string, message: string) => void;
   /** Test seam; defaults to window.AudioContext / webkitAudioContext. */
   createAudioContext?: () => AudioContext;
+  /** Initial jitter buffer lead in seconds (default 0.55s; adaptive up to 0.8s on underrun). */
   leadSeconds?: number;
   maxStaleFrameMs?: number;
 }
 
 type FrameBitmap = ImageBitmap | HTMLImageElement;
+type PlayerMessage = {
+  type?: string;
+  samples?: Float32Array;
+  startAt?: number;
+  rebufferSamples?: number;
+  gapSeconds?: number;
+  at?: number;
+};
 
 function closeBitmap(frame: FrameBitmap): void {
   if (typeof ImageBitmap !== 'undefined' && frame instanceof ImageBitmap) {
@@ -134,39 +311,65 @@ function closeBitmap(frame: FrameBitmap): void {
 
 /**
  * Realtime reply playback:
- * - 0x02 PCM (16 kHz mono s16le) scheduled on Web Audio at server timestamps
- *   relative to the reply's audio master clock;
- * - 0x03 JPEG decoded with createImageBitmap and drawn to the stage canvas on
- *   the same audio clock, dropping stale frames;
- * - new reply.start / interrupt / dispose clears audio sources, queues and
- *   pending decodes immediately.
+ * - 0x02 PCM (16 kHz mono s16le) is appended into a continuous ring buffer played by an AudioWorklet
+ *   (ScriptProcessor fallback). Frames are never scheduled as separate 20ms sources and small network
+ *   jitter never stops currently playing audio; underruns fade in/out and trigger adaptive re-buffering
+ *   (initial lead 550ms, rising to 800ms on underrun, slowly decaying back when stable).
+ * - 0x03 JPEG is decoded with createImageBitmap and drawn on the same audio master clock, keeping the
+ *   newest due frame / latest stale frame so the stage never freezes on bursty public networks.
+ * - interrupt ignores in-flight frames until the next reply.start.
  */
 export class RealtimePlayback {
   private readonly options: RealtimePlaybackOptions;
-  private readonly leadSeconds: number;
+  private readonly initialLeadMs: number;
   private readonly maxStaleFrameMs: number;
-  private readonly audioLateToleranceSeconds = 0.035;
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private fallbackProcessor: ScriptProcessorNode | null = null;
+  private playerReady = false;
+  private playerPromise: Promise<boolean> | null = null;
+  private pumping = false;
+  private pendingAudio: Array<{ samples: Float32Array; timestampMs: number }> = [];
+  private fallbackRing: PcmRingBuffer | null = null;
+  private fallbackStartAt = Infinity;
+  private fallbackBuffering = false;
+  private fallbackUnderrunAt = 0;
+  private fallbackFade = 0;
+  private fallbackRebufferSamples = TARGET_SAMPLE_RATE * 0.55;
+  private fallbackReportedDrained = true;
+
   private readonly clock = new MediaClock();
   private readonly videoQueue = new VideoFrameQueue<FrameBitmap>();
-  private readonly activeSources = new Set<AudioBufferSourceNode>();
   private rafId: number | null = null;
   private disposed = false;
   private generation = 0;
   private muted = false;
   /** After local barge-in, ignore in-flight audio/video frames until the next reply.start. */
   private ignoreIncoming = false;
+  private replyHasAudio = false;
+  private audioDrained = true;
+  private drainedWaiters: Array<() => void> = [];
   private lastDrawnTimestamp: number | null = null;
+  private lastUnderrunAt = -Infinity;
+
+  // Diagnostics (also covered by unit/Playwright tests).
+  currentLeadMs: number;
   lateAudioFrames = 0;
   reanchoredAudioFrames = 0;
   droppedVideoFrames = 0;
   drawnVideoFrames = 0;
+  pushedAudioFrames = 0;
+  underrunCount = 0;
+  totalUnderrunGapMs = 0;
+  maxBufferLagMs = 0;
 
   constructor(options: RealtimePlaybackOptions) {
     this.options = options;
-    // Jitter buffer: 350ms lead absorbs public-network bursts (p95 ~140ms, max ~420ms) without starving video/audio.
-    this.leadSeconds = options.leadSeconds ?? 0.35;
+    // Initial jitter buffer: 550ms absorbs public-network bursts (p95 ~140ms, max ~420ms).
+    this.initialLeadMs = Math.round((options.leadSeconds ?? 0.55) * 1000);
+    this.currentLeadMs = this.initialLeadMs;
+    this.fallbackRebufferSamples = Math.round(this.initialLeadMs * TARGET_SAMPLE_RATE / 1000);
     this.maxStaleFrameMs = options.maxStaleFrameMs ?? 120;
   }
 
@@ -178,6 +381,7 @@ export class RealtimePlayback {
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => undefined);
     }
+    void this.ensurePlayer(ctx);
   }
 
   private ensureContext(): AudioContext | null {
@@ -190,7 +394,7 @@ export class RealtimePlayback {
             window.AudioContext ??
             (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
           if (!AudioCtor) throw new Error('AudioContext unavailable');
-          return new AudioCtor({ latencyHint: 'interactive' });
+          return new AudioCtor({ sampleRate: TARGET_SAMPLE_RATE, latencyHint: 'interactive' });
         });
       const ctx = Ctor();
       const gain = ctx.createGain();
@@ -205,6 +409,165 @@ export class RealtimePlayback {
     }
   }
 
+  private ensurePlayer(ctx: AudioContext): Promise<boolean> {
+    if (this.playerReady) return Promise.resolve(true);
+    if (this.playerPromise) return this.playerPromise;
+    this.playerPromise = this.setupPlayer(ctx).then((ok) => {
+      if (!ok) this.playerPromise = null;
+      return ok;
+    });
+    return this.playerPromise;
+  }
+
+  private async setupPlayer(ctx: AudioContext): Promise<boolean> {
+    const WorkletCtor =
+      typeof AudioWorkletNode !== 'undefined'
+        ? AudioWorkletNode
+        : (globalThis as unknown as { AudioWorkletNode?: typeof AudioWorkletNode }).AudioWorkletNode;
+    if (ctx.audioWorklet && typeof WorkletCtor === 'function' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+      try {
+        const blob = new Blob([PLAYER_WORKLET_CODE], { type: 'application/javascript' });
+        const url = URL.createObjectURL(blob);
+        try {
+          await ctx.audioWorklet.addModule(url);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        if (this.disposed) return false;
+        const node = new WorkletCtor(ctx, 'sentiluna-pcm-player', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        node.port.onmessage = (event: MessageEvent) => this.handlePlayerMessage(event.data as PlayerMessage);
+        node.connect(this.gain as GainNode);
+        this.workletNode = node;
+        this.playerReady = true;
+        this.sendConfig();
+        return true;
+      } catch {
+        /* fall through to ScriptProcessor */
+      }
+    }
+    if (typeof (ctx as unknown as { createScriptProcessor?: AudioContext['createScriptProcessor'] }).createScriptProcessor === 'function') {
+      try {
+        const processor = ctx.createScriptProcessor(1024, 0, 1);
+        this.fallbackRing = new PcmRingBuffer(TARGET_SAMPLE_RATE * 12);
+        this.fallbackProcessor = processor;
+        processor.onaudioprocess = (event: AudioProcessingEvent) => {
+          if (this.disposed) return;
+          const out = event.outputBuffer.getChannelData(0);
+          this.renderFallback(out, this.ctx ? this.ctx.currentTime : 0);
+        };
+        processor.connect(this.gain as GainNode);
+        this.playerReady = true;
+        this.sendConfig();
+        return true;
+      } catch {
+        /* no audio player available */
+      }
+    }
+    return false;
+  }
+
+  private sendConfig(): void {
+    const rebufferSamples = Math.max(1, Math.round((this.currentLeadMs * TARGET_SAMPLE_RATE) / 1000));
+    this.fallbackRebufferSamples = rebufferSamples;
+    this.postToPlayer({ type: 'config', rebufferSamples });
+  }
+
+  private postToPlayer(message: PlayerMessage): void {
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.postMessage(message);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    if (!this.fallbackProcessor) return;
+    if (message.type === 'reset') {
+      this.fallbackRing?.clear();
+      this.fallbackStartAt = Infinity;
+      this.fallbackBuffering = false;
+      this.fallbackUnderrunAt = 0;
+      this.fallbackFade = 0;
+      this.fallbackReportedDrained = true;
+    } else if (message.type === 'start') {
+      this.fallbackStartAt = typeof message.startAt === 'number' ? message.startAt : Infinity;
+      this.fallbackBuffering = false;
+      this.fallbackUnderrunAt = 0;
+      this.fallbackFade = 0;
+    } else if (message.type === 'push' && message.samples) {
+      this.fallbackRing?.push(message.samples);
+      this.fallbackReportedDrained = false;
+    } else if (message.type === 'config' && message.rebufferSamples) {
+      this.fallbackRebufferSamples = Math.round(message.rebufferSamples);
+    }
+  }
+
+  private handlePlayerMessage(message: PlayerMessage): void {
+    switch (message.type) {
+      case 'underrun': {
+        this.underrunCount += 1;
+        this.lastUnderrunAt = this.ctx ? this.ctx.currentTime : 0;
+        if (this.currentLeadMs < 800) {
+          this.currentLeadMs = Math.max(this.currentLeadMs, 800);
+          this.sendConfig();
+        }
+        break;
+      }
+      case 'resumed': {
+        const gapSeconds = typeof message.gapSeconds === 'number' ? Math.max(0, message.gapSeconds) : 0;
+        if (gapSeconds > 0) {
+          this.totalUnderrunGapMs += gapSeconds * 1000;
+          this.clock.shiftCtx(gapSeconds);
+        }
+        break;
+      }
+      case 'drained': {
+        this.audioDrained = true;
+        this.resolveDrained();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private resolveDrained(): void {
+    const waiters = this.drainedWaiters;
+    this.drainedWaiters = [];
+    for (const resolve of waiters) {
+      try {
+        resolve();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  /** Resolves when the current reply's buffered audio has drained (or on timeout / no audio). */
+  waitForDrained(timeoutMs = 2500): Promise<void> {
+    if (!this.replyHasAudio || (this.audioDrained && this.pendingAudio.length === 0)) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      this.drainedWaiters.push(finish);
+      globalThis.setTimeout(() => {
+        const index = this.drainedWaiters.indexOf(finish);
+        if (index >= 0) this.drainedWaiters.splice(index, 1);
+        finish();
+      }, timeoutMs);
+    });
+  }
+
   private setGain(value: number): void {
     if (!this.ctx || !this.gain) return;
     const now = this.ctx.currentTime;
@@ -217,23 +580,6 @@ export class RealtimePlayback {
     this.muted = value === 0;
   }
 
-  private stopAllAudio(): void {
-    for (const source of this.activeSources) {
-      source.onended = null;
-      try {
-        source.stop();
-      } catch {
-        /* already stopped */
-      }
-      try {
-        source.disconnect();
-      } catch {
-        /* ignore */
-      }
-    }
-    this.activeSources.clear();
-  }
-
   private clearVideoQueue(): void {
     const dropped = this.videoQueue.clear();
     this.droppedVideoFrames += dropped.length;
@@ -242,54 +588,130 @@ export class RealtimePlayback {
 
   async handleAudioFrame(payload: ArrayBuffer, timestampMs: number): Promise<void> {
     if (this.disposed || this.ignoreIncoming) return;
-    const generation = this.generation;
     const samples = pcm16BytesToFloat32(payload);
     if (samples.length === 0) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     if (ctx.state === 'suspended') {
-      // Do not block the clock anchor on autoplay resume; video must keep rendering even while audio resumes.
+      // Do not block buffering/clock anchor on autoplay resume; video must keep rendering.
       void ctx.resume().catch(() => undefined);
     }
-    if (this.disposed || generation !== this.generation) return;
-    const now = ctx.currentTime;
-    if (!this.clock.isAnchored) {
-      this.clock.anchor(timestampMs, now + this.leadSeconds);
+    if (this.disposed || this.ignoreIncoming) return;
+    this.pendingAudio.push({ samples, timestampMs });
+    await this.pumpPendingAudio();
+  }
+
+  private async pumpPendingAudio(): Promise<void> {
+    if (this.pumping) return;
+    if (this.pendingAudio.length === 0) return;
+    this.pumping = true;
+    const generation = this.generation;
+    try {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const ready = await this.ensurePlayer(ctx);
+      if (!ready) {
+        this.pendingAudio = [];
+        return;
+      }
+      while (this.pendingAudio.length > 0) {
+        if (this.disposed || this.ignoreIncoming || generation !== this.generation) {
+          this.pendingAudio = [];
+          break;
+        }
+        const item = this.pendingAudio.shift();
+        if (item) this.enqueueAudio(item.samples, item.timestampMs);
+      }
+    } finally {
+      this.pumping = false;
+      if (!this.disposed && !this.ignoreIncoming && this.pendingAudio.length > 0) {
+        void this.pumpPendingAudio();
+      }
     }
-    let scheduled = this.clock.ctxTimeFor(timestampMs);
-    if (scheduled === null) return;
-    if (isAudioFrameLate(scheduled, now, this.audioLateToleranceSeconds)) {
-      // Bursty/lagged network delivery: re-anchor the master clock to this late frame and schedule it now
-      // instead of dropping audio (which would leave the clock ahead of arrivals and starve video).
-      this.lateAudioFrames += 1;
-      this.reanchoredAudioFrames += 1;
-      this.stopAllAudio();
-      const reanchorLead = 0.03;
-      this.clock.reanchor(timestampMs, now + reanchorLead);
-      scheduled = now + reanchorLead;
+  }
+
+  private enqueueAudio(samples: Float32Array, timestampMs: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Slowly decay adaptive lead back toward the initial 550ms after 8s without underrun.
+    if (this.currentLeadMs > this.initialLeadMs && now - this.lastUnderrunAt > 8) {
+      this.currentLeadMs = Math.max(this.initialLeadMs, this.currentLeadMs - 50);
+      this.sendConfig();
+    }
+    if (!this.replyHasAudio) {
+      this.replyHasAudio = true;
+      this.audioDrained = false;
+      const startAt = now + this.currentLeadMs / 1000;
+      this.clock.anchor(timestampMs, startAt);
+      this.postToPlayer({ type: 'start', startAt });
+    }
+    const scheduled = this.clock.ctxTimeFor(timestampMs);
+    if (scheduled !== null) {
+      const lagMs = (now - scheduled) * 1000;
+      if (lagMs > 0) {
+        if (lagMs > 35) this.lateAudioFrames += 1;
+        if (lagMs > this.maxBufferLagMs) this.maxBufferLagMs = lagMs;
+      }
     }
     if (this.muted) this.setGain(1);
-    const buffer = ctx.createBuffer(1, samples.length, TARGET_SAMPLE_RATE);
-    buffer.getChannelData(0).set(samples);
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(this.gain as GainNode);
-    const startAt = Math.max(scheduled, now);
-    try {
-      source.start(startAt);
-    } catch {
+    this.postToPlayer({ type: 'push', samples });
+    this.pushedAudioFrames += 1;
+    this.audioDrained = false;
+    this.startLoop();
+  }
+
+  private renderFallback(out: Float32Array, now: number): void {
+    if (!this.fallbackRing) return;
+    if (now < this.fallbackStartAt) {
+      out.fill(0);
       return;
     }
-    this.activeSources.add(source);
-    source.onended = () => {
-      this.activeSources.delete(source);
-      try {
-        source.disconnect();
-      } catch {
-        /* ignore */
+    if (this.fallbackBuffering) {
+      if (this.fallbackRing.size >= this.fallbackRebufferSamples) {
+        this.fallbackBuffering = false;
+        const gapSeconds = this.fallbackUnderrunAt > 0 ? Math.max(0, now - this.fallbackUnderrunAt) : 0;
+        this.fallbackUnderrunAt = 0;
+        this.fallbackFade = 0;
+        this.handlePlayerMessage({ type: 'resumed', gapSeconds });
+      } else {
+        out.fill(0);
+        return;
       }
-    };
-    this.startLoop();
+    }
+    if (this.fallbackRing.size <= 0) {
+      out.fill(0);
+      if (this.fallbackUnderrunAt <= 0) {
+        this.fallbackUnderrunAt = now;
+        this.fallbackBuffering = true;
+        this.handlePlayerMessage({ type: 'underrun', at: now });
+      }
+      return;
+    }
+    const fadeStep = 1 / Math.max(1, Math.round(TARGET_SAMPLE_RATE * 0.008));
+    let wrote = 0;
+    for (let i = 0; i < out.length; i += 1) {
+      if (this.fallbackRing.size <= 0) {
+        for (let j = i; j < out.length; j += 1) out[j] = 0;
+        if (this.fallbackUnderrunAt <= 0) {
+          this.fallbackUnderrunAt = now;
+          this.fallbackBuffering = true;
+          this.handlePlayerMessage({ type: 'underrun', at: now });
+        }
+        break;
+      }
+      let value = this.fallbackRing.shift();
+      if (this.fallbackFade < 1) {
+        this.fallbackFade = Math.min(1, this.fallbackFade + fadeStep);
+        value *= this.fallbackFade;
+      }
+      out[i] = value;
+      wrote += 1;
+    }
+    if (this.fallbackRing.size <= 0 && wrote > 0 && !this.fallbackReportedDrained) {
+      this.fallbackReportedDrained = true;
+      this.handlePlayerMessage({ type: 'drained' });
+    }
   }
 
   async handleVideoFrame(payload: ArrayBuffer, timestampMs: number): Promise<void> {
@@ -344,7 +766,7 @@ export class RealtimePlayback {
       this.rafId = null;
       if (this.disposed) return;
       this.drawDueFrame();
-      if (this.videoQueue.size > 0 || this.activeSources.size > 0) {
+      if (this.videoQueue.size > 0 || (this.replyHasAudio && !this.audioDrained)) {
         this.rafId = requestAnimationFrame(tick);
       }
     };
@@ -427,17 +849,35 @@ export class RealtimePlayback {
     }
   }
 
-  /** New reply.start: clear previous unplayed audio + video queues and reset the clock. */
+  /** Stop any buffered audio before opening the microphone for a new turn (half-duplex echo guard). */
+  silence(): void {
+    if (this.disposed) return;
+    this.generation += 1;
+    this.replyHasAudio = false;
+    this.audioDrained = true;
+    this.pendingAudio = [];
+    this.postToPlayer({ type: 'reset' });
+    this.clock.reset();
+    this.stopLoop();
+    this.setGain(0);
+    this.resolveDrained();
+  }
+
+  /** New reply.start: clear previous unplayed audio + video queues and reset the clock/gate. */
   startReply(): void {
     if (this.disposed) return;
     this.generation += 1;
     this.ignoreIncoming = false;
-    this.stopAllAudio();
+    this.replyHasAudio = false;
+    this.audioDrained = true;
+    this.pendingAudio = [];
+    this.postToPlayer({ type: 'reset' });
     this.clock.reset();
     this.clearVideoQueue();
     this.lastDrawnTimestamp = null;
     this.stopLoop();
     this.setGain(1);
+    this.resolveDrained();
   }
 
   /** Local barge-in / reply.interrupted: silence immediately, clear queues and blank the stage. */
@@ -445,23 +885,53 @@ export class RealtimePlayback {
     if (this.disposed) return;
     this.generation += 1;
     this.ignoreIncoming = true;
-    this.stopAllAudio();
+    this.replyHasAudio = false;
+    this.audioDrained = true;
+    this.pendingAudio = [];
+    this.postToPlayer({ type: 'reset' });
     this.clock.reset();
     this.clearVideoQueue();
     this.lastDrawnTimestamp = null;
     this.stopLoop();
     this.setGain(0);
     this.clearCanvas();
+    this.resolveDrained();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.generation += 1;
-    this.stopAllAudio();
+    this.replyHasAudio = false;
+    this.audioDrained = true;
+    this.pendingAudio = [];
+    try {
+      this.postToPlayer({ type: 'reset' });
+    } catch {
+      /* ignore */
+    }
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.workletNode = null;
+    }
+    if (this.fallbackProcessor) {
+      try {
+        this.fallbackProcessor.onaudioprocess = null;
+        this.fallbackProcessor.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.fallbackProcessor = null;
+    }
     this.clearVideoQueue();
     this.stopLoop();
     this.clearCanvas();
+    this.resolveDrained();
     if (this.ctx) {
       const ctx = this.ctx;
       this.ctx = null;
