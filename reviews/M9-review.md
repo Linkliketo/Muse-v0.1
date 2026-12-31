@@ -52,3 +52,11 @@
 ## 4. 结论
 
 **M9 最终结论：APPROVE（含 `457fcc5` 时间戳修复）。** M9-01 半双工门闸 P1 已闭环、连续环形缓冲与自适应 lead 通过单测/冒烟；M9-02 预缓冲/节拍与 VAD 冷却通过长回复及 VAD 实测；M9-03 后端保护与公网长回复连续性 e2e 通过。剩余均为 P2 级体验/健壮性优化与部署后线上复测，不阻塞 M9 验收。
+
+
+## 5. 最终公网复测确认（back §7.4，2026-12-31）
+
+- `457fcc5` 部署后公网长回复最终复测 **PASS**：80.64s 音频（4032 audio/2016 video），仅 1 次 `reply.start`，`audio_step min/max=20/20ms`、`anomalies=[]`、`audio_timestamp_step_ok=true`、duration==frames*20、RMS 2398.5、JPEG 全 512 异常 0、首帧 after reply.start=2.028s、总 83.012s、打断 874.2ms/0 后续帧无 done、usage 不扣。
+- 公网两轮对话 + cooldown PASS（20 帧 0.62s 回声无自动 reply.start、两轮各 1 次 reply.start、T2 done 后 1s 静默无额外事件）；服务器直连长回复 PASS（115.2s，5760a/2880v，p95 39.6ms/max 324.5ms，打断 57ms）。M9-03 后端侧验证完成。
+- 结论：**M9 全链路（模型时间戳/预缓冲/VAD、后端保护/清理、前端半双工/环形缓冲）真实公网证据闭环；M9 最终 APPROVE 确认。**
+- 残留 P2：报告 §7 会话/回复 ID 脱敏；公网到达簇 p95 74.4ms/max 837.3ms 仍属传输侧抖动，依赖前端环形缓冲/自适应 lead；部署后前端 `35ee11c`/`f8d27a1` 线上最终复测留档。

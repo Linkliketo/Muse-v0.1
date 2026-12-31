@@ -38,3 +38,9 @@
 - bench：`gpu_workers/tests/m8_stream_bench.py` 新增 `last_audio_ts`/`audio_ts_step_bad`，逐个 0x02 断言 `fts == last+20`，并把 `audio_ts_step_bad==0` 纳入 `ok`；`py_compile` 通过；`gpu_workers/tests` 独立复跑 **23 passed**。
 - 证据：报告 §6 记录 Muse-back 公网 80.64s 长回复复测 PASS（84 slices/2016 帧；`audio_step_min/max=20/20`、`anomalies=[]`、仅 1 次 `reply.start`、打断 874ms、0 后续帧；node-3 PID 25304 已部署 ready=200）与修复前 106.56s 轮 `late_resyncs=1` 导致跳变定位；与 M9-01 前端环形缓冲/自适应 lead 兼容。
 - P2（不阻塞）：报告 §6 含真实 session/reply 短 ID（`605b031a...`/`70b8adbb79e840fe`），建议与 M9-03 报告统一脱敏；建议后续 `m8_stream_bench` 同时统计 `video_ts_step_bad`（当前由 sender 结构保证）；长时间停顿追赶策略可在公网多轮采样观察突发幅度。
+
+## 5. 最终公网复测确认（`backend/reports/M9-realtime-continuity.md` §7.4，2026-12-31）
+
+- 457fcc5 部署后（node-3 PID 25304）公网长回复复测 PASS：80.64s 音频（4032 audio / 2016 video，仅 1 次 `reply.start`），`audio_timestamp_step_ok=true`、`audio_step min/max=20/20ms`、`anomalies=[]`、`duration_ms==frames*20`、RMS 2398.5、JPEG 全 512 异常 0，首帧 after reply.start=2.028s，总 83.012s，打断 874.2ms/0 后续帧无 done、usage 不扣。
+- 同报告 §7.2 公网两轮正常对话+cooldown PASS（20 帧 0.62s 回声期间无自动 `reply.start`、两轮各 1 次 reply.start、T2 done 后 1s 静默无额外事件、usage+2）；§7.1 服务器直连长回复 PASS（115.2s/5760a/2880v、40ms 分段/中断 57ms、p95 39.6ms/max 324.5ms）；M9-03 后端侧验证完成。
+- 结论：**时间戳连续性 P0 在真实公网长回复与两轮 cooldown 场景闭环确认；M9-02 APPROVE 维持。** P2：报告 §7 仍含完整 session UUID（如 `cba86deb-…`、`1f3a1998-…`）与 reply ID，建议后续统一脱敏（不阻塞）。
