@@ -52,3 +52,17 @@
 
 - **M9-01 REQUEST_CHANGES**：需修复 P1-1（纯静音 1s 误关门导致后续语音永久丢失），并补充上述 smoke 回归；P2 建议可同批或后续处理。
 - M9-02 模型侧已 APPROVE（`reviews/M9-02-model-review.md`）；M9 最终总结论待 M9-01 修复复审及 M9-03 后端连续性 e2e/线上复测后写入 `reviews/M9-review.md`。
+
+## 5. rev.2 复审（commit `35ee11c`，2026-12-31）
+
+- 结论：**APPROVE（P1 已关闭；P2 已处理；M9-01 通过）**
+- 独立复跑：`npx tsc --noEmit` 零报错；`npx vitest run` **15 files / 65 tests passed**；`npm run build` 通过；`m3_realtime_smoke.py`（含新增两场景）PASS 为报告数据。
+- **P1 已关闭**：`StudioPage.tsx` 新增 `clientSpeechSeenRef`，仅在 `pcmRms(pcm) > 0.02` 实际发送语音后置 true；纯静音空闲不累计 `silenceMsRef`、不进入「生成中…」、不关闭门闸；仅 speechSeen 后静音 ≥700ms 才 `markRealtimeThinking`，≥1000ms 关闭门闸并清 speechSeen/silence；`markRealtimeThinking` 35s 看门狗恢复门闸并清 speechSeen/silence；`reply.done` 等 `waitForDrained+350ms` 恢复时清 speechSeen；各事件/停麦/重置/卸载同步重置。`m3_realtime_smoke.py` 用可控合成麦克风验证：监听静音 1.3s 不关门且持续上行→说话正常→说话后静音关门/reply.start 保持→reply.done 排空+350ms 恢复→恢复后静音 1.3s 不关门且上行→再说话正常；P1 场景闭环。
+- **P2 已处理**：
+  - `ensureContext` 16k 构造失败回退默认采样率，`enqueueAudio` 用 `resampleLinear(16k→ctx.sampleRate)`，`sendConfig`/fallback ring/fade 按 `outputSampleRate()` 计算；
+  - 自适应 lead 改为 `now - max(lastUnderrunAt,lastLeadDecayAt) >= 1` 每 1s 最多降 50ms；
+  - Worklet/fallback 增加 `streamEnded`（`markReplyDone` 发 `end`），自然播空后不再虚报 underrun；
+  - `waitForDrained` 计入 `pendingAudio`/`pumping`，`pumpPendingAudio` 无音频时 resolve；
+  - ScriptProcessor 改 1 输入 + `ConstantSource` 静音源，`dispose` 清理 fallback/constant source。
+- 残留 P2（不阻塞）：若用户语音极短（<160ms，bridge `MIN_SPEECH_MS` 不触发）但前端已置 speechSeen，仍会静音 1s 后关门并显示生成中，直到 35s 看门狗恢复；建议前端累计语音 ≥160ms 才置 speechSeen 或与 bridge 阈值对齐；`waitForDrained` 超时 timer 未在 resolve 时清理（无功能影响）。
+- `reviews/M9-02-model-review.md`（APPROVE）、`reviews/M9-03-back-review.md`（APPROVE）；M9 最终结论见 `reviews/M9-review.md`。
