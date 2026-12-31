@@ -108,3 +108,54 @@ backend/.venv/Scripts/python.exe backend/scripts/m10_network_bench.py
 | 结论 | 服务器本机 SSH 隧道（18100↔18092）偶发引入最高 ~330ms 附加停顿（sender 仅 2 次 late ≤96.7ms） | sender **0 late / 0 underrun / 0 underrun_wait**，但接收 p50≈0ms 突发化、p95 237ms、p99 393ms、max 1137ms，**抖动几乎全部由公网/Cloudflare/隧道传输侧引入** |
 
 该对照进一步证实：bridge 发送墙钟与媒体时间戳节拍正常（p50/p95≈40.2/41.5ms，不丢帧、不跳 ts），后端转发无缓冲；公网路径把均匀 40ms tick 攒成突发再集中释放，是前端缓冲消耗（中位 248ms、p95 606ms、p99 942ms、max 1302ms）与用户卡顿/断续的主因。直连侧剩余的 427ms 最大停顿来自服务器↔node-3 的 18092 SSH 反向隧道，去隧道/内网直连可同时消除。
+
+## 6. 服务器→node-3 隧道抖动评估（M10-06）
+
+### 6.1 当前拓扑（三跳 SSH + 本地 Windows 单点）
+
+由 `.local/keep_tunnels.ps1` 与服务器 `ss` 核对：
+
+```
+浏览器 → Cloudflare → nginx → Aliyun 18100 (backend)
+  → Aliyun sshd 127.0.0.1:18092
+  → 反向 SSH（公网，ServerAliveInterval=15/Count=3）→ 本地 Windows 笔记本
+  → 本地 ssh -L 127.0.0.1:18092:127.0.0.1:18091 -J yy@172.25.8.151 lsc@192.168.2.93（ServerAliveInterval=20）
+  → 跳板机 172.25.8.151 → node-3 (192.168.2.93) bridge 127.0.0.1:18091
+```
+
+- 路径包含 **Aliyun→家庭宽带→本地笔记本→跳板机→node-3** 多次 SSH/TCP 转发；18091(ASR)/18092(bridge) 共用一条反向 SSH 连接（SSH channel 多路复用，存在队头阻塞可能）；本地 Windows 笔记本是单点（休眠/网络波动/进程调度都会注入抖动）。
+- `keep_tunnels.ps1` 每 8s 探测 18092 health，失败才重启隧道；`ServerAliveInterval=15` 仅用于保活，不降低转发路径抖动。
+
+### 6.2 分层实测（60 次 `GET /health/ready` 或本地 HTTP，ms）
+
+| 测量路径 | p50 | p95 | p99 | max | mean |
+| --- | --- | --- | --- | --- | --- |
+| 本地直连临时 HTTP 服务 `127.0.0.1:18999`（基准） | 6.9 | 23.5 | 25.7 | 25.7 | 9.1 |
+| 本地→node-3 现有 `-L` 前向隧道 `127.0.0.1:18092` | **62.0** | 72.7 | 74.5 | 74.5 | 62.6 |
+| 服务器→本地 反向 SSH 隧道（临时 `-R 18999`，`Compression=no`、`aes128-gcm`、`ServerAliveInterval=5`、`TCPKeepAlive=yes`） | **87.2** | 93.3 | **151.4** | 151.4 | 87.7 |
+| 服务器→node-3 端到端 `127.0.0.1:18092`（反向+前向两段叠加） | **93.5** | **120.1** | **156.2** | 156.2 | 95.6 |
+
+- 反向 SSH 隧道单独就引入约 **80ms 基础 RTT** 与最高 **151ms** 尾部（`Compression=no/aes128-gcm` 下仍如此，说明主要成本是公网 RTT/拓扑而非压缩或加密算法）；本地→node-3 前向隧道约 62ms。
+- 长回复 WS（§3.1）：bridge sender tick p50/p95/max = 40.2/41.5/**96.7ms**（2 次 late）→ 服务器直连接收 39.75/56.36/**426.97ms**；隧道使 p95 +14.9ms、max +330ms；叠加公网 Cloudflare 后达 p95 237ms / max 1137ms。
+- 结论：**SSH 隧道偶发 +330ms 主要由“反向 SSH 经家庭宽带+本地 Windows 笔记本+前向跳板 SSH”的多跳拓扑与 TCP 重传/调度造成**，不是压缩/加密开销；单纯改 SSH 参数（关压缩、换 cipher、autossh/ServerAlive 调小）只能改善断线自愈，**无法消除公网 RTT/多跳抖动**。
+
+### 6.3 更稳方案评估（按收益排序，需 infra/captain 授权实施）
+
+| 方案 | 做法 | 预期收益 | 代价/风险 |
+| --- | --- | --- | --- |
+| **A. 去掉本地笔记本中转（首选）** | 在 node-3（或跳板机侧）直接起反向隧道到 Aliyun：`ssh -R 127.0.0.1:18092:127.0.0.1:18091 -N -o Compression=no -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o TCPKeepAlive=yes <user>@<Aliyun>`；若 node-3 不能直连 Aliyun，则在 node-3 上用 `ProxyJump JumpHost` 建立到 Aliyun 的反向隧道（比“本地反向+本地前向”少一次公网家庭宽带与本地隧道进程） | 去掉 ~80ms 家庭宽带 RTT 跳与本地 Windows 单点；接收侧 tick p95 有望从 56ms 接近 sender 41.5ms，消除 +330ms 尾部中的本地跳 | 需 node-3→Aliyun 网络可达（直连或 ProxyJump）；ASR 18091 若仍在本地需保留独立隧道/迁移；需在 node-3 上配自启保活（NSSM/systemd/WinSW/autossh） |
+| **B. 专用单端口反向隧道/独立连接** | 反向隧道按 18091/18092 分两条独立 SSH 连接（避免共享 channel 队头阻塞）；托管在 node-3/Linux 稳定主机而非笔记本；用 autossh/systemd 或 WinSW 守护 `ExitOnForwardFailure=yes` | 降低通道复用队头阻塞与笔记本休眠/网络切换影响；保活更可靠 | 运维复杂度略增；仍不消除公网 RTT |
+| **C. WireGuard / Tailscale / frp（推荐中长期）** | Aliyun 与 node-3 建 WireGuard（UDP，内核态）或 Tailscale；backend 直连 node-3 内网 IP:18092；或 frp QUIC/yamux 反向代理 | 去掉 SSH 多路复用/转发开销与本地跳；UDP/低开销 VPN 抖动通常优于 SSH 隧道；内网直连后 tick 应接近 bridge sender | 需在 Aliyun 开 UDP 端口/装 WireGuard、配置密钥与安全组；需 infra 维护；frp 需额外进程 |
+| **D. 压缩/加密参数调整** | `Compression=no`、`aes128-gcm@openssh.com`、`ServerAliveInterval=5/Count=3`、`TCPKeepAlive=yes` | 几乎无收益（实测 `Compression=no+aes128-gcm` 仍 p50 87ms/p99 151ms）；仅建议作为基线配置，勿期望消除抖动 | 无风险，可作为 A/B 的配套 |
+| **E. 后端/桥接同机部署** | 将 backend 与 bridge 部署在同一 GPU 主机或同云 VPC（无 SSH 隧道） | 彻底消除 18092 隧道；直连 RTT <1ms | 需迁移后端/数据库访问与部署；当前架构改动大 |
+
+### 6.4 建议
+
+1. 先在 infra 层验证 node-3 能否直连 Aliyun（或经 ProxyJump）：可行则采用 **方案 A**（node-3 直接反向隧道到 Aliyun 18092，不经本地 Windows 笔记本）；保活改由 node-3 侧 autossh/systemd/WinSW 负责，并保留 18091 ASR 独立隧道。
+2. 中期采用 **方案 C (WireGuard/Tailscale)** 或同云部署；同时给 18092 单独连接避免与 ASR 共用 channel。
+3. 前端侧仍需保留 ≥550ms（现 0.55s 自适应至 0.8s）缓冲并观察 p95/p99；网络路径改善后可将 buffer 下调。
+
+### 6.5 说明
+
+- 临时隧道/端口已清理；未修改任何 infra 配置或 keep_tunnels 脚本（仅评估）。
+- 公网长回复两轮/cooldown 最终 e2e 待 front/model 本轮修复部署后执行，届时在 §7 补记接收端 p95/max、音频 offset max、打断与 usage。
