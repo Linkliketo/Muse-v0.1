@@ -177,13 +177,15 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
     this.writeIndex = 0;
     this.size = 0;
     this.startAt = Infinity;
-    this.rebufferSamples = Math.round(0.55 * sampleRate);
+    this.rebufferSamples = Math.round(0.9 * sampleRate);
     this.buffering = false;
     this.underrunAt = 0;
     this.fade = 0;
-    this.fadeStep = 1 / Math.max(1, Math.round(sampleRate * 0.008));
+    this.fadeSamples = Math.max(1, Math.round(sampleRate * 0.012));
+    this.fadeStep = 1 / this.fadeSamples;
     this.reportedDrained = true;
     this.streamEnded = false;
+    this.started = false;
     this.port.onmessage = (event) => {
       const msg = event.data || {};
       if (msg.type === 'push' && msg.samples) {
@@ -209,17 +211,23 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
         this.fade = 0;
         this.reportedDrained = true;
         this.streamEnded = false;
+        this.started = false;
       } else if (msg.type === 'start') {
         this.startAt = typeof msg.startAt === 'number' ? msg.startAt : Infinity;
         this.buffering = false;
         this.underrunAt = 0;
         this.fade = 0;
         this.streamEnded = false;
+        this.started = false;
       } else if (msg.type === 'end') {
         this.streamEnded = true;
       } else if (msg.type === 'config') {
         if (typeof msg.rebufferSamples === 'number' && msg.rebufferSamples > 0) {
           this.rebufferSamples = Math.round(msg.rebufferSamples);
+        }
+        if (typeof msg.fadeSamples === 'number' && msg.fadeSamples > 0) {
+          this.fadeSamples = Math.max(1, Math.round(msg.fadeSamples));
+          this.fadeStep = 1 / this.fadeSamples;
         }
       }
     };
@@ -229,9 +237,17 @@ class SentilunaPcmPlayer extends AudioWorkletProcessor {
     const out = outputs[0] && outputs[0][0];
     if (!out) return true;
     const t = currentTime;
-    if (t < this.startAt) {
-      out.fill(0);
-      return true;
+    if (!this.started) {
+      if (t >= this.startAt && this.size >= this.rebufferSamples) {
+        this.started = true;
+        this.buffering = false;
+        this.underrunAt = 0;
+        this.fade = 0;
+        this.port.postMessage({ type: 'started', at: t });
+      } else {
+        out.fill(0);
+        return true;
+      }
     }
     if (this.buffering) {
       if (this.size >= this.rebufferSamples) {
@@ -286,7 +302,7 @@ registerProcessor('sentiluna-pcm-player', SentilunaPcmPlayer);
 `;
 
 export interface RealtimePlaybackEvent {
-  type: 'start' | 'lead' | 'underrun' | 'resumed' | 'drained' | 'reset';
+  type: 'start' | 'started' | 'lead' | 'underrun' | 'resumed' | 'drained' | 'reset';
   at: number;
   value?: number;
 }
@@ -308,8 +324,18 @@ export interface RealtimePlaybackOptions {
   onError?: (code: string, message: string) => void;
   /** Test seam; defaults to window.AudioContext / webkitAudioContext. */
   createAudioContext?: () => AudioContext;
-  /** Initial jitter buffer lead in seconds (default 0.55s; adaptive up to 0.8s on underrun). */
+  /** Initial jitter buffer lead in seconds (default 0.9s). */
   leadSeconds?: number;
+  /** Maximum adaptive lead in seconds (default 1.4s). */
+  maxLeadSeconds?: number;
+  /** Lead increment per underrun in ms (default 150ms). */
+  leadStepMs?: number;
+  /** Lead decay step in ms (default 50ms). */
+  leadDecayStepMs?: number;
+  /** Stable interval in seconds before each decay step (default 2.5s). */
+  leadDecayIntervalSeconds?: number;
+  /** Fade-in duration in ms after start/underrun resume (default 12ms). */
+  fadeInMs?: number;
   maxStaleFrameMs?: number;
 }
 
@@ -321,6 +347,7 @@ type PlayerMessage = {
   rebufferSamples?: number;
   gapSeconds?: number;
   at?: number;
+  fadeSamples?: number;
 };
 
 function closeBitmap(frame: FrameBitmap): void {
@@ -346,6 +373,11 @@ function closeBitmap(frame: FrameBitmap): void {
 export class RealtimePlayback {
   private readonly options: RealtimePlaybackOptions;
   private readonly initialLeadMs: number;
+  private readonly maxLeadMs: number;
+  private readonly leadStepMs: number;
+  private readonly leadDecayStepMs: number;
+  private readonly leadDecayIntervalSeconds: number;
+  private readonly fadeInMs: number;
   private readonly maxStaleFrameMs: number;
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
@@ -358,9 +390,11 @@ export class RealtimePlayback {
   private fallbackRing: PcmRingBuffer | null = null;
   private fallbackStartAt = Infinity;
   private fallbackBuffering = false;
+  private fallbackStarted = false;
   private fallbackUnderrunAt = 0;
   private fallbackFade = 0;
-  private fallbackRebufferSamples = TARGET_SAMPLE_RATE * 0.55;
+  private fallbackRebufferSamples = TARGET_SAMPLE_RATE * 0.9;
+  private fallbackFadeSamples = Math.round(TARGET_SAMPLE_RATE * 0.012);
   private fallbackReportedDrained = true;
   private fallbackStreamEnded = false;
   private fallbackSilentSource: ConstantSourceNode | null = null;
@@ -379,6 +413,7 @@ export class RealtimePlayback {
   private lastDrawnTimestamp: number | null = null;
   private lastUnderrunAt = -Infinity;
   private lastLeadDecayAt = -Infinity;
+  private replyFirstTimestampMs: number | null = null;
 
   // Diagnostics (also covered by unit/Playwright tests).
   currentLeadMs: number;
@@ -394,10 +429,16 @@ export class RealtimePlayback {
 
   constructor(options: RealtimePlaybackOptions) {
     this.options = options;
-    // Initial jitter buffer: 550ms absorbs public-network bursts (p95 ~140ms, max ~420ms).
-    this.initialLeadMs = Math.round((options.leadSeconds ?? 0.55) * 1000);
+    // Initial jitter buffer: 900ms absorbs public long-reply bursts (benchmark max arrival offset ~1.3s).
+    this.initialLeadMs = Math.round((options.leadSeconds ?? 0.9) * 1000);
+    this.maxLeadMs = Math.max(this.initialLeadMs, Math.round((options.maxLeadSeconds ?? 1.4) * 1000));
+    this.leadStepMs = Math.max(0, options.leadStepMs ?? 150);
+    this.leadDecayStepMs = Math.max(1, options.leadDecayStepMs ?? 50);
+    this.leadDecayIntervalSeconds = Math.max(0.1, options.leadDecayIntervalSeconds ?? 2.5);
+    this.fadeInMs = Math.min(15, Math.max(8, options.fadeInMs ?? 12));
     this.currentLeadMs = this.initialLeadMs;
     this.fallbackRebufferSamples = Math.round(this.initialLeadMs * TARGET_SAMPLE_RATE / 1000);
+    this.fallbackFadeSamples = Math.max(1, Math.round(TARGET_SAMPLE_RATE * this.fadeInMs / 1000));
     this.maxStaleFrameMs = options.maxStaleFrameMs ?? 120;
   }
 
@@ -540,9 +581,12 @@ export class RealtimePlayback {
   }
 
   private sendConfig(): void {
-    const rebufferSamples = Math.max(1, Math.round((this.currentLeadMs * this.outputSampleRate()) / 1000));
+    const rate = this.outputSampleRate();
+    const rebufferSamples = Math.max(1, Math.round((this.currentLeadMs * rate) / 1000));
+    const fadeSamples = Math.max(1, Math.round((this.fadeInMs * rate) / 1000));
     this.fallbackRebufferSamples = rebufferSamples;
-    this.postToPlayer({ type: 'config', rebufferSamples });
+    this.fallbackFadeSamples = fadeSamples;
+    this.postToPlayer({ type: 'config', rebufferSamples, fadeSamples });
   }
 
   private postToPlayer(message: PlayerMessage): void {
@@ -559,6 +603,7 @@ export class RealtimePlayback {
       this.fallbackRing?.clear();
       this.fallbackStartAt = Infinity;
       this.fallbackBuffering = false;
+      this.fallbackStarted = false;
       this.fallbackUnderrunAt = 0;
       this.fallbackFade = 0;
       this.fallbackReportedDrained = true;
@@ -566,6 +611,7 @@ export class RealtimePlayback {
     } else if (message.type === 'start') {
       this.fallbackStartAt = typeof message.startAt === 'number' ? message.startAt : Infinity;
       this.fallbackBuffering = false;
+      this.fallbackStarted = false;
       this.fallbackUnderrunAt = 0;
       this.fallbackFade = 0;
       this.fallbackStreamEnded = false;
@@ -575,19 +621,28 @@ export class RealtimePlayback {
       this.fallbackRing?.push(message.samples);
       this.fallbackReportedDrained = false;
       this.fallbackStreamEnded = false;
-    } else if (message.type === 'config' && message.rebufferSamples) {
-      this.fallbackRebufferSamples = Math.round(message.rebufferSamples);
+    } else if (message.type === 'config') {
+      if (message.rebufferSamples) this.fallbackRebufferSamples = Math.round(message.rebufferSamples);
+      if (message.fadeSamples) this.fallbackFadeSamples = Math.max(1, Math.round(message.fadeSamples));
     }
   }
 
   private handlePlayerMessage(message: PlayerMessage): void {
     switch (message.type) {
+      case 'started': {
+        if (this.replyFirstTimestampMs !== null && typeof message.at === 'number') {
+          this.clock.reanchor(this.replyFirstTimestampMs, message.at);
+          this.recordEvent('started', this.clock.ctxTimeFor(this.replyFirstTimestampMs) ?? undefined);
+        }
+        break;
+      }
       case 'underrun': {
         this.underrunCount += 1;
         this.lastUnderrunAt = this.ctx ? this.ctx.currentTime : 0;
         this.recordEvent('underrun', this.currentLeadMs);
-        if (this.currentLeadMs < 800) {
-          this.currentLeadMs = Math.max(this.currentLeadMs, 800);
+        const nextLead = Math.min(this.maxLeadMs, this.currentLeadMs + this.leadStepMs);
+        if (nextLead > this.currentLeadMs) {
+          this.currentLeadMs = nextLead;
           this.recordEvent('lead', this.currentLeadMs);
           this.sendConfig();
         }
@@ -734,12 +789,12 @@ export class RealtimePlayback {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Decay adaptive lead by 50ms per second of stable playback (time-based, not per-frame).
+    // Slowly decay adaptive lead by 50ms every 2.5s of stable playback, never below the 900ms floor.
     if (
       this.currentLeadMs > this.initialLeadMs &&
-      now - Math.max(this.lastUnderrunAt, this.lastLeadDecayAt) >= 1
+      now - Math.max(this.lastUnderrunAt, this.lastLeadDecayAt) >= this.leadDecayIntervalSeconds
     ) {
-      this.currentLeadMs = Math.max(this.initialLeadMs, this.currentLeadMs - 50);
+      this.currentLeadMs = Math.max(this.initialLeadMs, this.currentLeadMs - this.leadDecayStepMs);
       this.lastLeadDecayAt = now;
       this.recordEvent('lead', this.currentLeadMs);
       this.sendConfig();
@@ -747,6 +802,7 @@ export class RealtimePlayback {
     if (!this.replyHasAudio) {
       this.replyHasAudio = true;
       this.audioDrained = false;
+      this.replyFirstTimestampMs = timestampMs;
       const startAt = now + this.currentLeadMs / 1000;
       this.clock.anchor(timestampMs, startAt);
       this.recordEvent('start', this.currentLeadMs);
@@ -771,9 +827,17 @@ export class RealtimePlayback {
 
   private renderFallback(out: Float32Array, now: number): void {
     if (!this.fallbackRing) return;
-    if (now < this.fallbackStartAt) {
-      out.fill(0);
-      return;
+    if (!this.fallbackStarted) {
+      if (now >= this.fallbackStartAt && this.fallbackRing.size >= this.fallbackRebufferSamples) {
+        this.fallbackStarted = true;
+        this.fallbackBuffering = false;
+        this.fallbackUnderrunAt = 0;
+        this.fallbackFade = 0;
+        this.handlePlayerMessage({ type: 'started', at: now });
+      } else {
+        out.fill(0);
+        return;
+      }
     }
     if (this.fallbackBuffering) {
       if (this.fallbackRing.size >= this.fallbackRebufferSamples) {
@@ -796,7 +860,7 @@ export class RealtimePlayback {
       }
       return;
     }
-    const fadeStep = 1 / Math.max(1, Math.round(this.outputSampleRate() * 0.008));
+    const fadeStep = 1 / Math.max(1, this.fallbackFadeSamples);
     let wrote = 0;
     for (let i = 0; i < out.length; i += 1) {
       if (this.fallbackRing.size <= 0) {
@@ -963,6 +1027,7 @@ export class RealtimePlayback {
     this.generation += 1;
     this.replyHasAudio = false;
     this.audioDrained = true;
+    this.replyFirstTimestampMs = null;
     this.pendingAudio = [];
     this.postToPlayer({ type: 'reset' });
     this.clock.reset();
@@ -978,6 +1043,7 @@ export class RealtimePlayback {
     this.ignoreIncoming = false;
     this.replyHasAudio = false;
     this.audioDrained = true;
+    this.replyFirstTimestampMs = null;
     this.pendingAudio = [];
     this.postToPlayer({ type: 'reset' });
     this.clock.reset();
@@ -995,6 +1061,7 @@ export class RealtimePlayback {
     this.ignoreIncoming = true;
     this.replyHasAudio = false;
     this.audioDrained = true;
+    this.replyFirstTimestampMs = null;
     this.pendingAudio = [];
     this.postToPlayer({ type: 'reset' });
     this.clock.reset();
@@ -1012,6 +1079,7 @@ export class RealtimePlayback {
     this.generation += 1;
     this.replyHasAudio = false;
     this.audioDrained = true;
+    this.replyFirstTimestampMs = null;
     this.pendingAudio = [];
     try {
       this.postToPlayer({ type: 'reset' });

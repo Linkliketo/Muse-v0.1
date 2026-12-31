@@ -201,14 +201,14 @@ describe('RealtimePlayback continuous playback + barge-in gate', () => {
     h.playback.dispose();
   });
 
-  it('mixes continuous samples with fade-in, reports underrun and raises adaptive lead to 800ms', async () => {
-    const h = makeHarness(0.1);
+  it('mixes continuous samples with fade-in, reports underrun and raises adaptive lead by +150ms', async () => {
+    const h = makeHarness(0.02);
     const pcm = new ArrayBuffer(640);
     const view = new Int16Array(pcm);
     for (let i = 0; i < view.length; i += 1) view[i] = i % 2 === 0 ? 6000 : -6000;
     h.playback.startReply();
     await h.playback.handleAudioFrame(pcm, 1000);
-    expect(h.playback.currentLeadMs).toBe(100);
+    expect(h.playback.currentLeadMs).toBe(20);
     h.ctx.currentTime = 1.5;
     const out1 = h.runProcessor(128);
     expect(out1.some((value) => value !== 0)).toBe(true);
@@ -218,7 +218,36 @@ describe('RealtimePlayback continuous playback + barge-in gate', () => {
     h.runProcessor(128);
     h.runProcessor(128);
     expect(h.playback.underrunCount).toBeGreaterThanOrEqual(1);
-    expect(h.playback.currentLeadMs).toBe(800);
+    expect(h.playback.currentLeadMs).toBe(170);
+    h.playback.dispose();
+  });
+
+  it('prebuffers 900ms, steps +150ms on underrun and decays 50ms every 2.5s down to 900ms', async () => {
+    const h = makeHarness(0.9);
+    const pcm = new ArrayBuffer(640);
+    const view = new Int16Array(pcm);
+    for (let i = 0; i < view.length; i += 1) view[i] = i % 2 === 0 ? 6000 : -6000;
+    h.playback.startReply();
+    // 45 x 20ms = 900ms prebuffer is required before playback starts.
+    for (let i = 0; i < 45; i += 1) await h.playback.handleAudioFrame(pcm, 1000 + i * 20);
+    expect(h.playback.currentLeadMs).toBe(900);
+    h.ctx.currentTime = 2.0;
+    for (let i = 0; i < 120; i += 1) h.runProcessor(128);
+    expect(h.playback.underrunCount).toBeGreaterThanOrEqual(1);
+    expect(h.playback.currentLeadMs).toBe(1050);
+    // Stable 2.6s later, next frame decays lead by 50ms to 1000ms.
+    h.ctx.currentTime = 4.6;
+    await h.playback.handleAudioFrame(pcm, 2000);
+    expect(h.playback.currentLeadMs).toBe(1000);
+    h.ctx.currentTime = 7.2;
+    await h.playback.handleAudioFrame(pcm, 3000);
+    expect(h.playback.currentLeadMs).toBe(950);
+    h.ctx.currentTime = 9.8;
+    await h.playback.handleAudioFrame(pcm, 4000);
+    expect(h.playback.currentLeadMs).toBe(900);
+    h.ctx.currentTime = 12.4;
+    await h.playback.handleAudioFrame(pcm, 5000);
+    expect(h.playback.currentLeadMs).toBe(900);
     h.playback.dispose();
   });
 

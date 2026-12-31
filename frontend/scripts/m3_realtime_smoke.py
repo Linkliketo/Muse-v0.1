@@ -501,7 +501,7 @@ def run_success_flow(browser, *, mobile: bool = False) -> None:
     check(sum(m["len"] for m in pushes) == 150 * 320, f"continuous PCM queue must keep every sample: {sum(m['len'] for m in pushes)}")
     check(any(m["type"] == "start" and isinstance(m.get("startAt"), (int, float)) for m in player_msgs), "player must receive start delay")
     cfg_msgs = [m for m in player_msgs if m["type"] == "config"]
-    check(any(m.get("rebufferSamples") == int(round(0.55 * 16000)) for m in cfg_msgs), f"initial adaptive lead should be 550ms: {cfg_msgs[:3]}")
+    check(any(m.get("rebufferSamples") == int(round(0.9 * 16000)) for m in cfg_msgs), f"initial adaptive lead should be 900ms: {cfg_msgs[:3]}")
     audio_starts = page.evaluate("() => window.__rtAudioStarts")
     check(len(audio_starts) == 0, f"continuous player must not schedule per-frame AudioBufferSourceNode: {len(audio_starts)}")
     check(page.evaluate("() => window.__rtAudioStops") == 0, "small frames must never hard-stop audio (no stopAllAudio)")
@@ -617,23 +617,23 @@ def run_bursty_flow(browser) -> None:
     page.wait_for_timeout(300)
     server.send_reply_start()
     base = 12000
-    server.send_cluster(0, 8, base, server.jpeg)
-    wait_canvas_painted(page, timeout=5000)
-    page.wait_for_timeout(900)
-    # Second cluster is 320ms..1520ms of media but arrives ~900ms after the first burst: all audio is late
-    # and every video frame is stale relative to the previously anchored clock.
-    server.send_cluster(8, 30, base, server.jpeg_blue)
-    blue = wait_canvas_blue(page, timeout=5000)
+    # Cluster A: 30 ticks = 60 audio frames (1.2s media) so the 900ms prebuffer can start playback.
+    server.send_cluster(0, 30, base, server.jpeg)
+    wait_canvas_painted(page, timeout=6000)
+    page.wait_for_timeout(1500)
+    # Cluster B arrives after cluster A's 1.2s media has drained -> forced underrun -> rebuffer at 1050ms.
+    server.send_cluster(30, 30, base, server.jpeg_blue)
+    blue = wait_canvas_blue(page, timeout=6000)
     check(blue[2] > 150 and blue[0] < 140, f"lagged burst must draw the newest video frame (blue), got {blue}")
     page.wait_for_timeout(250)
-    check(server.audio_frames_sent == 76 and server.video_frames_sent == 38, f"burst frames sent: {server.audio_frames_sent}/{server.video_frames_sent}")
-    page.wait_for_function("() => window.__rtPlayerMessages.filter(m => m.type === 'push').reduce((a, m) => a + m.len, 0) >= 76 * 320", timeout=5000)
+    check(server.audio_frames_sent == 120 and server.video_frames_sent == 60, f"burst frames sent: {server.audio_frames_sent}/{server.video_frames_sent}")
+    page.wait_for_function("() => window.__rtPlayerMessages.filter(m => m.type === 'push').reduce((a, m) => a + m.len, 0) >= 120 * 320", timeout=5000)
     p_msgs = page.evaluate("() => window.__rtPlayerMessages")
-    check(sum(m["len"] for m in p_msgs if m["type"] == "push") == 76 * 320, "bursty delivery must push every audio sample without drops")
+    check(sum(m["len"] for m in p_msgs if m["type"] == "push") == 120 * 320, "bursty delivery must push every audio sample without drops")
     start_index = next((i for i, m in enumerate(p_msgs) if m["type"] == "start"), -1)
     check(start_index >= 0, "player start message present in bursty flow")
     check(not any(m["type"] == "reset" for m in p_msgs[start_index:]), "bursty/lagged frames must not reset/hard-cut the audio player")
-    check(any(m["type"] == "config" and (m.get("rebufferSamples") or 0) >= 800 * 16 for m in p_msgs), "underrun must raise adaptive rebuffer lead to 800ms")
+    check(any(m["type"] == "config" and (m.get("rebufferSamples") or 0) >= 1050 * 16 for m in p_msgs), "underrun must raise adaptive rebuffer lead to >=1050ms (900+150)")
     check(page.evaluate("() => window.__rtAudioStops") == 0, "bursty delivery must not hard-stop audio sources")
     shot(page, "m7-bursty-lag-latest-frame.jpg")
     page.get_by_role("button", name="打断", exact=True).first.click()
