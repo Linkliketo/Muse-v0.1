@@ -159,3 +159,52 @@ backend/.venv/Scripts/python.exe backend/scripts/m10_network_bench.py
 
 - 临时隧道/端口已清理；未修改任何 infra 配置或 keep_tunnels 脚本（仅评估）。
 - 公网长回复两轮/cooldown 最终 e2e 待 front/model 本轮修复部署后执行，届时在 §7 补记接收端 p95/max、音频 offset max、打断与 usage。
+
+## 7. M10-06 修复部署后最终公网 e2e（front 02b570d / model e668aa7）
+
+部署确认：线上前端资产 `assets/index-B3olOBkj.js`（M10-04：初始 lead/预缓冲 900ms，underrun +150ms 至 1400ms 上限，2.5s -50ms 回落至 900ms 下限，12ms fade-in，保留半双工/160ms gate/诊断 hook）；node-3 bridge PID 45743（M10-05 e668aa7：slice p50 781.5→617.2ms，p95 637.1ms，max 662.2ms，embedding 101.3→18.6ms、watermark 15.8→6.3ms、JPEG 83.6→33.2ms，首帧 1.2–1.5s，ts 全连续）。后端未改转发逻辑（无缓冲/到达即发），本轮仅用增强后的 `m8_realtime_e2e.py` 采集。
+
+### 7.1 公网长回复（session `5848d4df…` / reply `24b3be40…`）
+
+| 指标 | 实测 |
+| --- | --- |
+| create / ws_connect / start→ready | 0.749s / 2.899s / 0.512s；ping RTT med 375.4ms |
+| 首帧 after `reply.start` | audio **1.636s**（video 1.906s） |
+| 总时长 after `reply.start` | 103.826s |
+| 音频/视频帧 | **5088 / 2544**（101.76s 音频，text_deltas=39，仅 1 次 `reply.start`） |
+| 音频时间戳 | step 20/20ms，anomalies=[]，`duration_ms==frames*20`，RMS 2733.3，JPEG 全 512×512 异常 0 |
+| 接收端到达间隔 p95 / max | **77.0 / 893.2ms**（median 0.0，431 个 >60ms 簇） |
+| 音频累计 offset p50/p95/p99/max | 397.15 / 819.21 / 1015.29 / **1234.81ms** |
+| 零 underrun 所需 lead | 1234.81ms（**< 前端最大 lead 1400ms**；< 初始 900ms 阈值以上仅尾部；模拟 lead=550/800ms 晚到帧 1075/283） |
+| 打断 | 收到 34 audio/17 video 帧后发送 `session.interrupt`，`reply.interrupted` 延迟 **1264.0ms**（>1s，公网排队/TCP 队列导致；本地前端 `interrupt()` 立即停音画）；之后 **0 后续帧、无 done**，usage 不扣 |
+| usage | turn1 前→后 `turns_used +1`、`video_seconds +102`（=ceil(101.76)，与 done 102ms 口径一致：`audio_duration_ms=101760`）；`usage_delta` 与预期一致 |
+
+### 7.2 公网两轮正常对话 + cooldown（session `fa467003…`，短语音「你好。」）
+
+| 指标 | Turn 1 | Turn 2 |
+| --- | --- | --- |
+| `reply_start_count` | 1（`43593e54…`） | 1（`50ad47d8…`） |
+| 首帧 after `reply.start` | 1.332s | 1.925s |
+| 总时长 after `reply.start` | 4.571s（2.88s 音频） | 6.157s（3.84s 音频） |
+| 帧数 audio/video | 144 / 72 | 192 / 96 |
+| 音频时间戳 / RMS / JPEG | 20/20ms、RMS 1987.1、全 512×512 异常0 | 20/20ms、RMS 2051.9、全 512×512 异常0 |
+| 到达间隔 p95 / max | 95.4 / 433.4ms | 82.4 / 839.5ms |
+| 音频 offset max | **998.02ms** | **850.84ms** |
+| 音频 offset p95/p99 | 864.35 / 978.11ms | 671.06 / 830.91ms |
+
+- **cooldown 检查**：Turn1 `reply.done` 后立即发送 20 帧（0.621s）大声回声样 PCM，期间 `unexpected_events=[]`（无 `reply.start`/binary/error）→ cooldown 生效。
+- Turn2 `reply.done` 后静默等待 1.0s：`post_turn2_quiet_events=[]`（无自动额外轮次）。
+- usage：Turn1 后 18 轮/1225s，Turn2 后 **19 轮/1229s**（+2 轮、+4s 正确）；close 0.385s，DB 三会话均 `status=closed` 有 `closed_at`（后台清理不阻塞）。
+- 前端 M10-04 部署后实测（front 报告）：72.0s 长回复仅 **1 次 underrun / 520ms 插入静音（0.72%）**，旧 baseline 3 次/83.5s（2.7%）→ 下降约 61%；`maxBufferLagMs=208ms`；本后端网络样本长回复 offset max 1234.81ms < 前端最大 lead 1400ms，与该改善一致。
+
+### 7.3 追加短回复复测（session `fb0f52ee…`，验证公网尾部抖动）
+
+- 短回复 3.84s（192 audio/96 video），首帧 0.964s，总时长 5.571s，仅 1 次 `reply.start`，时间戳 20/20ms、JPEG 全 512 异常 0。
+- 该次公网抖动更差：到达 p95 **139.2ms** / max **1065.4ms**（19 簇），音频 offset p95 1303.94ms / p99 1443.62ms / **max 1463.57ms**（略超前端最大 lead 1400ms），模拟 lead 550/800ms 晚到 176/156 帧；打断 ack **1362.2ms**（>1s），之后 0 后续帧/无 done/不扣 usage。
+- 说明公网路径（Cloudflare+18092 SSH 隧道，见 §6）在高峰/突发时仍可产生 >1s 队列与 ~1.4–1.5s 累计延迟；前端 900→1400ms 自适应可覆盖多数场景，但极端突发下仍可能个别 underrun；建议按 §6 优化网络路径（node-3 直接反向隧道/去本地中转/WireGuard），或评估将最大 lead 提至 ~1500–1600ms（代价：延迟增加）。打断 ack 在公网突发下可 >1s，但前端本地 `interrupt()` 立即静音清队列，服务端无 done、不扣 usage。
+
+### 7.4 结论与 self 侧确认
+
+- **改善确认**：M10-05 slice p50 617ms / 首帧 1.2–1.5s；M10-04 前端 lead 900→1400ms 使长回复网络 offset max 1235ms 被覆盖、front 实测 underrun 降至 1 次/72s；后端转发无缓冲/0x02/0x03 到达即发，无需网络侧改动。
+- **无遗留**：e2e 会话全部 `status=closed`（后台清理 0.0–0.4s 不阻塞）；usage 正确（长回复 +1 轮/+102s；两轮 +2 轮/+4s；打断不扣）；仅 1 次 `reply.start`/轮，cooldown 生效，无自动连续多轮。
+- **残留风险**：公网 Cloudflare+SSH 三跳路径仍可能产生 >1s 到达停顿与打断 ack >1s（§6 建议 infra 去本地中转/WireGuard 直连）；前端最大 lead 1400ms 对局部 1464ms 样本略不足，可结合网络优化或微调上限。
