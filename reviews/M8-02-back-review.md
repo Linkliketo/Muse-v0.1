@@ -32,3 +32,10 @@
   1. M8-01 P1-1 `fresh_wavs` 字典序排序导致 ≥10 个 TTS wav 音频顺序错乱（`app.py:707-711`），必须改数字序/限当前 round 并补测试；
   2. M8-01 P1-2 WS 断线清理与 §5 契约（`op_lock`/生成锁/临时文件释放）及 rmtree 竞态，需修复或经 captain 批准契约更新；
   3. 等 Muse-front M8-03（jitter buffer/前端修复）与 back/front 真实 e2e 补证据后，出最终 `reviews/M8-review.md`。
+
+## 4. rev.2 复审（commit `65b13a0`，2026-12-31）
+
+- 结论：**APPROVE 维持（P2 建议已处理；M8-02 通过）**
+- 核对：`_mark_session_closed` 改为返回 `bool`；`_cleanup_session` 返回是否持久化 closed；`_done` 仅在 `persisted=True` 时移除 tombstone，DB 更新失败时保留 tombstone 并 warning，关闭重连窗口已封堵；清理各步骤失败增加 warning 日志（不打印内部地址/凭据）；`backend/app/main.py` lifespan 结束时 drain `realtime_cleanup_tasks`（3s 超时 cancel/gather）；`backend/scripts/m8_realtime_e2e.py` 增加 `text_final` 等校验；`backend/reports/M8-realtime-latency.md` 已移除真实演示底档 ID `4584df7d`（扫描无命中）并同步说明。
+- 独立复跑：`backend/.venv/Scripts/python.exe -m pytest tests/test_realtime_ws.py -q -o addopts=""` → **7 passed**；全量 154 passed 为报告数据。
+- 残留 P2（不阻塞）：e2e 脚本新增 `text_final`/时序检查，但尚未对公网真实 WS 下行音频做逐字节 WAV 顺序校验（M8-01 bench 已做）；建议后续 e2e 增加音频内容/顺序断言以防回归。

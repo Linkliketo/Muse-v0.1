@@ -51,3 +51,12 @@
 
 - **M8-01 需先修复 P1-1（wav 数字排序）与 P1-2（断线释放/清理契约）**；修复后在 herdr 回报，我复跑 `gpu_workers/tests` 与可执行的契约/单测，并复审。
 - M8-01 的流式首帧优化、create 缓存方向与实测 profile 有价值；P2 建议可与 P1 修复一并处理或作为后续小提交。M8 最终总结论待本项修复及 M8-02/M8-03（如适用）复审后写入 `reviews/M8-review.md`。
+
+## 5. rev.2 复审（commit `5e4361c`，2026-12-31）
+
+- 结论：**APPROVE（2 项 P1 关闭；P2 建议已处理；M8-01 通过）**
+- 独立复跑：`gpu_workers/tests` → **23 passed**（含新增 `test_wav_stream.py` 5 项）；`py_compile` 通过；本机探测 `127.0.0.1:18092/health/ready` 返回 `service_version=0.4.0`、`ready=true`。
+- **P1-1 已关闭**：新增 `gpu_workers/services/session_bridge/wav_stream.py`：`wav_index` 数字后缀解析、`WavStreamReader` 选最新活跃 `round_*/tts_wav`、按 `expected_idx` 连续产出、`wav_file_ready` 校验 canonical 44B 头/`data_size>0`/非 `0xFFFFFFFF`/偶数/完整 flush（`size >= 44+data_size`）；`app.py` 已改用 `WavStreamReader`。单测覆盖 `wav_0..wav_12` 数字序、缺号等待、新 round 选择、空/流式头/截断拒绝。`m8_stream_bench.py` 新增音频逐字节顺序校验（下行 0x02 全部字节 vs 当前 round 数字序 WAV 重采样拼接）及 `text_final`/文本非空断言；报告 §6 实测 paced 2 turns：turn0 14 WAV（0..13）/360 帧/14400ms、turn1 13 WAV（0..12）/336 帧/13440ms，`audio_order_match=true`、`rc=0`、underruns=0、gaps_gt_40=0、JPEG 全 valid。
+- **P1-2 已关闭（正常/有界路径）**：`run_reply.finally` 先 cancel 并循环 `producer.join`（每 0.5s，最长 30s）待 producer 结束才清状态并释放 `op_lock`；`stream_ws.finally` 先等 `run_reply` 任务（最长 25s，此时 `op_lock` 已释放/producer 已停）再 rmtree；超时改为任务完成后 deferred cleanup，不再在 producer 写文件时 rmtree。报告实测 `reply.start` 后直接断线：临时目录 1311ms 消失，同 session 重连 12.3ms 收到新 `reply.start` 无 `QUEUE_BUSY`，interrupt 正常。冻结 §5 字段/语义未改。
+- **P2 已处理**：`encode_run` 捕获异常写入 `enc_err` 并走 error 事件；`reply.start` 改为 VAD 触发后先 `op_lock`+发送，再异步等 omni init（paced `reply_start_ms=6821ms` 对齐触发点）；`_portrait_cache` 改 `OrderedDict` 上限 16 LRU；`jpeg_pool` 在 lifespan shutdown；`SERVICE_VERSION=0.4.0`；bench 增加 `text_final`/非空文本/音频顺序校验。
+- 残留 P2（不阻塞）：极端情况下 producer 30s 仍未结束时仍会释放 `op_lock`/由 deferred cleanup 在其存活时清理（正常路径已消除）；cancel 分支中 decode 线程仅等待 `decode_done` 5s 未 join；`reply.start` 后等待后台 init 时持 `op_lock`，可能让同 worker 并发 create 暂时 `QUEUE_BUSY`（单路设计可接受）；`flag_seen` 与最后 wav flush 的竞态建议加短宽限；新增 WAV 流读取单测已覆盖主要场景。
