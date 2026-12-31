@@ -107,3 +107,15 @@ M8 sender 采用首 slice 立即开始 + 晚 60ms 才重锚定、且晚时会连
 
 - 复现脚本：`tests/m8_stream_bench.py --paced --turns 1`（slice/ticks/audio_order）；VAD 行为用 node-3 WS 测试脚本（20/120/200ms、cooldown 声学/回声、reply.done 后回声）验证；日志 `$DATA/Muse/logs/bridge.log` 关键字 `m8.profile`（stage=`vad_trigger` / `ws_turn_producer` / `ws_turn_sender`）。
 - node-3 bridge 已重启为 M9 版本并保持运行；本机/阿里云 18091/18092 均 200。
+
+## 6. P0 修复：媒体时间戳连续性（M9-02-fix）
+
+- 问题：Muse-back 公网长回复 e2e（session `605b031a...` / reply_id `70b8adbb79e840fe`，106.56s 音频/5328 0x02 帧）发现 `audio_timestamp_step_ok=false`。查 node-3 日志该轮 `ws_turn_sender`：`late_resyncs=1 / underruns=1`（tick max 74.2ms、jitter max 34.2ms），触发了旧逻辑 `if tick > wall_next+0.025: ts_next=max(ts_next, now_ms)`，把媒体时间戳向前跳一次，导致相邻 0x02 不再都是 +20ms。
+- 修复（`app.py` sender）：
+  - **彻底移除媒体时间戳重锚**：`ts_next` 初始化后只做 `ts_next += 40`（每个 40ms tick）；每个 tick 严格发送 `0x02 ts`、`0x02 ts+20`、`0x03 ts+30`，下一 tick `ts+40`，0x02 相邻时间戳恒为 +20ms、0x03 视频 ts 严格递增，不因迟到/抖动/预缓冲/发送暂停改动。
+  - `late_resyncs` 仅作为“tick 晚于 wall_next+25ms”的调度统计/日志（用于观察调度抖动）；不再修改 `ts_next` 或 `wall_next`。晚醒时固定 `wall_next +=0.04` 调度自然形成追赶节拍（不丢帧、不跳时间戳），前端自适应 jitter buffer/环形缓冲吸收发送侧突发。
+  - `audio_duration_ms` 继续由实际发送帧数计算（`frames*40`，每 0x02 帧对应 20ms，`duration == frames*20`）。
+- 验证：
+  - 部署后长回复 84 slices / 2016 帧（80.64s 音频）观测：`late_resyncs=0`、`underrun_waits=0`、`tick p95=41.5ms / max=54.7ms`、jitter p95=3.8ms/max=14.7ms；时间戳由代码结构保证连续。
+  - `tests/m8_stream_bench.py` 增加 `audio_ts_step_bad` 断言：逐个 0x02 检查相邻 timestamp 必须 +20，`ok` 条件要求 `audio_ts_step_bad==0`；并用 `audio_bytes==video_frames*1280`、`audio_duration_ms==video_frames*40`、`audio_order_match`（WAV 数字序逐字节）共同校验。
+  - 2026-12-31 20:00 UTC+8 后 node-3 bridge PID 25304 运行修复版（health ready=200），无后续重启计划；已通知 Muse-back 立即复跑公网长回复（115s 级）确认 `audio_timestamp_step_ok=true`、仅 1 次 `reply.start`。

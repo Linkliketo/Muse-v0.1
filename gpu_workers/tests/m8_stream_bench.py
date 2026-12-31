@@ -126,7 +126,8 @@ async def main() -> int:
                         "audio_frames": 0, "video_frames": 0, "audio_bytes": 0, "video_bytes": 0,
                         "text": "", "text_final": False, "done": False, "done_ms": None,
                         "audio_duration_ms": None, "timestamps_monotonic": True, "last_ts": -1,
-                        "first_ts": None, "jpeg_ok": 0, "jpeg_bad": 0, "gaps_gt_40": 0}
+                        "first_ts": None, "jpeg_ok": 0, "jpeg_bad": 0, "gaps_gt_40": 0,
+                        "last_audio_ts": None, "audio_ts_step_bad": 0}
                 audio_chunks = bytearray()
                 deadline = time.monotonic() + 180
                 while time.monotonic() < deadline:
@@ -146,6 +147,9 @@ async def main() -> int:
                             turn["audio_frames"] += 1
                             turn["audio_bytes"] += len(payload)
                             audio_chunks.extend(payload)
+                            if turn["last_audio_ts"] is not None and fts != turn["last_audio_ts"] + 20:
+                                turn["audio_ts_step_bad"] += 1
+                            turn["last_audio_ts"] = fts
                             if turn["first_audio_ms"] is None:
                                 turn["first_audio_ms"] = now_ms
                         elif ftype == 0x03:
@@ -214,7 +218,7 @@ async def main() -> int:
                     turn["audio_order_match"] = None
                 turn["text_preview"] = turn["text"][:60]
                 out["turns"].append(turn)
-                print(f"turn {turn_i}: {json.dumps({k: turn.get(k) for k in ['reply_start_ms','first_audio_ms','first_audio_after_reply_start_ms','first_audio_after_speech_ms','audio_frames','video_frames','audio_bytes','video_bytes','audio_duration_ms','done_ms','text_final','timestamps_monotonic','gaps_gt_40','jpeg_ok','jpeg_bad','audio_order_match','audio_wav_files','audio_wav_indices']}, ensure_ascii=False)}", flush=True)
+                print(f"turn {turn_i}: {json.dumps({k: turn.get(k) for k in ['reply_start_ms','first_audio_ms','first_audio_after_reply_start_ms','first_audio_after_speech_ms','audio_frames','video_frames','audio_bytes','video_bytes','audio_duration_ms','done_ms','text_final','timestamps_monotonic','gaps_gt_40','jpeg_ok','jpeg_bad','audio_ts_step_bad','audio_order_match','audio_wav_files','audio_wav_indices']}, ensure_ascii=False)}", flush=True)
             await ws.close()
         try:
             client.delete(f"/v1/sessions/{wid}")
@@ -227,6 +231,7 @@ async def main() -> int:
             and t.get("audio_bytes") == t.get("video_frames", 0) * 1280
             and t.get("audio_duration_ms") == t.get("video_frames", 0) * 40
             and t.get("timestamps_monotonic") and t.get("jpeg_bad") == 0 and not t.get("error")
+            and t.get("audio_ts_step_bad") == 0
             and t.get("text_final") is True and len(t.get("text", "")) > 0
             and (args.no_audio_order_check or t.get("audio_order_match") is True)
             for t in out["turns"]

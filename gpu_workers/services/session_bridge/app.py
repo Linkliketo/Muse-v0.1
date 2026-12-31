@@ -955,9 +955,10 @@ def create_app(
                                 tick_intervals.append(round((tick - prev_tick) * 1000.0, 1))
                             prev_tick = tick
                             if wall_next is not None and tick > wall_next + 0.025:
-                                now_ms = int((tick - session_start_mono) * 1000)
-                                ts_next = max(int(ts_next), now_ms)
-                                wall_next = tick
+                                # Metric only: NEVER shift the media timestamp. Audio timestamps must
+                                # stay continuous (+20ms per 0x02, +40ms per tick) for the client
+                                # audio clock. If a tick wakes late, the fixed wall_next schedule
+                                # naturally catches up by sending the next tick immediately.
                                 late_resyncs += 1
                             ts_audio = int(ts_next)
                             off = j * 1280
