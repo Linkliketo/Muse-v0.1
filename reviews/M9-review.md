@@ -24,7 +24,7 @@
 ### 2.1 M9-01 前端（APPROVE rev.2）
 - **半双工门闸 P1 已关闭**：`clientSpeechSeenRef` 仅在 `pcmRms>0.02` 实际上行语音后置 true；纯静音空闲不进入「生成中…」、不关闭门闸；speechSeen 后静音 ≥700ms 显示生成中、≥1000ms 关门并清状态；`markRealtimeThinking` 35s 看门狗恢复门闸；`reply.done` 等 `waitForDrained(2500)+350ms` 后用 token 防旧定时器恢复；`reply.start` 保持门闸；`interrupted`/error/停麦/重置/卸载清理；开始监听前 `prime()+silence()`；麦克风约束未改。`m3_realtime_smoke.py` 用可控合成麦克风覆盖“监听静音 1.3s 不关门且上行→说话→说话后静音关门→reply.start 保持→done 排空+350ms 恢复→恢复后静音 1.3s 不关门→再说话正常”，PASS。
 - **连续播放 P2 已处理**：AudioWorklet 12s 环形缓冲（ScriptProcessor 1 输入+ConstantSource fallback）；初始 lead 550ms、underrun→800ms rebuffer + 8ms fade-in、`clock.shiftCtx(gap)` 视频对齐、`lead` 每 1s 最多降 50ms；16k AudioContext 失败回退默认采样率 + `resampleLinear`；`markReplyDone`/`streamEnded` 防自然播完虚报 underrun；`waitForDrained` 计入 `pendingAudio`/`pumping`；`ignoreIncoming`/`silence`/reset/dispose 清理完整；单测 64→65 通过。
-- 残留 P2：极短语音（<160ms，bridge VAD 不触发）仍可能置 speechSeen→静音 1s 后关门并显示生成中，直到 35s 看门狗恢复；建议前端累计语音 ≥160ms 才置 speechSeen；`waitForDrained` timeout timer 未在 resolve 时清理（无功能影响）。
+- 残留 P2（已由 `f8d27a1` 关闭）：`clientSpeechMsRef` 连续 RMS>0.02 累计 ≥160ms 才置 `clientSpeechSeenRef`（短点击/噪声不置真、不关门，与 bridge `MIN_SPEECH_MS=160` 对齐）；`waitForDrained` waiter 记录 timer，`resolveDrained`/`finish` 均 `clearTimeout` 并置空；m3 smoke 新增 <160ms blip 断言；独立 tsc 0 / vitest 15-65 / build 通过（详见 `reviews/M9-01-front-review.md` §6）。
 
 ### 2.2 M9-02 模型（APPROVE）
 - 预缓冲 1 slice（第 2 slice 或 done 后开始）、4 线程 JPEG、25ms 迟到直接重锚不补发、完整 tick/jitter/underrun/prebuffer/TTS 间隔日志；长回复实测零欠载、tick p95 41.6ms/max 58.7ms（改造前停顿 542.6ms），11-slice 首帧 2.1–2.9s、`audio_order_match=true`。

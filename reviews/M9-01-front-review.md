@@ -66,3 +66,12 @@
   - ScriptProcessor 改 1 输入 + `ConstantSource` 静音源，`dispose` 清理 fallback/constant source。
 - 残留 P2（不阻塞）：若用户语音极短（<160ms，bridge `MIN_SPEECH_MS` 不触发）但前端已置 speechSeen，仍会静音 1s 后关门并显示生成中，直到 35s 看门狗恢复；建议前端累计语音 ≥160ms 才置 speechSeen 或与 bridge 阈值对齐；`waitForDrained` 超时 timer 未在 resolve 时清理（无功能影响）。
 - `reviews/M9-02-model-review.md`（APPROVE）、`reviews/M9-03-back-review.md`（APPROVE）；M9 最终结论见 `reviews/M9-review.md`。
+
+## 6. 残留 P2 闭环复核（commit `f8d27a1`，2026-12-31）
+
+- 结论：**§5 残留 P2 已关闭；M9-01 APPROVE 维持。**
+- 核对：
+  - `StudioPage.tsx` 新增 `clientSpeechMsRef`：连续 `pcmRms(pcm) > 0.02` 每帧 +20ms，累计 ≥160ms 才置 `clientSpeechSeenRef=true`；静音帧将连续语音计数清零；所有重置/事件/恢复/卸载路径同步清零 `clientSpeechMsRef`。`m3_realtime_smoke.py` 半双工流程新增 <160ms voice blip 断言（60ms 幅度后静音 1150ms 不进入「生成中…」、不关门、继续上行 0x01），PASS 为报告数据。
+  - `realtimePlayback.ts` `drainedWaiters` 改为 `{finish,timer}`，`resolveDrained()` 与 `finish()` 均 `clearTimeout` 并置空，`waitForDrained` 超时回调按 entry 查找移除；避免早解除后遗留定时器。
+- 独立复跑：`tsc --noEmit` 零报错；`vitest` **15 files / 65 tests passed**；`npm run build` 通过；范围仅 `frontend/` 4 文件（StudioPage、realtimePlayback、m3 smoke、报告）。
+- 剩余仅部署后线上复测与 M9-02/03 P2 建议（不阻塞 M9 最终 APPROVE，见 `reviews/M9-review.md`）。
